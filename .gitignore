@@ -1,0 +1,30 @@
+# colcon 빌드 결과
+ros2_ws/build/
+ros2_ws/install/
+ros2_ws/log/
+
+# Python
+__pycache__/
+*.pyc
+
+# AI 모델 (받는 방법은 models/README.md)
+models/*
+!models/README.md
+
+# 데이터셋, rosbag
+*.bag
+*.db3
+*.mcap
+rosbag2_*/
+
+# 펌웨어 빌드 결과
+firmware/**/build/
+firmware/**/.pio/
+firmware/**/Debug/
+firmware/**/Release/
+*.bin
+*.elf
+*.hex
+
+# 설계 리뷰 작업 기록 (로컬 보관)
+docs/reviews/

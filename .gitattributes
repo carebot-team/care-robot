@@ -1,0 +1,2 @@
+# 모든 텍스트 파일을 LF 줄바꿈으로 유지 (Ubuntu/WSL 작업 기준)
+* text=auto eol=lf

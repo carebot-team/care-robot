@@ -1,6 +1,6 @@
 # 모비 (Mobi) — 저장소 구조
 
-> 상태: 초안 v0.2 (2026-11-16) · 팀 합의 전
+> 상태: 초안 v0.3 (2026-11-30) · 팀 합의 전
 > 하드웨어·전원 설계는 [Notion 시스템 구성 (확정본)](https://app.notion.com/p/41588052fe5d81ad92b8ead11e941313)이 원본이다. 이 문서는 저장소 구조와 모듈 간 약속만 정한다.
 
 ## 1. 목적
@@ -12,13 +12,13 @@
 | 구성 | 역할 |
 |---|---|
 | Jetson Orin Nano 8GB (JetPack 7.2.1, Ubuntu 24.04) | 중심 기기. 인식, SLAM·Nav2, 감정 엔진, 대화 기억, 서보 제어 |
-| TurtleBot3 Burger | 이동 베이스. 라즈베리파이는 표준 `turtlebot3_bringup`만 실행 |
-| 학원 서버 | LLM, STT 실행 후보 (Wi-Fi). Orin 로컬 실행과 비교 중 |
+| TurtleBot3 Waffle Pi (11/25 Burger에서 변경) | 이동 베이스. 라즈베리파이는 표준 `turtlebot3_bringup`만 실행 |
+| 외부 PC | LLM 실행 (11/25 확정, Wi-Fi). STT는 Orin 로컬과 비교 중 |
 | ESP32-S3 화면, Nucleo-F411RE | MCU. 얼굴 표정·머리 터치 / 몸통 터치·기울기 감지. Orin과 USB 시리얼 |
 | STS3215 서보 ×6 | 목 2축, 양팔 각 2축 |
 
 - ROS 2 배포판: **Jazzy**
-- Orin에서 도는 모듈은 ROS 2 노드로 만든다. MCU는 시리얼로, 학원 서버는 Wi-Fi로 연결한다.
+- Orin에서 도는 모듈은 ROS 2 노드로 만든다. MCU는 시리얼로, 외부 PC는 Wi-Fi로 연결한다.
 
 ## 3. 저장소 구조
 
@@ -34,7 +34,7 @@ care-robot/
 │  ├─ care_perception/   # D435 입력, 사람 식별, 낙상 감지
 │  ├─ care_emotion/      # 감정·친밀도, 다음 행동 결정
 │  ├─ care_navigation/   # 이동 (Nav2 사용)
-│  ├─ care_interaction/  # 음성, LLM·STT 호출 (Orin 로컬 또는 학원 서버), 대화 기억
+│  ├─ care_interaction/  # 음성, LLM 호출 (외부 PC), STT (Orin 로컬 또는 외부 PC), 대화 기억
 │  └─ care_hardware/     # MCU 시리얼 연결, 서보·화면 출력
 ├─ firmware/
 │  ├─ esp32_face/        # ESP32-S3 화면
@@ -56,8 +56,8 @@ care-robot/
      │ USB 시리얼     │ 이더넷선      │ Wi-Fi
      │ (명령표)       │ (ROS 토픽)    │ (인터넷 요청)
  ┌───┴───────────┐ ┌──┴────────────┐ ┌┴──────────────┐
- │ ESP32-S3 화면 │ │ 터틀봇 RPi    │ │ 학원 서버     │
- │ ← firmware/   │ │ 표준 프로그램 │ │ LLM·STT 후보  │
+ │ ESP32-S3 화면 │ │ 터틀봇 RPi    │ │ 외부 PC       │
+ │ ← firmware/   │ │ 표준 프로그램 │ │ LLM, STT 후보 │
  │   esp32_face  │ │ (우리 코드 X) │ │ (우리 코드 X) │
  ├───────────────┤ └───────────────┘ └───────────────┘
  │ Nucleo 보드   │
@@ -103,8 +103,9 @@ care-robot/
 ## 6. 미정 사항
 
 - [ ] 패키지별 담당자
-- [ ] LLM·STT 실행 위치: Orin 로컬 / 학원 서버 (Orin 로컬 테스트 중). SLAM·Nav2·D435 인식을 함께 켠 상태에서 메모리와 응답 시간을 재고 정한다. 어느 쪽이든 care_interaction 안에서만 바뀌고 폴더 구조와 토픽은 그대로다
-- [ ] librealsense가 JetPack 7에서 동작하는지
+- [x] LLM 실행 위치: 외부 PC (11/25)
+- [ ] STT 실행 위치: Orin 로컬 / 외부 PC (Orin 로컬 테스트 중). SLAM·Nav2·D435 인식을 함께 켠 상태에서 메모리와 응답 시간을 재고 정한다. 어느 쪽이든 care_interaction 안에서만 바뀌고 폴더 구조와 토픽은 그대로다
+- [x] librealsense가 JetPack 7에서 동작하는지 (확인 완료)
 - [ ] 감정 상태 규칙 (기쁨, 시무룩함, 걱정에서 시작)
 - [ ] 모델 파일 공유 방법
 - [ ] 목 서보 우선순위 규칙 (쳐다보기, 감정 몸짓, 쓰러진 사람 찾기가 겹칠 때)

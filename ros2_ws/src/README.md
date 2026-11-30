@@ -9,7 +9,7 @@
 | `care_perception` | D435 입력, 사람 식별(누구인지), 낙상 감지 |
 | `care_emotion` | 감정·친밀도 상태, 다음 행동 결정 |
 | `care_navigation` | 이동. Nav2를 사용하며 `/cmd_vel`은 직접 보내지 않음 |
-| `care_interaction` | 음성 입출력, LLM·STT 호출 (Orin 로컬 또는 학원 서버, 미정), 대화 기억 |
+| `care_interaction` | 음성 입출력, LLM 호출 (외부 PC), STT 호출 (Orin 로컬 또는 외부 PC, 미정), 대화 기억 |
 | `care_hardware` | MCU(ESP32-S3, Nucleo) 시리얼 연결, 서보·화면 출력 (서보와 화면은 이 패키지만 움직임) |
 
 ## 패키지 만드는 방법

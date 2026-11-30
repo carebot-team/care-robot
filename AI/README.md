@@ -1,6 +1,7 @@
 # 감정 돌봄 로봇 실행 안내
 
 Windows PC에서 카나나 대화 서버를 실행하고, Jetson Orin에서 Qwen 비전 서버와 Whisper 로봇 앱을 실행합니다.
+아래 실행 명령은 저장소의 `AI/` 폴더에서 시작합니다.
 
 - [Windows 카나나 서버](#windows-카나나-서버)
 - [Jetson Orin 앱](#jetson-orin-앱)
@@ -105,7 +106,7 @@ wpctl status
 
 #### 로컬 설정
 
-`orin/voice_vision_chat_moonshine.py` 위쪽의 설정을 설치 환경에 맞춥니다.
+`orin/robot_runtime.py` 위쪽에서 마이크 장치와 카나나·Qwen 서버 주소를 설치 환경에 맞춥니다.
 
 | 설정 | 바꿀 때 |
 | --- | --- |
@@ -134,7 +135,7 @@ export TYPECAST_API_KEY
    bash start-qwen.sh
    ```
 
-3. **Orin의 두 번째 터미널**에서 Whisper 시작 파일과 가상환경을 확인하고 로봇 앱을 시작합니다. 두 터미널 모두 저장소 최상위 폴더에서 실행합니다.
+3. **Orin의 두 번째 터미널**에서 Whisper 시작 파일과 가상환경을 확인하고 로봇 앱을 시작합니다. 두 터미널 모두 저장소의 `AI/` 폴더에서 실행합니다.
 
    ```bash
    bash robot-start.sh --check
@@ -149,15 +150,22 @@ export TYPECAST_API_KEY
 
 ### 3. 코드별 역할
 
-Python 코드, 설치 목록, 대시보드 웹 파일은 orin/ 폴더에 있습니다.
+Python 코드, 설치 목록, 대시보드 웹 파일은 `orin/` 폴더에 있습니다.
+
+일반 대화는 **`./robot-start.sh` 한 번**으로 시작합니다. 각 파일이 연결되는 순서는 다음과 같습니다.
+
+1. **`robot-start.sh`**가 Python 가상환경을 활성화하고 로컬 설정을 읽은 뒤 Whisper 실행 파일을 시작합니다.
+2. **`orin/voice_vision_chat_whisper.py`**가 Whisper `small`을 불러오고, 로봇이 녹음한 소리를 글자로 바꾸도록 연결합니다.
+3. **`orin/robot_runtime.py`**가 로봇 전체 흐름을 실행합니다. 마이크로 녹음한 음성을 Whisper에 전달하고, 인식된 글을 바탕으로 카나나에서 답변을 받아 Typecast와 스피커로 읽어줍니다. 카메라 관찰과 웹 대시보드도 이 파일이 관리합니다.
 
 | 파일 | 역할과 연결 관계 |
 | --- | --- |
 | `robot-start.sh` | 앱 폴더로 이동해 `~/pyvenv`를 활성화합니다. 로컬 환경 설정을 읽고 `orin/voice_vision_chat_whisper.py`를 실행합니다. `--check`, `--model`, `--wav` 인자를 그대로 전달합니다. |
+| `start-kanana.cmd` | Windows에서 카나나 기본 모델과 v6 LoRA를 확인하고 `8081`에서 대화 서버를 실행합니다. `--check`로 모델 경로와 서버 실행 파일 버전을 확인합니다. |
 | `start-qwen.sh` | Orin의 `llama-server`, Qwen GGUF, 이미지 프로젝터 경로를 확인하고 `8080`에서 비전 서버를 실행합니다. 이미 포트를 쓰는 서버가 있으면 중복 실행을 막습니다. |
 | `orin/requirements.txt` | 공유 코드에서 직접 사용하는 Whisper, OpenCV, HSEmotion, ONNX Runtime 등 Python 패키지 목록입니다. RealSense와 TensorRT는 Orin 환경에서 준비합니다. |
 | `orin/voice_vision_chat_whisper.py` | Whisper `small`을 CPU INT8로 로드해 받은 음성을 한국어로 전사합니다. 마이크 녹음은 공통 앱에서 가져오고, 복약이나 가족 연락처럼 문맥이 중요한 경우에는 필요에 따라 다시 인식하거나 확인 질문으로 연결합니다. |
-| `orin/voice_vision_chat_moonshine.py` | 이름이 남아 있는 공통 실행 모듈입니다. 카메라·녹음 시작과 종료, Qwen·카나나 호출, 대화 흐름, Typecast 생성, 스피커 재생, 관찰 스레드와 대시보드를 담당합니다. `robot-start.sh`로 켜면 Whisper 실행 파일이 음성 인식 부분을 교체합니다. |
+| `orin/robot_runtime.py` | 마이크 녹음의 시작·종료, 카메라 관찰, Qwen·카나나 호출, 대화 이력과 사용자별 기억, Typecast 음성 생성, 스피커 재생, 대시보드를 관리합니다. 마이크 장치와 서버 주소는 이 파일에서 설정합니다. |
 | `orin/stt_command_preview.py` | Whisper가 읽은 텍스트에서 복약·가족 연락·기기 조작과 관련된 표현을 정리하고, 인식 보완 또는 확인 질문이 필요한지 판단하는 규칙을 제공합니다. |
 | `orin/dashboard_server.py` | 포트 `8090`에서 웹 화면, 영상, 상태 응답을 제공합니다. `/api/state`에서 현재 상태를 제공하고 `/api/control`에서 관리자 화면의 동작을 처리합니다. 관리자 PIN은 Orin의 로컬 설정에 저장합니다. |
 | `orin/dashboard/index.html` | 사용자 정보, 카메라, 감정 그래프, 관리자 화면의 구조를 정의합니다. |
@@ -181,3 +189,5 @@ Python 코드, 설치 목록, 대시보드 웹 파일은 orin/ 폴더에 있습�
 ## 별도로 관리하는 파일
 
 v6 LoRA는 별도로 전달합니다. API 키, 얼굴 등록 데이터와 기억 DB는 각 장비에서 관리합니다.
+
+typecast API키는 별로 발급 필요.

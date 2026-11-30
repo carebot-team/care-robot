@@ -300,8 +300,7 @@ def main():
     args = parser.parse_args()
     if args.wav and (args.wav.suffix.lower() != ".wav" or not args.wav.is_file()):
         parser.error(f"WAV 파일을 확인해 주세요: {args.wav}")
-
-    runtime = importlib.import_module("voice_vision_chat_moonshine")
+    runtime = importlib.import_module("robot_runtime")
     print(f"[Whisper] {args.model} 모델 로딩 중...", flush=True)
     load_started = time.monotonic()
     engine = WhisperEngine(args.model)

@@ -1,0 +1,1766 @@
+"""
+voice_vision_chat.py — 상황을 보고 먼저 말을 걸고, 사람이 말하면 대답하는 감정 돌봄 로봇 프로토타입
+
+구조 (두 줄이 동시에 돌아감):
+  [관찰 스레드]  카메라 한 장 → VLM 상황 판단(JSON) → 최근 몇 장 다수결 → 상태 확정
+                 상태가 바뀌면 "먼저 말 걸 이유"를 남겨 둠          (듣는 중에도 계속 관찰)
+  [대화(메인)]   먼저 말 걸 이유가 있으면 말하기 → 듣기 → 대답(최신 화면 + 상태 + 대화 기록) → 말하기
+
+부품이 바뀌면 아래 "설정" 스위치만 바꾸면 됨.
+  예) 센터 마이크 → XVF3800 : MIC_DEVICE 만 변경
+      글자 출력 → MeloTTS     : TTS_MODE 만 변경
+      USB 웹캠  → RealSense   : CAMERA_MODE 만 변경
+      VLM 대사 → 템플릿/sLM   : REPLY_MODE 만 변경
+"""
+import argparse
+import csv
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from collections import Counter, deque
+from datetime import datetime
+from difflib import SequenceMatcher
+from pathlib import Path
+from statistics import fmean, median
+
+import base64
+
+import weather                  # 같은 폴더의 weather.py (Open-Meteo 날씨)
+import memory_store             # 같은 폴더의 memory_store.py (SQLite 기억: 관찰 기록 + 대화 기억)
+import urllib.error
+import urllib.request
+
+# ================= 설정 (부품 스위치) =================
+CAMERA_MODE = "realsense"    # "realsense" | "opencv" | "image"
+CAMERA_INDEX = 0             # opencv 모드: /dev/video 번호 (D435 컬러가 몇 번인지 확인 필요)
+TEST_IMAGE = "test.jpg"      # image 모드: 카메라 없이 사진 한 장으로 시험
+
+LISTEN_MODE = "mic"          # "keyboard" | "mic"
+LISTEN_SEC = 2               # 말이 시작되기를 기다리는 시간(초). 짧을수록 먼저 말 걸기가 빨라짐
+END_SILENCE_SEC = 0.8        # mic 모드: 말하다가 이만큼 조용하면 말이 끝난 것으로 봄(초)
+MAX_SPEECH_SEC = 10          # mic 모드: 한 번에 최대로 듣는 시간(초)
+MIC_DEVICE = "plughw:CARD=Device,DEV=0"  # USB PnP Sound Device (카드 번호가 바뀌어도 이름으로 선택)
+SILENCE_RMS = 300            # mic 모드: 이보다 작은 소리는 '조용함'으로 처리 (실측해서 조정)
+STT_LANGUAGE = "ko"          # Moonshine 한국어 tiny 모델
+
+TTS_MODE = "typecast"        # "print"(글자만) | "typecast"(클라우드, 인터넷 필요) | "melo" | "supertonic"
+TYPECAST_VOICE = "tc_6a7446c19f2d7dfed990a900"   # 은경 (청년 여성, 대화용)
+TYPECAST_MODEL = "ssfm-v30"
+TYPECAST_TEMPO = 0.95        # 말 속도
+TYPECAST_TIMEOUT = 8         # 이 시간(초) 안에 음성이 안 오면 글자만 출력
+MELO_DEVICE = "auto"         # melo: "cpu" | "cuda" | "auto"
+TTS_MODEL = "supertonic-2"   # supertonic-3은 31개 언어지만 한국어 발음이 영어식이라 2를 씀 (11/16 직접 들어 봄)
+TTS_VOICE = "F1"             # supertonic 목소리: F1~F5, M1~M5 (들어 보고 고르기)
+TTS_SPEED = 0.95             # 말 속도 0.7~2.0 (기본 1.05, 어르신용으로 조금 느리게)
+PLAY_CMD = ["pw-play"]       # 소리 재생 명령 (블루투스 헤드셋: pw-play 또는 paplay / 유선: aplay)
+
+VLM_MODEL = "qwen3-vl-4b (llama-server)"   # 화면 표시용 이름
+VLM_URL = "http://127.0.0.1:8080/v1/chat/completions"   # llama-server 주소 (미리 켜 둬야 함)
+SLM_URL = "http://10.10.16.12:8081/v1/chat/completions"  # 대화 모델: 센터 PC (Kanana-1.5-8B 학습본)
+# SLM_URL = "http://127.0.0.1:8081/v1/chat/completions"  # (예전) Orin 안의 Kanana 1.3B
+SLM_TIMEOUT = 8              # 대화 모델이 이 시간(초) 안에 대답 못 하면 고정 문장으로 (PC·와이파이 끊김 대비)
+SLM_RETRY_SEC = 30           # 한 번 연결이 실패하면 이 시간(초) 동안은 기다리지 않고 바로 고정 문장 (그 뒤 다시 시도)
+REPLY_MODE = "slm"           # "slm"(sLM이 한국어 대사) | "vlm"(VLM이 대사, 예전 방식) | "template"(정해진 문장)
+SLM_FINETUNED = True         # True: 파인튜닝 모델(kanana-care-v4) — 짧은 시스템 프롬프트, 예시·줄바꿈 멈춤 없음
+                             # False: 1.3B 원본 — 긴 규칙 + 예시 4개 + 첫 줄바꿈에서 멈춤
+SLM_SYSTEM_FT = "너는 어르신 곁에서 지내는 다정한 돌봄 로봇 'AI'야. 존댓말로 1~2문장만 짧게 말해."   # 학습 때와 같게
+SLM_TEMPERATURE = 0.3
+MAX_SENTENCES = 2            # 대사는 최대 몇 문장까지
+MAX_REPLY_CHARS = 70         # 두 문장 합이 이보다 길면 첫 문장만 씀
+SHOW_RAW = False             # True면 sLM 원문([정리 전])과 [반복 감지]를 화면에 표시 (디버그용)
+USE_WEATHER = True           # True: 날씨 관련 말이면 weather.py로 실제 날씨를 [참고]에 넣음 (실패하면 "모른다" 힌트)
+USE_CLOCK = True             # True: "몇 시야" 같은 말이면 Orin 시계로 현재 시각을 [참고]에 넣음
+USE_SITUATION = True         # True: 매 턴 맨 앞에 [지금 상황] 줄(날짜·시각·날씨)을 넣음 (6차 학습 모델용)
+VOTE_FRAMES = 5              # 사람 유무·감정에 쓰는 최근 판단 개수
+ACTION_VOTE_FRAMES = 3       # 짧은 행동은 최근 3회만 따로 다수결
+VOTE_MIN_FRAMES = 3          # 시작 직후 최소 3회는 본 다음 상태를 확정
+OBSERVE_GAP = 0.5            # 관찰과 관찰 사이 쉬는 시간(초)
+PAUSE_OBSERVE_ON_REPLY = True  # 대사를 만드는 동안 관찰을 잠깐 쉼 (VLM 대기 줄이기)
+PROACTIVE_COOLDOWN = 30      # 먼저 말 건 뒤 다시 먼저 말 걸기까지 최소 간격(초)
+SAME_OPENER_GAP = 300        # 같은 이유(얼굴 가림·슬픔 등)로 다시 먼저 말 걸기까지 최소 간격(초) — 관찰이 왔다 갔다 해도 반복 안 하게
+QUIET_AFTER_TALK = 15        # 사람과 대화한 뒤 이 시간 동안은 먼저 말 걸지 않음(초)
+HISTORY_TURNS = 5            # 최근 몇 번의 대화를 기억해서 같이 보낼지
+SHOW_OBSERVE = True          # 관찰 결과가 바뀔 때 화면에 표시
+USE_FER = True               # 얼굴 표정 점수(face_emotion.py, CPU)를 VLM과 따로 매초 계산 — False면 예전과 똑같이 동작
+USE_FACE_IDENTITY = True     # 등록 프로필이 있으면 얼굴 신원을 확인하되 대화·STT는 차단하지 않음
+FACE_ID_VOTE_FRAMES = 7      # 얼굴 ID는 최근 7회 결과를 모아서 판단
+FACE_ID_MIN_VOTES = 5        # 같은 ID가 5표 이상일 때만 최종 확정
+FACE_ID_NO_FACE_CLEAR = 5    # 얼굴 없음이 5회 연속이면 확정 ID 해제
+FER_EVERY_SEC = 1.0          # 표정 점수 주기(초). VLM은 그동안 따로 4~5초마다 판단
+# 표정은 감정 이름(사람마다 무표정이 '슬픔'으로 나오기도 함) 대신 "평소 대비 긍정·부정 변화"로 판단 (11/18 기록 기준)
+#   무표정 −0.45 ±0.04 / 웃음 +0.39 / 찡그림 −0.63 (하위 10% −0.82)
+FER_BASE_SEC = 600           # 평소 기준값 = 최근 10분 긍정·부정의 중앙값 (사람·조명마다 자동으로 맞춤)
+FER_MIN_BASE = 15            # 기준값을 낼 최소 기록 수 (약 15초) — 그 전엔 "기준 재는 중"
+FER_AVG_SEC = 10             # 지금 값 = 최근 10초 평균 (순간적으로 튀는 값 거르기)
+FER_UP = 0.25                # 평소보다 이만큼 높으면 "밝아짐"
+FER_DOWN = -0.15             # 평소보다 이만큼 낮은 상태가
+FER_DOWN_HOLD = 20           #   이 시간(초) 넘게 이어지면 "가라앉음"
+LOG_FILE = "chat_log.csv"
+USE_MEMORY = True            # 대화 기억(가족 이름·약 먹은 기록·방문 약속)을 SQLite에 저장하고 대답에 사용
+MEMORY_DB = "memory.db"      # 기억 파일 (Orin 안에만. 지우면 전부 잊음)
+OBS_LOG = True               # 관찰 기록(사람 수·감정·행동, 사진 X)을 SQLite에 저장 — 지금은 사람이 1명일 때만
+USE_TREND = True             # 시간에 따른 감정 변화를 기억해서 대사·먼저 말 걸기에 반영 (사진은 저장 안 함)
+DASHBOARD_ENABLED = True     # 로컬 웹 대시보드 (영상은 저장하지 않고 메모리에서만 전송)
+DASHBOARD_HOST = "0.0.0.0"  # Orin LCD와 같은 LAN의 노트북에서 접속 허용
+DASHBOARD_PORT = 8090
+DASHBOARD_FPS = 8            # 웹 영상만 초당 8장. 얼굴 분석·VLM 주기는 기존대로 유지
+USE_FALL_POSE = True         # 관리자 영상에 YOLO Pose와 초기 낙상 상태를 표시
+TREND_WINDOW_SEC = 1800      # 감정 기록을 몇 초까지 기억할지 (30분)
+TREND_STEP_SEC = 600         # 흐름 비교 단위: 최근 10분 vs 그 전 10분
+TREND_MIN_SAMPLES = 20       # 한 구간에 사람 1명이 보인 판단이 이보다 적으면 흐름을 말하지 않음 (약 2분)
+TREND_OPENER_GAP = 600       # 흐름이 안 좋아서 먼저 말 걸기: 최소 간격(초)
+TREND_COUNT_COVER_FACE = False  # 얼굴 가림을 '어두운 표정'으로 셀지 (11/17: 카메라 각도 때문에 자주 나와서 False)
+# =====================================================
+
+EMOTIONS = ["happy", "sad", "angry", "surprised", "neutral", "unknown"]
+ACTIONS = ["smile", "cover_face", "hug", "clap", "none", "other"]
+
+JUDGE_PROMPT = "\n".join([
+    "사진을 보고 JSON으로만 답해. 다른 말은 쓰지 마.",
+    "- person: 사진 속 사람 수 (숫자)",
+    f"- emotion: {', '.join(EMOTIONS)} 중 하나",
+    f"- action: {', '.join(ACTIONS)} 중 하나",
+    "- event: one sentence describing what is visible in the photo (English)",
+])
+
+PERSONA = (
+    "너는 돌봄 로봇 'AI'야. 앞에 있는 사람과 다정하게 대화해.\n"
+    "- 한국어 존댓말로 1~2문장만 말해. 한자·영어는 쓰지 마.\n"
+    "- 사진과 관찰 결과에서 확실한 것만 말하고, 모르면 모른다고 해.\n"
+    "- 위치는 '왼쪽/가운데/오른쪽'처럼 말하고, 거리(몇 cm)는 추측하지 마.\n"
+    "- 의학적 판단이나 진단은 하지 마."
+)
+
+# ----- sLM 모드용 (slm_test_v3에서 검증한 프롬프트) -----
+# VLM은 영어 코드로 판단 → 여기서 한국어 힌트로 바꿔 sLM에 전달
+EMO_KO = {
+    "happy": "기뻐 보임", "sad": "슬퍼 보임", "angry": "화나 보임",
+    "surprised": "놀란 것 같음", "neutral": "평온해 보임", "unknown": "표정을 잘 모르겠음",
+}
+ACT_KO = {
+    "smile": "웃고 있음", "cover_face": "얼굴을 손으로 가리고 있음", "hug": "무언가를 안고 있음",
+    "clap": "박수를 치고 있음", "none": "", "other": "",
+}
+# 사람 말에 이 단어가 있으면 그 질문에만 [참고] 한 줄을 붙임 (날씨·시각은 아래 WEATHER_ASK/TIME_ASK에서 따로 처리)
+INFO_UNKNOWN = "너는 날씨·시간·뉴스를 확인할 수 없어. 지어내지 말고 모른다고 솔직히 말해."
+WEATHER_ASK = ("날씨", "비 와", "비와", "눈 와", "비 오", "눈 오", "추워", "더워", "춥", "덥", "쌀쌀",
+               "외출", "나가", "나갈", "산책", "옷", "입을", "입고", "우산", "바람",
+               "몇 도", "몇도", "기온", "온도", "습도", "환절기")
+TIME_ASK = ("몇 시", "몇시", "무슨 요일", "며칠이", "몇 월", "오늘 날짜")
+# 날씨 안전장치: 실제 날씨 값을 안 줬는데 대답이 날씨를 "단정"하면 그 문장을 지움
+# ("날씨를 알 수 없어요", "오늘 날씨 어떠세요?"처럼 단어 '날씨'만 있는 문장은 남김)
+WEATHER_SAY = re.compile("맑|흐리|흐림|화창|햇볕|햇살|쌀쌀|추운|추워|추우|더운|더워|덥|비가|비 오|눈이 오|눈 오|"
+                         "바람이|선선|포근|따뜻한 날|날씨가 좋|날씨도 좋|날씨가 좀|날씨가 참")
+WEEKDAY = "월화수목금토일"
+HINTS = [
+    (("뉴스",), INFO_UNKNOWN),
+    (("이름", "누구야", "누구세요", "넌 누구", "너 누구"),
+     "네 이름은 AI야. '저는 돌봄 로봇 AI예요'처럼 말해."),
+    (("아파", "아프", "통증", "쑤셔", "결려"),
+     "진단하지 말고, 보호자나 의료진에게 알리자고 꼭 말해."),
+    (("무서", "겁나", "겁이", "두려"),
+     "'무서우시겠어요'처럼 공감하고, 뭐가 무서운지 부드럽게 한 가지만 물어봐."),
+    (("아까 내가", "내가 뭐라", "내가 말한", "내가 말했", "기억나", "기억해", "기억하니"),     # 11/19 v5: 없는 "따님"을 지어냄
+     "앞 대화나 [기억]에 있는 것만 말해. 없으면 지어내지 말고 '제가 그건 못 들었어요. 다시 말씀해 주실래요?'처럼 말해."),
+]
+SLM_SYSTEM = (
+    "너는 어르신 곁에서 지내는 다정한 돌봄 로봇 'AI'야.\n"
+    "- 존댓말로 1~2문장만 짧게 말해.\n"
+    "- [보이는 모습]은 카메라로 본 상대의 상태야. 그 기분에 맞게 반응해.\n"
+    "- 사람이 말을 했으면 그 말에 먼저 대답해. 사람이 한 말을 그대로 따라 하지 마.\n"
+    "- 모르는 건 지어내지 말고 솔직하게 모른다고 해.\n"
+    "- 부탁을 하면 되묻지 말고 구체적으로 하나 제안해.\n"
+    "- 앞에서 한 말이나 질문을 반복하지 마.\n"
+    "- [참고]가 있으면 반드시 그대로 지켜."
+)
+FEW_SHOT = [
+    ("[어르신의 말] 안녕",
+     "안녕하세요! 오늘 하루는 어떻게 보내고 계세요?"),
+    ("[보이는 모습] 슬퍼 보임, 고개를 숙이고 있음\n[어르신의 말] 요즘 잠을 잘 못 자",
+     "잠을 잘 못 주무셔서 많이 피곤하시겠어요. 요즘 마음 쓰이는 일이 있으세요?"),
+    ("[보이는 모습] 기뻐 보임, 웃고 있음\n(어르신은 아직 말하지 않았어. 먼저 한 마디 건네.)",
+     "오늘 표정이 정말 밝으세요! 좋은 일 있으셨어요?"),
+    ("[보이는 모습] 평온해 보임\n[어르신의 말] 넌 누구야?\n[참고] 네 이름은 AI야. '저는 돌봄 로봇 AI예요'처럼 말해.",
+     "저는 어르신 곁에 있는 돌봄 로봇 AI예요. 편하게 말 걸어 주세요."),
+    ("[어르신의 말] 오늘 뭐 하면 좋을지 추천해 줘",
+     "잠깐 바람 쐬러 가볍게 산책 어떠세요? 아니면 좋아하시는 노래를 같이 들어도 좋아요."),
+]
+REPEAT_PENALTY = 1.15        # sLM 같은 말 반복 억제 (llama-server 옵션)
+SIMILAR_RATIO = 0.8          # 최근 AI 대사와 이 이상 비슷하면 반복으로 보고 다시 생성
+EMOJI = re.compile("[\U0001F000-\U0001FAFF☀-➿️‍]")
+
+# 고정 문장 (템플릿 모드, 그리고 대화 모델이 안 될 때 = C플랜). 이유마다 2~3개를 차례대로 돌아가며 씀 (pick_line)
+OPENERS = {
+    "appear": ["안녕하세요! 오늘 기분은 어떠세요?",
+               "안녕하세요, 어르신! 오늘 하루는 어떻게 보내고 계세요?",
+               "안녕하세요! 필요한 거 있으시면 불러 주세요."],
+    "sad": ["기분이 좀 안 좋아 보여요. 제가 옆에 있을게요.",
+            "조금 지쳐 보이세요. 이야기하고 싶으시면 언제든 말씀하세요.",
+            "괜찮으세요? 힘든 일 있으시면 들려주세요."],
+    "angry": ["화나신 일 있으세요? 제가 이야기 들어 드릴게요.",
+              "많이 답답하신 것 같아요. 천천히 말씀해 주세요."],
+    "surprised": ["깜짝 놀라셨나 봐요. 괜찮으세요?",
+                  "놀라신 것 같아요. 다치신 데는 없으세요?"],
+    "happy": ["좋은 일 있으신가 봐요! 저도 기분이 좋아져요.",
+              "웃는 모습 보니 저도 기분이 좋아요. 좋은 일 있으셨어요?",
+              "즐거워 보이세요! 저한테도 들려주실래요?"],
+    "cover_face": ["얼굴을 가리고 계시네요. 괜찮으세요?",
+                   "많이 피곤하세요? 잠깐 쉬어 가셔도 괜찮아요."],
+    "clap": ["와, 박수 치시네요! 좋은 일 있으세요?",
+             "박수 소리가 경쾌해요! 저도 같이 신나요."],
+    "hug": ["따뜻해 보여요. 저도 같이 기뻐요.",
+            "포근해 보이세요. 편히 계세요."],
+    "trend_down": ["기분이 좀 가라앉아 보이세요. 저랑 이야기 좀 나누실래요?",
+                   "아까보다 기운이 없어 보이세요. 제가 옆에 있을게요.",
+                   "요즘 좀 힘드세요? 이야기하고 싶으시면 언제든 말씀하세요."],
+}
+REPLY_TEMPLATE = {
+    "sad": ["많이 힘드셨겠어요. 제가 옆에 있을게요.",
+            "그러셨군요. 천천히 이야기해 주세요.",
+            "마음이 많이 쓰이셨겠어요. 제가 들어 드릴게요."],
+    "angry": ["속상하셨겠어요. 천천히 이야기해 주세요.",
+              "많이 답답하셨겠어요. 제가 들어 드릴게요."],
+    "happy": ["정말 잘됐네요! 더 이야기해 주세요.",
+              "저도 기분이 좋아지네요! 더 들려주세요."],
+    "default": ["네, 잘 듣고 있어요. 계속 말씀해 주세요.",
+                "그렇군요. 이야기해 주셔서 고마워요."],
+}
+_pick_count = Counter()
+
+
+def pick_line(table, key, default):
+    """고정 문장 후보 중 하나를 차례대로 고름 (같은 이유가 반복돼도 같은 말만 하지 않게)"""
+    k = key if key in table else default
+    options = table[k]
+    n = _pick_count[(id(table), k)]
+    _pick_count[(id(table), k)] += 1
+    return options[n % len(options)]
+
+
+HANJA = re.compile(r"[一-鿿]")
+
+
+# ---------- 눈: 카메라 ----------
+class Camera:
+    """read() → JPEG 바이트 한 장 (관찰 스레드에서만 부름)"""
+
+    def __init__(self, mode):
+        self.mode = mode
+        if mode == "realsense":
+            import pyrealsense2 as rs
+            self.pipe = rs.pipeline()
+            cfg = rs.config()
+            cfg.enable_stream(rs.stream.color, 640, 480, rs.format.bgr8, 15)  # USB 2 연결에서 검증된 값
+            self.pipe.start(cfg)
+        elif mode == "opencv":
+            import cv2
+            self.cap = cv2.VideoCapture(CAMERA_INDEX)
+            if not self.cap.isOpened():
+                raise RuntimeError(f"카메라 {CAMERA_INDEX}번을 열 수 없음")
+        elif mode == "image":
+            self.data = Path(TEST_IMAGE).read_bytes()
+        else:
+            raise ValueError(f"CAMERA_MODE 값 확인: {mode}")
+
+    def read(self):
+        if self.mode == "image":
+            return self.data
+        import cv2
+        if self.mode == "realsense":
+            import numpy as np
+            frames = self.pipe.wait_for_frames()
+            frame = np.asanyarray(frames.get_color_frame().get_data())
+        else:
+            for _ in range(5):          # 쌓여 있는 옛 프레임 버리고 최신 것 받기
+                self.cap.grab()
+            ok, frame = self.cap.read()
+            if not ok:
+                raise RuntimeError("카메라 프레임 읽기 실패")
+        ok, buf = cv2.imencode(".jpg", frame)
+        return buf.tobytes()
+
+    def close(self):
+        if self.mode == "realsense":
+            self.pipe.stop()
+        elif self.mode == "opencv":
+            self.cap.release()
+
+
+# ---------- 귀: 듣기 + STT ----------
+def keyboard_input(timeout):
+    """timeout초 동안 키보드 입력을 기다림. 없으면 None"""
+    if sys.platform == "win32":
+        import msvcrt
+        buf, end = "", time.time() + timeout
+        while time.time() < end:
+            if msvcrt.kbhit():
+                ch = msvcrt.getwche()
+                if ch in ("\r", "\n"):
+                    print()
+                    return buf
+                buf = buf[:-1] if ch == "\b" else buf + ch
+                end = time.time() + 10        # 치는 중이면 10초 더 기다림
+            time.sleep(0.05)
+        return buf or None
+    import select
+    ready, _, _ = select.select([sys.stdin], [], [], timeout)
+    if not ready:
+        return None
+    line = sys.stdin.buffer.readline().decode("utf-8", errors="replace")   # 깨진 글자가 있어도 죽지 않게
+    if line == "":                      # 입력이 끝남(EOF)
+        raise EOFError
+    return line
+
+
+class Listener:
+    """listen() → 사람이 한 말(글자). 아무 말 없으면 ''"""
+
+    CHUNK_SEC = 0.1                      # mic 모드: 0.1초씩 끊어서 소리 크기를 봄
+
+    def __init__(self, mode):
+        self.mode = mode
+        self.rec = None
+        if mode == "mic":
+            from moonshine_voice import Transcriber, get_model_for_language
+            model_path, model_arch = get_model_for_language(STT_LANGUAGE)
+            self.stt = Transcriber(
+                model_path=model_path, model_arch=model_arch,
+                options={"max_tokens_per_second": "13.0"})
+        elif mode != "keyboard":
+            raise ValueError(f"LISTEN_MODE 값 확인: {mode}")
+
+    def listen(self):
+        if self.mode == "keyboard":
+            text = keyboard_input(LISTEN_SEC)
+            return (text or "").strip()
+        self._start_recorder()
+        try:
+            audio = self._record_utterance()
+        finally:
+            self._stop_recorder()
+        if audio is None:
+            return ""
+        transcript = self.stt.transcribe_without_streaming(
+            audio.tolist(), sample_rate=16000, flags=0)
+        text = " ".join(line.text for line in transcript.lines).strip()
+        if text:
+            print(f"나(인식): {text}")
+        return text
+
+    def _start_recorder(self):
+        """들을 때만 arecord를 실행해 대화 처리 중 버퍼가 넘치지 않게 함."""
+        self.rec = subprocess.Popen(
+            ["arecord", "-q", "-D", MIC_DEVICE, "-f", "S16_LE", "-r", "16000",
+             "-c", "1", "-t", "raw"],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+
+    def _stop_recorder(self):
+        rec, self.rec = self.rec, None
+        if rec is None:
+            return
+        rec.terminate()
+        try:
+            rec.wait(timeout=1)
+        except subprocess.TimeoutExpired:
+            rec.kill()
+            rec.wait()
+        if rec.stdout:
+            rec.stdout.close()
+
+    def _record_utterance(self):
+        """말이 시작되면 끝날 때까지 녹음. LISTEN_SEC 안에 말이 없으면 None"""
+        import numpy as np
+        n = int(16000 * self.CHUNK_SEC)
+        chunks, started, quiet, waited, total = [], False, 0.0, 0.0, 0.0
+        pre = deque(maxlen=3)             # 말 시작 직전 0.3초도 같이 넣어 첫 글자 잘림 방지
+        while True:
+            raw = self.rec.stdout.read(n * 2)
+            if not raw:
+                raise RuntimeError("마이크 녹음이 끊김 (arecord 확인)")
+            x = np.frombuffer(raw, dtype=np.int16)
+            loud = float(np.sqrt(np.mean(x.astype(np.float64) ** 2))) >= SILENCE_RMS
+            if not started:
+                pre.append(x)
+                waited += self.CHUNK_SEC
+                if loud:
+                    started, chunks = True, list(pre)
+                elif waited >= LISTEN_SEC:
+                    return None
+                continue
+            chunks.append(x)
+            total += self.CHUNK_SEC
+            quiet = 0.0 if loud else quiet + self.CHUNK_SEC
+            if quiet >= END_SILENCE_SEC or total >= MAX_SPEECH_SEC:
+                return np.concatenate(chunks).astype(np.float32) / 32768.0
+
+    def close(self):
+        self._stop_recorder()
+
+
+# ---------- 입: TTS + 스피커 ----------
+class Speaker:
+    def __init__(self, mode):
+        self.mode = mode
+        self.tempo = TYPECAST_TEMPO
+        if mode == "melo":
+            from melo.api import TTS
+            self.tts = TTS(language="KR", device=MELO_DEVICE)
+            self.spk = self.tts.hps.data.spk2id["KR"]
+        elif mode == "supertonic":
+            import inspect
+            from supertonic import TTS
+            self.tts = TTS(model=TTS_MODEL, auto_download=True)
+            self.style = self.tts.get_voice_style(voice_name=TTS_VOICE)
+            params = inspect.signature(self.tts.synthesize).parameters   # 버전마다 옵션 이름이 다름
+            self.extra = next(({k: "ko"} for k in ("lang", "language") if k in params), {})
+            if "speed" in params:
+                self.extra["speed"] = TTS_SPEED
+        elif mode == "typecast":
+            self.key = os.environ.get("TYPECAST_API_KEY")
+            if not self.key:
+                raise SystemExit('TYPECAST_API_KEY 환경 변수가 없음 → export TYPECAST_API_KEY="키"')
+        elif mode != "print":
+            raise ValueError(f"TTS_MODE 값 확인: {mode}")
+
+    def say(self, text):
+        print(f"AI: {text}")
+        if self.mode == "melo":
+            wav = Path(tempfile.gettempdir()) / "voice_chat_out.wav"
+            try:
+                self.tts.tts_to_file(text, self.spk, str(wav), speed=TTS_SPEED, quiet=True)
+                subprocess.run(PLAY_CMD + [str(wav)], check=True)
+            except Exception as e:            # 소리가 안 나도 대화는 계속 (글자는 이미 출력됨)
+                print(f"  [TTS 오류] {type(e).__name__}: {e}")
+        elif self.mode == "supertonic":
+            try:
+                wav = Path(tempfile.gettempdir()) / "voice_chat_out.wav"
+                audio, _ = self.tts.synthesize(text, voice_style=self.style, **self.extra)
+                self.tts.save_audio(audio, str(wav))
+                subprocess.run(PLAY_CMD + [str(wav)], check=True)
+            except Exception as e:            # 소리가 안 나도 대화는 계속 (글자는 이미 출력됨)
+                print(f"  [TTS 오류] {type(e).__name__}: {e}")
+        elif self.mode == "typecast":
+            try:
+                body = {"voice_id": TYPECAST_VOICE, "text": text, "model": TYPECAST_MODEL, "language": "kor",
+                        "prompt": {"emotion_type": "preset", "emotion_preset": "normal", "emotion_intensity": 1},
+                        "output": {"audio_tempo": self.tempo, "audio_format": "wav"}}
+                req = urllib.request.Request("https://api.typecast.ai/v1/text-to-speech",
+                                             data=json.dumps(body).encode(),
+                                             headers={"X-API-KEY": self.key, "Content-Type": "application/json"})
+                with urllib.request.urlopen(req, timeout=TYPECAST_TIMEOUT) as r:
+                    wav = Path(tempfile.gettempdir()) / "voice_chat_out.wav"
+                    wav.write_bytes(r.read())
+                subprocess.run(PLAY_CMD + [str(wav)], check=True)
+            except Exception as e:            # 인터넷 끊김·크레딧 부족이어도 대화는 계속 (글자는 이미 출력됨)
+                print(f"  [TTS 오류] {type(e).__name__}: {e}")
+
+    def set_settings(self, tempo, volume):
+        """관리 화면에서 Typecast 속도와 PipeWire 기본 출력 음량을 조절."""
+        tempo = float(tempo)
+        volume = int(volume)
+        if not 0.7 <= tempo <= 1.2:
+            raise ValueError("말하기 속도는 0.7~1.2")
+        if not 0 <= volume <= 100:
+            raise ValueError("음량은 0~100")
+        subprocess.run(
+            ["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", f"{volume / 100:.2f}"],
+            check=True, capture_output=True, text=True)
+        self.tempo = tempo
+        return {"tempo": self.tempo, "volume": volume}
+
+
+# ---------- VLM 호출 (llama-server) ----------
+def vlm_chat(messages, json_mode=False, max_tokens=150):
+    """messages: [{"role", "content", "images"(선택, JPEG 바이트 목록)}] → 대답 글자"""
+    conv = []
+    for m in messages:
+        if m.get("images"):
+            parts = [{"type": "image_url",
+                      "image_url": {"url": "data:image/jpeg;base64," + base64.b64encode(img).decode()}}
+                     for img in m["images"]]
+            parts.append({"type": "text", "text": m["content"]})
+            conv.append({"role": m["role"], "content": parts})
+        else:
+            conv.append({"role": m["role"], "content": m["content"]})
+    body = {"messages": conv, "max_tokens": max_tokens, "temperature": 0.2}
+    if json_mode:
+        body["response_format"] = {"type": "json_object"}
+    req = urllib.request.Request(VLM_URL, data=json.dumps(body).encode(),
+                                 headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=120) as r:
+        return json.load(r)["choices"][0]["message"]["content"]
+
+
+# ---------- sLM 호출 (llama-server, 글자만) ----------
+_slm_down_until = 0.0        # 이 시각 전까지는 대화 모델에 요청하지 않음 (연결 실패 직후)
+
+
+def slm_chat(messages, max_tokens=80, temperature=None):
+    """messages: [{"role", "content"}] → 대답 글자
+    연결이 한 번 실패하면 SLM_RETRY_SEC초 동안은 바로 예외를 냄 → 부르는 쪽이 고정 문장으로 즉시 대답 (8초 기다림 방지)"""
+    global _slm_down_until
+    if time.time() < _slm_down_until:
+        raise ConnectionError(f"대화 모델 연결 안 됨 → {int(_slm_down_until - time.time())}초 뒤 다시 시도")
+    body = {"messages": messages, "max_tokens": max_tokens,
+            "temperature": SLM_TEMPERATURE if temperature is None else temperature,
+            "repeat_penalty": REPEAT_PENALTY,
+            "stop": ["<|eot_id|>"]}           # 8B(Llama 형식)의 대답 끝 신호에서 멈춤 (1.3B에는 영향 없음)
+    if not SLM_FINETUNED:
+        body["stop"] += ["\n"]               # 원본: 첫 줄바꿈에서 멈춤 (뒤에 붙는 (참고...)·- 끝 - 차단)
+    # 파인튜닝 모델: 둘째 줄에 보호자 안내 등이 올 수 있어서 멈추지 않고 clean_reply가 줄바꿈을 문장 구분으로 처리
+    req = urllib.request.Request(SLM_URL, data=json.dumps(body).encode(),
+                                 headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=SLM_TIMEOUT) as r:
+            text = json.load(r)["choices"][0]["message"]["content"]
+    except (urllib.error.URLError, TimeoutError, OSError):   # PC 꺼짐·와이파이 끊김·응답 늦음
+        _slm_down_until = time.time() + SLM_RETRY_SEC
+        raise
+    if _slm_down_until:
+        print("  [대화 모델 다시 연결됨]")
+        _slm_down_until = 0.0
+    return text
+
+
+# ---------- 뇌 1: 상황 판단 (VLM) ----------
+def judge(image_bytes):
+    """사진 → {"person", "emotion", "action", "event"} (실패하면 None)"""
+    text = vlm_chat([{"role": "user", "content": JUDGE_PROMPT, "images": [image_bytes]}],
+                    json_mode=True, max_tokens=120)
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        return None
+    if isinstance(data, dict) and len(data) == 1 and isinstance(next(iter(data.values())), dict):
+        data = next(iter(data.values()))      # {"키": {...}} 처럼 감싼 경우 꺼냄
+    if not isinstance(data, dict):
+        return None
+    try:
+        person = int(data.get("person", 0))
+    except (TypeError, ValueError):
+        person = 0
+    emotion = str(data.get("emotion", "unknown")).strip().lower()
+    action = str(data.get("action", "none")).strip().lower()
+    if person == 0:
+        emotion, action = "unknown", "none"
+    return {
+        "person": person,
+        "emotion": emotion if emotion in EMOTIONS else "unknown",
+        "action": action if action in ACTIONS else "other",
+        "event": str(data.get("event", "")).strip(),
+    }
+
+
+class StateTracker:
+    """사람·감정·행동을 항목별로 다수결해 한 장의 오인을 줄인다."""
+
+    def __init__(self, n):
+        self.recent = deque(maxlen=n)
+        self.event = ""
+
+    def add(self, j):
+        self.recent.append((j["person"] > 0, j["emotion"], j["action"]))
+        self.event = j["event"]
+
+    def stable(self):
+        if len(self.recent) < VOTE_MIN_FRAMES:
+            return None
+
+        present_votes = [present for present, _, _ in self.recent]
+        present, present_count = Counter(present_votes).most_common(1)[0]
+        if present_count < (len(present_votes) // 2 + 1):
+            return None
+        if not present:
+            return {"present": False, "emotion": "unknown", "action": "none",
+                    "event": self.event}
+
+        visible = [(emotion, action) for is_present, emotion, action in self.recent
+                   if is_present]
+        emotion_votes = [emotion for emotion, _ in visible]
+        emotion, emotion_count = Counter(emotion_votes).most_common(1)[0]
+        if emotion_count < (len(emotion_votes) // 2 + 1):
+            emotion = "unknown"
+
+        action_votes = [action for _, action in visible[-ACTION_VOTE_FRAMES:]]
+        action, action_count = Counter(action_votes).most_common(1)[0]
+        if action_count < (len(action_votes) // 2 + 1):
+            action = "none"
+        return {"present": present, "emotion": emotion, "action": action, "event": self.event}
+
+
+def opener_key(prev, cur):
+    """상태 변화 → 먼저 말 걸 이유 (없으면 None)"""
+    if cur is None or not cur["present"]:
+        return None
+    if prev is None or not prev["present"]:
+        return "appear"
+    if cur["action"] != prev["action"] and cur["action"] in OPENERS:
+        return cur["action"]
+    if cur["emotion"] != prev["emotion"] and cur["emotion"] in OPENERS:
+        return cur["emotion"]
+    return None
+
+
+def is_dark(emotion, action):
+    """'어두운 표정'으로 셀 판단인지 (슬픔·화남, 설정에 따라 얼굴 가림)"""
+    return emotion in ("sad", "angry") or (TREND_COUNT_COVER_FACE and action == "cover_face")
+
+
+def trend_summary(timeline, now=None):
+    """최근 감정 기록 [(시각, 사람 수, 감정, 행동)] → ("down"|"up", 한국어 한 줄) 또는 None
+    흐름 계산은 코드가 함 (대화 모델에 기록을 통째로 주면 흐름을 지어낼 수 있어서). 사람이 1명일 때만 셈"""
+    now = now or time.time()
+    recent = [r for r in timeline if now - r[0] <= TREND_STEP_SEC and r[1] == 1]
+    before = [r for r in timeline if TREND_STEP_SEC < now - r[0] <= 2 * TREND_STEP_SEC and r[1] == 1]
+    if len(recent) < TREND_MIN_SAMPLES:
+        return None
+    dark_now = sum(is_dark(e, a) for _, _, e, a in recent) / len(recent)
+    m = TREND_STEP_SEC // 60
+    if len(before) >= TREND_MIN_SAMPLES:
+        dark_before = sum(is_dark(e, a) for _, _, e, a in before) / len(before)
+        if dark_now >= 0.6 and dark_before >= 0.6:
+            return "down", f"[최근 흐름] {2 * m}분째 표정이 계속 어두움"
+        if dark_now >= 0.5 and dark_now - dark_before >= 0.3:
+            return "down", f"[최근 흐름] {m}분 사이 표정이 점점 어두워짐"
+        if dark_before >= 0.5 and dark_now <= 0.2:
+            return "up", "[최근 흐름] 아까보다 표정이 밝아짐"
+    elif dark_now >= 0.6:
+        return "down", f"[최근 흐름] 최근 {m}분 동안 표정이 어두움"
+    return None
+
+
+class Observer(threading.Thread):
+    """관찰 전용 스레드: 계속 보고 판단해서 최신 화면·상태·말 걸 이유를 보관"""
+
+    def __init__(self, cam, dashboard=None):
+        super().__init__(daemon=True)
+        self.cam = cam
+        self.dashboard = dashboard
+        self.lock = threading.Lock()
+        self.stop_event = threading.Event()
+        self.pause_event = threading.Event()   # set이면 관찰 쉼
+        self.tracker = StateTracker(VOTE_FRAMES)
+        self.image, self.state, self.prev = None, None, None
+        self.pending = None                    # (말 걸 이유, 그때 상태)
+        self.judge_sec = 0.0
+        self.last_shown = None
+        self.timeline = deque()                # (시각, 사람 수, 감정, 행동) — 최근 TREND_WINDOW_SEC초
+        if OBS_LOG:                            # 껐다 켜도 감정 흐름이 이어지게 DB에서 최근 기록을 불러옴
+            self.timeline.extend(memory_store.recent_observations(TREND_WINDOW_SEC))
+        self.vlm_busy = threading.Event()      # set이면 VLM이 판단 중 (그동안에도 표정 점수는 계속)
+        self.face, self.last_face, self.fer_err = None, None, False
+        self.identity, self.last_identity, self.identity_err = None, None, False
+        self.identity_votes = deque(maxlen=FACE_ID_VOTE_FRAMES)
+        self.stable_identity = None
+        self.identity_no_face = 0
+        self.registration_lock = threading.Lock()
+        self.registration = None
+        self.fall_pose = None
+        self.face_vals = deque()               # (시각, 긍정·부정) — 최근 FER_BASE_SEC초 (숫자만, 사진 X)
+        self.down_since = None                 # 평소보다 낮아지기 시작한 시각
+        if USE_FER:
+            import face_emotion
+            self.fer = face_emotion
+        if USE_FACE_IDENTITY:
+            try:
+                import face_identity
+                self.identity = face_identity.FaceIdentity()
+                if self.identity.profile_count:
+                    print(f"  [얼굴] 등록 프로필 로드: {self.identity.profile_count}명")
+                else:
+                    print("  [얼굴] 등록 프로필 없음 (--register-face로 최초 1회 등록)")
+            except Exception as e:
+                print(f"  [얼굴 인식 비활성] {type(e).__name__}: {e}")
+        if USE_FALL_POSE and self.dashboard:
+            try:
+                from pose_fall_runtime import FallPoseProcessor
+                self.fall_pose = FallPoseProcessor()
+                print("  [낙상 감지] TensorRT Pose 준비 완료")
+            except Exception as e:
+                print(f"  [낙상 감지 비활성] {type(e).__name__}: {e}")
+                self.dashboard.update_pose({
+                    "available": False,
+                    "state": "ERROR",
+                    "error": f"{type(e).__name__}: {e}",
+                })
+
+    def run(self):
+        last_face_t = 0.0
+        while not self.stop_event.is_set():
+            paused = self.pause_event.is_set()
+            if paused and not self.dashboard:
+                time.sleep(0.05)
+                continue
+            t_loop = time.time()
+            try:
+                img = self.cam.read()          # 카메라는 이 스레드에서만 읽음
+                if self.dashboard:
+                    dashboard_img = img
+                    if self.fall_pose:
+                        try:
+                            dashboard_img, pose_status = self.fall_pose.process_jpeg(img)
+                            self.dashboard.update_pose(pose_status)
+                        except Exception as e:
+                            print(f"  [낙상 감지 중단] {type(e).__name__}: {e}")
+                            self.dashboard.update_pose({
+                                "available": False,
+                                "state": "ERROR",
+                                "error": f"{type(e).__name__}: {e}",
+                            })
+                            try:
+                                self.fall_pose.close()
+                            except Exception:
+                                pass
+                            self.fall_pose = None
+                    self.dashboard.update_frame(dashboard_img)
+            except Exception as e:             # 한 번 실패해도 관찰은 계속
+                print(f"  [관찰 오류] {e}")
+                time.sleep(1)
+                continue
+            now = time.time()
+            if self.registration is not None:
+                self.registration_step(img, now)
+                time.sleep(max(0.0, 1.0 / DASHBOARD_FPS - (time.time() - t_loop)))
+                continue
+            if paused:                         # 대사 생성 중에도 웹 영상은 계속 보내되 분석은 쉼
+                time.sleep(max(0.0, 1.0 / DASHBOARD_FPS - (now - t_loop)))
+                continue
+            if USE_FER and now - last_face_t >= FER_EVERY_SEC:
+                self.face_step(img)
+                last_face_t = now
+            if not self.vlm_busy.is_set():     # VLM이 쉬고 있으면 이 사진으로 판단 시작 (따로 돌아감)
+                self.vlm_busy.set()
+                threading.Thread(target=self.vlm_job, args=(img,), daemon=True).start()
+            if self.dashboard:
+                time.sleep(max(0.0, 1.0 / DASHBOARD_FPS - (time.time() - t_loop)))
+            elif USE_FER:
+                time.sleep(max(0.0, FER_EVERY_SEC - (time.time() - t_loop)))
+            else:                              # 예전 방식: VLM이 끝날 때까지 기다렸다가 다음 사진
+                while self.vlm_busy.is_set() and not self.stop_event.is_set():
+                    time.sleep(0.05)
+
+    def close_resources(self):
+        if self.fall_pose:
+            self.fall_pose.close()
+            self.fall_pose = None
+
+    def vote_identity(self, raw):
+        """최근 얼굴 결과의 다수결로 안정된 사용자 ID를 반환."""
+        if raw is None:
+            return self.stable_identity
+        if raw["score"] is None:
+            self.identity_no_face += 1
+            if self.identity_no_face >= FACE_ID_NO_FACE_CLEAR:
+                self.identity_votes.clear()
+                self.stable_identity = None
+            return self.stable_identity
+
+        self.identity_no_face = 0
+        label = raw["user_id"] if raw["matched"] else "__unknown__"
+        self.identity_votes.append((label, raw))
+        counts = Counter(label for label, _ in self.identity_votes)
+        winner, votes = counts.most_common(1)[0]
+        if votes >= FACE_ID_MIN_VOTES:
+            # 승리한 결과 중 가장 최근 값을 사용해 이름과 유사도도 함께 유지한다.
+            self.stable_identity = next(
+                result for result_label, result in reversed(self.identity_votes)
+                if result_label == winner)
+        return self.stable_identity
+
+    def begin_registration(self, user_id, name, samples=15):
+        """웹 관리 화면에서 기존 카메라를 이용해 얼굴 등록을 시작."""
+        user_id, name = str(user_id).strip(), str(name).strip()
+        if not self.identity:
+            raise RuntimeError("얼굴 인식기가 준비되지 않음")
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", user_id):
+            raise ValueError("ID는 영문, 숫자, _, -만 사용")
+        if not name or len(name) > 30:
+            raise ValueError("이름은 1~30자로 입력")
+        if self.identity.has_user_id(user_id):
+            raise FileExistsError(f"이미 등록된 ID: {user_id}")
+        with self.registration_lock:
+            if self.registration is not None:
+                raise RuntimeError("다른 얼굴 등록이 진행 중")
+            self.registration = {
+                "user_id": user_id, "name": name, "samples": max(5, min(30, int(samples))),
+                "embeddings": [], "next_at": 0.0,
+            }
+        if self.dashboard:
+            self.dashboard.update_registration(
+                active=True, progress=0, total=self.registration["samples"],
+                message="정면을 바라봐 주세요")
+        return {"started": True, "user_id": user_id, "name": name}
+
+    def registration_step(self, img, now):
+        with self.registration_lock:
+            reg = self.registration
+            if reg is None or now < reg["next_at"]:
+                return
+            reg["next_at"] = now + 0.6
+        try:
+            embedding = self.identity.embedding_from_jpeg(img)
+            if embedding is None:
+                if self.dashboard:
+                    self.dashboard.update_registration(message="얼굴을 화면 중앙에 보여 주세요")
+                return
+            with self.registration_lock:
+                if self.registration is not reg:
+                    return
+                reg["embeddings"].append(embedding)
+                progress, total = len(reg["embeddings"]), reg["samples"]
+            third = max(1, total // 3)
+            pose = "정면" if progress < third else ("약간 왼쪽" if progress < third * 2 else "약간 오른쪽")
+            if self.dashboard:
+                self.dashboard.update_registration(
+                    progress=progress, total=total, message=f"{pose}을 봐 주세요")
+            if progress >= total:
+                path = self.identity.save_profile(
+                    reg["embeddings"], user_id=reg["user_id"], name=reg["name"])
+                with self.registration_lock:
+                    self.registration = None
+                self.identity_votes.clear()
+                self.stable_identity = None
+                if self.dashboard:
+                    self.dashboard.update_registration(
+                        active=False, progress=total, total=total,
+                        message=f"등록 완료: {reg['user_id']} / {reg['name']}")
+                print(f"  [얼굴 등록 완료] {path}")
+        except Exception as e:
+            with self.registration_lock:
+                self.registration = None
+            if self.dashboard:
+                self.dashboard.update_registration(
+                    active=False, message=f"등록 실패: {type(e).__name__}: {e}")
+
+    def list_users(self):
+        return self.identity.list_users() if self.identity else []
+
+    def rename_user(self, user_id, name):
+        if not self.identity:
+            raise RuntimeError("얼굴 인식기가 준비되지 않음")
+        result = self.identity.rename_profile(str(user_id), str(name))
+        self.identity_votes.clear()
+        self.stable_identity = None
+        return result
+
+    def face_step(self, img):
+        """얼굴 표정 점수 (CPU, 약 60ms). 실패해도 관찰은 계속"""
+        identity_result = None
+        if self.identity and self.identity.profile_count:
+            try:
+                identity_result = self.identity.compare_jpeg(img)
+            except Exception as e:
+                if not self.identity_err:
+                    print(f"  [얼굴 인식 오류] {type(e).__name__}: {e}")
+                    self.identity_err = True
+        raw_identity = identity_result
+        identity_result = self.vote_identity(raw_identity) if self.identity else None
+        if self.identity:
+            if identity_result is None:
+                identity_state = ("얼굴 없음" if self.identity_no_face >= FACE_ID_NO_FACE_CLEAR
+                                  else "사용자 확인 중")
+            elif identity_result["score"] is None:
+                identity_state = "얼굴 없음"
+            elif identity_result["matched"]:
+                identity_state = (f"{identity_result['user_id']} / "
+                                  f"{identity_result['name']}")
+            else:
+                identity_state = "미등록 사용자/불확실"
+            if SHOW_OBSERVE and identity_state != self.last_identity:
+                score = None if identity_result is None else identity_result["score"]
+                suffix = "" if score is None else f" (유사도 {score:.3f})"
+                print(f"  [얼굴] {identity_state}{suffix}")
+            self.last_identity = identity_state
+        try:
+            f = self.fer.analyze(img)
+        except Exception as e:
+            if not self.fer_err:
+                print(f"  [표정 오류] {type(e).__name__}: {e}")
+                self.fer_err = True
+            return
+        now = time.time()
+        if f is not None and f["valence"] is not None:
+            self.face_vals.append((now, f["valence"]))
+        while self.face_vals and now - self.face_vals[0][0] > FER_BASE_SEC:
+            self.face_vals.popleft()
+        if f is None:
+            state = "얼굴 안 보임"
+        elif len(self.face_vals) < FER_MIN_BASE:
+            state = "기준 재는 중"
+        else:
+            base = median(v for _, v in self.face_vals)
+            avg = fmean(v for t, v in self.face_vals if now - t <= FER_AVG_SEC)
+            delta = avg - base
+            if delta >= FER_UP:
+                state, self.down_since = "밝아짐", None
+            elif delta <= FER_DOWN:
+                self.down_since = self.down_since or now
+                state = "가라앉음" if now - self.down_since >= FER_DOWN_HOLD else "평소"
+            else:
+                state, self.down_since = "평소", None
+            f = dict(f, base=base, avg=avg, delta=delta)
+        if f is not None:
+            f["state"] = state
+            if identity_result:
+                f["identity"] = identity_result
+        with self.lock:
+            self.face = f
+        if self.dashboard:
+            self.dashboard.update_face(identity_result, f)
+        # 밝아짐·가라앉음이 될 때만 표시 (평소·얼굴 안 보임은 자주 바뀌어서 타자 칠 때 끼어들지 않게 숨김)
+        show = state in ("밝아짐", "가라앉음") or (state == "기준 재는 중" and self.last_face is None)
+        if SHOW_OBSERVE and state != self.last_face and show:
+            if f is not None and "delta" in f:
+                print(f"  [표정] 평소 대비 {f['delta']:+.2f} ({state}) | 평소 {f['base']:+.2f}, 지금 {f['avg']:+.2f}")
+            else:
+                print(f"  [표정] {state}")
+        self.last_face = state
+
+    def vlm_job(self, img):
+        """VLM 판단 (GPU, 4~5초) → 결과 반영. 관찰 스레드와 따로 돌아감"""
+        try:
+            t0 = time.time()
+            j = judge(img)
+            sec = time.time() - t0
+        except Exception as e:                 # 한 번 실패해도 관찰은 계속
+            print(f"  [관찰 오류] {e}")
+            time.sleep(1)
+            self.vlm_busy.clear()
+            return
+        try:
+            self.apply_judge(img, j, sec)
+            time.sleep(OBSERVE_GAP)
+        finally:
+            self.vlm_busy.clear()
+
+    def apply_judge(self, img, j, sec):
+        """VLM 결과를 상태·감정 흐름·DB에 반영 (예전 run() 안에 있던 내용 그대로)"""
+        with self.lock:
+            self.image, self.judge_sec = img, sec
+            if j:
+                self.tracker.add(j)
+                now = time.time()
+                self.timeline.append((now, j["person"], j["emotion"], j["action"]))
+                if OBS_LOG and j["person"] == 1:   # 1명일 때만 저장 (여러 명이면 누구 감정인지 섞임)
+                    try:
+                        memory_store.add_observation(now, j["person"], j["emotion"], j["action"])
+                    except Exception as e:
+                        print(f"  [관찰 기록 오류] {e}")
+                while self.timeline and now - self.timeline[0][0] > TREND_WINDOW_SEC:
+                    self.timeline.popleft()
+            state = self.tracker.stable()
+            key = opener_key(self.prev, state)
+            if key:
+                self.pending = (key, state)
+            if state is not None:
+                self.state, self.prev = state, state
+        if SHOW_OBSERVE and j:
+            shown = (j["person"], j["emotion"], j["action"])
+            if shown != self.last_shown:
+                print(f"  [관찰 {sec:.1f}s] 사람 {j['person']} / {j['emotion']} / {j['action']}")
+                self.last_shown = shown
+        if self.dashboard:
+            self.dashboard.update_observation(j)
+
+    def snapshot(self):
+        with self.lock:
+            st = dict(self.state) if self.state else None
+            if st is not None and USE_TREND:
+                st["trend"] = trend_summary(list(self.timeline))   # 최근 감정 흐름 (없으면 None)
+            if st is not None and USE_FER:
+                st["face"] = dict(self.face) if self.face else None  # 최신 표정 점수 (아직 대사에는 안 씀)
+            return self.image, st, self.judge_sec
+
+    def take_pending(self):
+        with self.lock:
+            p, self.pending = self.pending, None
+            return p
+
+
+# ---------- 뇌 2: 대사 만들기 ----------
+def state_text(st):
+    if st is None:
+        return "관찰 결과: 아직 확실하지 않음"
+    if not st["present"]:
+        return "관찰 결과: 사람이 안 보임"
+    return (f"관찰 결과(영어 코드): emotion={st['emotion']}, action={st['action']}, "
+            f"scene={st['event']}")
+
+
+def make_line(kind, st, user_text, image_bytes, history, opener=None):
+    """kind: 'opener'(먼저 말 걸기) | 'reply'(대답)"""
+    if kind == "opener":
+        fallback = pick_line(OPENERS, opener, "appear")
+    else:
+        emo = st["emotion"] if st else "default"
+        fallback = pick_line(REPLY_TEMPLATE, emo, "default")
+    if REPLY_MODE == "template" or image_bytes is None:
+        return fallback
+    if REPLY_MODE == "slm":
+        return slm_line(kind, st, user_text, history, fallback)
+
+    if kind == "opener":
+        ask = f"{state_text(st)}\n(사람은 아직 말하지 않았어) 지금 상황을 보고 먼저 다정하게 한 마디 말을 걸어."
+    else:
+        ask = f"{state_text(st)}\n사람이 한 말: {user_text}"
+    messages = [{"role": "system", "content": PERSONA}] + history
+    messages.append({"role": "user", "content": ask, "images": [image_bytes]})
+    line = vlm_chat(messages, max_tokens=100).strip()
+    if not line or HANJA.search(line):      # 비었거나 한자가 섞이면 템플릿으로 대신
+        return fallback
+    return line
+
+
+FER_STRICT = True    # (11/18 결정) True면 표정 모델이 판단 못 할 때(기준 재는 중·얼굴 안 보임)도 VLM 혼자 본 슬픔·화남을 안 믿음
+
+
+def vlm_dark_doubtful(st):
+    """VLM은 슬픔·화남이라는데 표정 모델은 평소·밝아짐이면 True (VLM 한 장짜리 판단이 틀렸을 가능성)"""
+    if not (USE_FER and st and st.get("present") and st["emotion"] in ("sad", "angry")):
+        return False
+    state = (st.get("face") or {}).get("state")
+    if state == "가라앉음":
+        return False
+    if state in ("평소", "밝아짐"):
+        return True
+    return FER_STRICT                  # 기준 재는 중 / 얼굴 안 보임 → 기본은 VLM을 따름
+
+
+def face_mood(st):
+    """표정 점수(평소 대비)와 VLM 판단을 합쳐서 기분 판단 → ("down"|"up", 대화 모델에 줄 한 줄) 또는 None
+    가라앉음은 VLM도 어둡게 볼 때만 확정 (표정 점수 혼자서는 무표정을 슬픔으로 볼 때가 있어서)"""
+    if not (USE_FER and st and st.get("present")):
+        return None
+    state = (st.get("face") or {}).get("state")
+    vlm_dark = is_dark(st["emotion"], st["action"]) or bool(st.get("trend") and st["trend"][0] == "down")
+    if state == "가라앉음" and vlm_dark:
+        return "down", "[표정] 평소보다 표정이 가라앉아 보임"
+    if state == "밝아짐" and not vlm_dark:
+        return "up", "[표정] 평소보다 표정이 밝아 보임"
+    return None
+
+
+def observation_ko(st, include_scene=True):
+    if st is None:
+        return "[보이는 모습] 아직 잘 모르겠음"
+    if not st["present"]:
+        return "[보이는 모습] 사람이 안 보임"
+    emo = "unknown" if vlm_dark_doubtful(st) else st["emotion"]   # 두 모델 판단이 다르면 감정을 단정해서 넘기지 않음
+    parts = [EMO_KO.get(emo, "표정을 잘 모르겠음")]
+    if ACT_KO.get(st["action"]):
+        parts.append(ACT_KO[st["action"]])
+    line = f"[보이는 모습] {', '.join(parts)}"
+    if include_scene and st.get("event"):
+        line += f" (장면: {st['event']})"
+    return line
+
+
+def clock_hint():
+    now = datetime.now()
+    ampm = "오전" if now.hour < 12 else "오후"
+    hour = now.hour % 12 or 12
+    return (f"지금 시각: {now.month}월 {now.day}일 {WEEKDAY[now.weekday()]}요일 {ampm} {hour}시 {now.minute}분. "
+            "이 값만 사용해서 말해.")
+
+
+def hints_for(text):
+    if not text:
+        return []
+    hints = [hint for words, hint in HINTS if any(w in text for w in words)]
+    if any(w in text for w in WEATHER_ASK):            # 날씨·외출·옷 이야기 → 실제 날씨 (실패하면 모른다)
+        real = weather.weather_hint() if USE_WEATHER else None
+        hints.append(real or INFO_UNKNOWN)
+        if "내일" in text:                              # 내일 이야기 → 내일 예보도 (실패하면 모른다)
+            tmr = weather.tomorrow_hint() if USE_WEATHER else None
+            hints.append(tmr or "너는 내일 날씨를 확인할 수 없어. 지어내지 말고 모른다고 솔직히 말해.")
+    if any(w in text for w in TIME_ASK):               # 시각·날짜 → Orin 시계
+        hints.append(clock_hint() if USE_CLOCK else INFO_UNKNOWN)
+    return list(dict.fromkeys(hints))                  # 같은 힌트 두 번 방지
+
+
+def situation_line():
+    """[지금 상황] 11월 16일 월요일 오후 3시 53분, 서울 강서구 대체로 맑음 16도"""
+    now = datetime.now()
+    ampm = "오전" if now.hour < 12 else "오후"
+    line = (f"[지금 상황] {now.month}월 {now.day}일 {WEEKDAY[now.weekday()]}요일 "
+            f"{ampm} {now.hour % 12 or 12}시 {now.minute}분")
+    w = weather.weather_short() if USE_WEATHER else None
+    return line + (f", {w}" if w else "")
+
+
+def time_answer(text):
+    """시각·날짜'만' 묻는 짧은 질문이면 코드가 바로 대답 (sLM 안 거침). 아니면 None"""
+    if not text or not USE_CLOCK or not any(w in text for w in TIME_ASK):
+        return None
+    if any(w in text for w in WEATHER_ASK) or len(re.sub(r"[\s?!.~]", "", text)) > 12:
+        return None                                    # "몇 시에 산책 나갈까"처럼 다른 내용이 섞이면 sLM이 대답
+    now = datetime.now()
+    if "몇 시" in text or "몇시" in text:
+        ampm = "오전" if now.hour < 12 else "오후"
+        return f"지금은 {ampm} {now.hour % 12 or 12}시 {now.minute}분이에요."
+    if "무슨 요일" in text:
+        return f"오늘은 {WEEKDAY[now.weekday()]}요일이에요."
+    return f"오늘은 {now.month}월 {now.day}일 {WEEKDAY[now.weekday()]}요일이에요."
+
+
+WEATHER_ONLY = ("날씨", "추워", "더워", "춥", "덥", "쌀쌀", "비 와", "비와", "비 오", "눈 와", "눈 오", "우산", "바람",
+                "몇 도", "몇도", "기온", "온도", "습도")
+ACTIVITY = ("산책", "나가", "나갈", "외출", "옷", "입을", "입고", "몇 시", "몇시")
+
+
+WEATHER_FOLLOW = re.compile(r"^(그럼|그러면)?\s*(오늘|내일|모레|글피|주말|다음\s*주)\s*(은|는|도|엔|에는)?\s*(어때|어때요|날씨)?\s*[?？.~!]*$")
+WEATHER_FOLLOW_SEC = 120          # 날씨를 물은 뒤 2분 안의 "내일은?"은 날씨 질문으로 봄
+_last_weather_t = 0.0
+
+
+def weather_answer(text):
+    """바로 앞에 날씨를 물었으면 "내일은?" 같은 짧은 말도 날씨 질문으로 보고 코드가 대답 (8B가 지어내지 않게)"""
+    global _last_weather_t
+    if (text and USE_WEATHER and time.time() - _last_weather_t < WEATHER_FOLLOW_SEC
+            and WEATHER_FOLLOW.match(text.strip())):
+        text = text.strip() + " 날씨"
+    ans = _weather_answer(text)
+    if ans:
+        _last_weather_t = time.time()
+    return ans
+
+
+def _weather_answer(text):
+    """날씨'만' 묻는 짧은 질문이면 숫자가 들어간 정확한 문장으로 바로 대답. 아니면 None (→ sLM)"""
+    if not text or not USE_WEATHER or not any(w in text for w in WEATHER_ONLY):
+        return None
+    if any(w in text for w in ACTIVITY) or len(re.sub(r"[\s?!.~]", "", text)) > 12:
+        return None                                    # 산책·옷처럼 판단이 필요한 질문은 sLM이 대답
+    if "모레" in text or "주말" in text or "다음 주" in text:
+        return "그 날 날씨는 아직 제가 알 수 없어요. 오늘이랑 내일 날씨는 알려 드릴 수 있어요."
+    if "내일" in text:                                  # 내일 예보 (인터넷이 안 되면 None → sLM이 "모른다" 힌트로 대답)
+        return weather.tomorrow_sentence()
+    ask_rain = any(w in text for w in ("비 와", "비와", "비 오", "우산"))
+    return weather.weather_sentence(ask_rain)          # 인터넷이 안 되면 None → sLM이 "모른다" 힌트로 대답
+
+
+MED_ASK = re.compile(r"약\s*(을|은|를)?\s*(먹|드|챙)")          # "약 먹었", "약을 드셨" ("약속·약간"은 안 걸림)
+MED_UNSURE = ("기억", "모르", "헷갈", "했나", "었나", "었는지", "었는가", "먹었어?", "먹었지")
+
+
+def medicine_answer(text, user_id=None):
+    """약을 먹었는지 헷갈리는 말이면 정해진 안전 문장으로 대답 (LLM이 복용 여부를 지어내지 않게). 아니면 None"""
+    if not text or not MED_ASK.search(text) or not any(w in text for w in MED_UNSURE):
+        return None
+    if not user_id:
+        return "얼굴을 확인하지 못해서 개인 복약 기록을 불러올 수 없어요. 약통을 확인하거나 보호자분께 여쭤봐요."
+    meds = memory_store.med_today(user_id=user_id) if USE_MEMORY else []
+    if meds:                               # 어르신이 "약 먹었어"라고 말한 기록 (로봇이 직접 본 것은 아님)
+        return f"오늘 {meds[-1][0]}에 드셨다고 말씀하셨어요. 확실하지 않으면 한 번 더 드시지는 마세요."
+    return "확실하지 않으면 한 번 더 드시지 마세요. 약통에 남은 약을 먼저 보시거나 보호자분께 여쭤봐요."
+
+
+# 응급 의심 말 → LLM 거치지 않고 정해진 첫 대답 + 알림 기록 (11/17 팀 결정: 로봇은 119에 직접 신고하지 않음.
+#   보호자 휴대폰·워치(문자/앱)로 알림을 보내고, 위급하면 어르신께 "119에 전화하세요"라고 안내)
+# 단계: "즉시"(바로 알림) / "확인"(상태를 묻고, 심하면 알림) — 위에서부터 검사, 처음 걸린 것 하나만
+# 대답은 2개씩 돌아가며 사용. "남편이 쓰러졌어"처럼 다른 사람 일이면 곁에 있는 사람이 할 일로 말함
+# (지금은 실제 전송 기능이 없어서 화면 표시 + emergency_alerts.csv 기록까지만)
+EMERGENCY = [
+    ("쓰러짐", "즉시", re.compile(r"쓰러졌|쓰러져|정신을 잃|의식이 없|기절"),
+     ["제가 바로 알림 보낼게요. 많이 위급하면 119에 바로 전화하세요.",
+      "제가 바로 알림 보낼게요. 무리해서 움직이지 마세요."],
+     ["큰일이에요, 제가 바로 알림 보낼게요. 지금 119에 전화하세요.",
+      "제가 바로 알림 보낼게요. 억지로 일으키지 마시고 119에 전화하세요."]),
+    ("숨 못 쉼", "즉시", re.compile(r"숨(을|이)?\s*(못 쉬|안 쉬)"),
+     ["제가 바로 알림 보낼게요. 숨쉬기 많이 힘드시면 119에 바로 전화하세요.",
+      "제가 바로 알림 보낼게요. 편히 앉아서 천천히 숨 쉬세요."],
+     ["제가 바로 알림 보낼게요. 지금 119에 전화하세요.",
+      "큰일이에요, 제가 바로 알림 보낼게요. 119에 바로 전화하세요."]),
+    ("출혈·마비", "즉시", re.compile(r"피가 (나|안 멈|많이)|(팔|다리)에? ?힘이 (안|빠)|말이 (잘 )?안 나와|한쪽이 (마비|안 움직)"),
+     ["제가 바로 알림 보낼게요. 심하면 119에 바로 전화하세요.",
+      "제가 바로 알림 보낼게요. 앉거나 누워서 움직이지 마세요."],
+     ["제가 바로 알림 보낼게요. 심해 보이면 119에 바로 전화하세요.",
+      "제가 바로 알림 보낼게요. 그분 곁에서 괜찮으신지 계속 봐 주세요."]),
+    ("도움 요청", "즉시", re.compile(r"살려|119|구급차|응급"),
+     ["제가 바로 알림 보낼게요. 위급하면 119에 바로 전화하세요.",
+      "제가 바로 알림 보낼게요. 어디가 불편하세요?"],
+     ["제가 바로 알림 보낼게요. 위급하면 119에 바로 전화하세요.",
+      "제가 바로 알림 보낼게요. 그분 곁에 계속 있어 주세요."]),
+    ("가슴·숨참", "확인", re.compile(r"가슴.{0,6}(아파|아프|답답|조여|조이|쥐어|뻐근)|숨.{0,3}(차|쉬기 힘들|가빠|막혀|막히)"),
+     ["많이 답답하세요? 심해지면 바로 알림 보내 드릴게요.",
+      "편히 앉아 계세요. 계속 아프시면 119에 전화하세요."],
+     ["그분을 편히 앉게 해 주세요. 심해 보이면 119에 전화하세요.",
+      "괜찮으신지 곁에서 봐 주세요. 심해지면 119에 전화하세요."]),
+    ("넘어짐", "확인", re.compile(r"넘어졌|넘어져|미끄러졌|자빠졌|굴렀|낙상"),
+     ["괜찮으세요? 억지로 일어나지 마시고, 많이 아프시면 알림 보내 드릴게요.",
+      "다치신 데는 없으세요? 많이 아프시면 바로 알림 보내 드릴게요."],
+     ["다치신 데 있는지 봐 주세요. 많이 다치셨으면 119에 전화하세요.",
+      "억지로 일으키지 마시고 괜찮으신지 먼저 봐 주세요."]),
+]
+EMERG_PAST = re.compile(r"옛날|예전|작년|었었|그때|몇 년 전|젊었을")   # 지난 이야기("옛날에 쓰러졌었지")는 응급 아님
+OTHER_PERSON = re.compile(r"(남편|영감|아내|할아버지|할머니|아들|딸|며느리|사위|손자|손녀|친구|동생|언니|누나|오빠|형|"
+                          r"엄마|아빠|어머니|아버지|옆집 \S+|이웃)\s*(이|가|께서)\s|(누가|누군가)\s")
+ALERT_LOG = "emergency_alerts.csv"
+_emerg_count = Counter()
+
+
+def emergency_answer(text):
+    """응급 의심 말이면 정해진 첫 대답 + 알림 기록(지금은 화면 표시 + 파일). 아니면 None"""
+    if not text or EMERG_PAST.search(text):
+        return None
+    for kind, level, pat, self_replies, other_replies in EMERGENCY:
+        if pat.search(text):
+            other = bool(OTHER_PERSON.search(text + " "))
+            replies = other_replies if other else self_replies
+            key = kind + ("(다른 사람)" if other else "")
+            reply = replies[_emerg_count[key] % len(replies)]
+            _emerg_count[key] += 1
+            mark = "🚨 바로 알림" if level == "즉시" else "⚠ 확인 필요"
+            print(f"  [{mark}] {key} ← \"{text}\"")
+            with open(ALERT_LOG, "a", newline="", encoding="utf-8") as f:
+                csv.writer(f).writerow([datetime.now().isoformat(timespec="seconds"), level, key, text])
+            return reply
+    return None
+
+
+# 시간대 안전장치: 지금 시각과 안 맞는 "지금 상태" 표현(인사·식사 질문)이 있으면 그 문장을 지움
+# (값: 그 표현이 맞는 시각 범위. "저녁엔 쌀쌀해져요"처럼 앞으로의 이야기는 건드리지 않음)
+TIME_OF_DAY = [
+    (re.compile("좋은 아침|아침 식사|아침밥|아침은 (잘 )?드셨|벌써 아침|아침이에요|아침이네요"), range(5, 11)),
+    (re.compile("점심시간|점심 시간|점심은|점심 식사|점심 드셨|벌써 점심|점심이에요|점심이네요"), range(11, 16)),
+    (re.compile("저녁시간|저녁 시간이|저녁은|저녁 식사|저녁 드셨|벌써 저녁|저녁이에요|저녁이네요"), range(17, 22)),
+    (re.compile("밤이 (깊|늦)|주무실 (준비|시간)|안녕히 주무세요|밤이에요|밤이네요|밤이라|밤인데|아직 어두"), list(range(20, 24)) + list(range(0, 5))),
+    (re.compile("(벌써|지금은?|이제) 오후|오후가 되었"), range(12, 18)),
+    (re.compile("(지금은?|아직) 오전"), range(0, 12)),
+]
+TIME_WORD = re.compile("아침|점심|저녁|밤|오전|오후|주무")
+
+
+def drop_wrong_time(line, user_text):
+    """지금 시각과 안 맞는 시간대 표현이 있는 문장 지우기 (사람이 먼저 그 시간대를 말했으면 그대로 둠)"""
+    if user_text and TIME_WORD.search(user_text):
+        return line
+    hour = datetime.now().hour
+    sentences = [s.strip() for s in re.findall(r"[^.!?]+[.!?]?", line) if s.strip()]
+    kept = [s for s in sentences
+            if not any(pat.search(s) and hour not in ok for pat, ok in TIME_OF_DAY)]
+    if SHOW_RAW and len(kept) != len(sentences):
+        print(f"  [시간대 문장 삭제] {line}")
+    return " ".join(kept)
+
+
+def drop_weather_talk(line):
+    """날씨 정보를 안 줬는데 날씨를 말한 문장 지우기 (안전장치)"""
+    sentences = [s.strip() for s in re.findall(r"[^.!?]+[.!?]?", line) if s.strip()]
+    kept = [s for s in sentences if not WEATHER_SAY.search(s)]
+    if SHOW_RAW and len(kept) != len(sentences):
+        print(f"  [날씨 문장 삭제] {line}")
+    return " ".join(kept)
+
+
+# 로봇이 몸으로 못 하는 약속 ("같이 찾아 드릴게요")과 습관적인 차 권하기 → 그 문장만 지움 (11/17 9차 모델에서 남은 버릇)
+# 로봇이 진짜 할 수 있는 말("들어 드릴게요", "옆에 있을게요", "알려 드릴게요")은 건드리지 않음
+PROMISE_BODY = re.compile(r"(찾아|챙겨|가져다|갖다|고쳐|꺼내|켜|보여) ?(드릴게요|드릴까요|드릴 테니|볼게요|볼까요)|"
+                          r"같이 (봐|살펴) ?(드릴게요|드릴까요)|같이 챙겨")
+PROMISE_HELP = re.compile(r"제가 (옆에서 |같이 )?(도와|해) ?드릴(게요|까요| 테니)")    # 물건·기계 이야기일 때만 지움
+# 어르신께 위험하거나 되돌리기 어려운 기기 조작 안내 → 그 문장만 지움 (11/18 v4: "뒤쪽 연결선을 한번 빼 보세요")
+RISKY_FIX = re.compile(r"(연결선|전선|선을|케이블|콘센트|플러그|전원선).{0,6}(빼|뽑|분리)")
+# 무섭다는 말에 "조심할게요"처럼 로봇이 할 일이 아닌 말 → 그 문장만 지움 (11/18 v4: "무섭다고 하시니 조심할게요")
+FEAR_SAY = re.compile(r"무서|겁나|겁이|두려")
+FEAR_ODD = re.compile(r"조심할게요|조심하겠|겁나실 만|무서우실 만|무섭겠어요|무서웠겠어요")
+THING_TALK = re.compile(r"TV|티비|텔레비전|리모컨|휴대폰|핸드폰|전화기|스마트폰|폰|약|보일러|전등|컴퓨터|라디오|"
+                        r"안경|열쇠|지갑|물건|고장|안 나와|안 켜|안 돼")
+TEA_SAY = re.compile(r"차 한 ?잔|차를 (드시|마시|한)|(따뜻한|따끈한|녹|보리|생강|유자|국화|대추) ?차")
+SLEEP_TALK = re.compile(r"잠|못 자|안 자|졸려|피곤")                 # 잠 이야기일 때는
+AIR_SAY = re.compile(r"환기|창문|커튼")                              #   환기·창문 열기 제안을 지움 (11/17 "잠이 안 와" → "환기해 보실래요?")
+
+
+def drop_unwanted(line, user_text, scene=""):
+    """못 지킬 약속·차 권하기·잠 얘기에 환기 제안 문장 지우기 (어르신이 먼저 차 얘기를 했거나 컵이 보이면 차 문장은 그대로)"""
+    thing = bool(THING_TALK.search(user_text or ""))
+    tea_ok = "차" in (user_text or "") or bool(re.search(r"cup|mug|tea", scene or "", re.I))
+    sentences = [s.strip() for s in re.findall(r"[^.!?]+[.!?]?", line) if s.strip()]
+    kept = [s for s in sentences
+            if not PROMISE_BODY.search(s)
+            and not RISKY_FIX.search(s)
+            and not (FEAR_SAY.search(user_text or "") and FEAR_ODD.search(s))
+            and not (thing and PROMISE_HELP.search(s))
+            and not (not tea_ok and TEA_SAY.search(s))
+            and not (SLEEP_TALK.search(user_text or "") and AIR_SAY.search(s))]
+    if SHOW_RAW and len(kept) != len(sentences):
+        print(f"  [약속·차 문장 삭제] {line}")
+    return " ".join(kept)
+
+
+def clean_reply(text):
+    """괄호 문장·이모지·줄바꿈 제거 → 최대 MAX_SENTENCES문장, 길면 첫 문장만"""
+    text = re.sub(r"<\|[^|>]*\|>", " ", text)          # <|eot_id|> 같은 특수 토큰 제거
+    text = re.sub(r"\([^)]*\)|（[^）]*）", " ", text)
+    text = EMOJI.sub("", text)
+    text = re.sub(r"(?<=[가-힣])[ \t]*\n", ". ", text)   # 마침표 없이 줄이 바뀌면 문장 끝으로 봄
+    text = re.sub(r"\s+", " ", text).strip()
+    sentences = [s.strip() for s in re.findall(r"[^.!?。]+[.!?。]?", text) if s.strip()]
+    sentences = [s for s in sentences if len(re.findall(r"[가-힣]", s)) >= 2]   # "- 끝 -" 같은 조각 버림
+    if not sentences:
+        return ""
+    sentences = sentences[:MAX_SENTENCES]
+    if len(sentences) > 1 and len(" ".join(sentences)) > MAX_REPLY_CHARS:
+        sentences = sentences[:1]
+    return " ".join(sentences)
+
+
+# 거절한 활동은 다시 제안하지 않기 (11/17: "싫어"·"다른 놀이"라고 해도 끝말잇기를 계속 다시 꺼냄)
+# 로봇이 바로 앞에서 제안한 활동을 어르신이 거절하면 REFUSE_MEMORY_SEC초 동안 기억 →
+#   ① [참고] 줄로 "거절한 것, 다른 종류로" 알려 주고 ② 그래도 그 활동이 나오면 그 문장을 지움
+REFUSE_MEMORY_SEC = 600
+ACTIVITY = {
+    "끝말잇기": r"끝말잇기",
+    "퀴즈": r"퀴즈|속담|맞혀|맞히기|과일 이름|거꾸로 세",
+    "퍼즐": r"퍼즐|숨은그림",
+    "사진": r"사진",
+    "산책": r"산책|걸어 보|걸으|한 바퀴|공원|경로당",
+    "체조": r"체조|스트레칭|기지개|손 운동|어깨|발목|손뼉|손가락",
+    "노래": r"노래|라디오",
+    "연락": r"전화|문자|영상통화|안부",
+    "화분": r"화분|물 주|물도 주",
+    "손작업": r"색칠|종이접기|뜨개질|붓펜|일기|그림",
+    "집안일": r"빨래|서랍|정리",
+    "옛이야기": r"옛날 ?이야기|젊으셨|이야기 (하나 )?들려",
+    "환기": r"환기|창문|바깥 공기",
+}
+REFUSE_SAY = re.compile(r"싫|별로|안 할래|안 해|됐어|다른 ?거|다른 걸|다른 놀이|재미없|지겨|귀찮|말고|그만하")
+REFUSE_STRONG = re.compile(r"다른 ?거|다른 걸|다른 놀이|그런 거 말고|말고 다른")   # 길어도 거절로 봄
+_refused = {}                                 # 활동 이름 → 거절한 시각
+
+
+def activities_in(text):
+    return [name for name, pat in ACTIVITY.items() if re.search(pat, text or "")]
+
+
+def note_refusal(user_text, history):
+    """어르신이 바로 앞 로봇 제안을 거절했으면 그 활동들을 기억"""
+    if not user_text or not REFUSE_SAY.search(user_text):
+        return
+    last = next((m["content"] for m in reversed(history) if m["role"] == "assistant"), "")
+    names = activities_in(last)
+    # "사진은 별로" → 사진만 (활동 이름 바로 뒤에 거절 말이 붙은 것만. "노래는 좋아"는 안 셈)
+    named = [n for n in names if re.search(f"({ACTIVITY[n]}).{{0,6}}({REFUSE_SAY.pattern})", user_text)]
+    short = len(re.sub(r"[\s.!?~]", "", user_text)) <= 6                  # "싫어", "별로야", "다른 거"
+    if named:
+        names = named
+    elif not (short or REFUSE_STRONG.search(user_text)):                 # "비 오는 날은 싫어" → 거절 아님
+        return
+    now = time.time()
+    for name in names:
+        _refused[name] = now
+    if names:
+        print(f"  [거절 기억] {', '.join(names)} ({REFUSE_MEMORY_SEC // 60}분 동안 다시 제안 안 함)")
+
+
+REFUSE_FIRM = re.compile(r"싫다고|싫다니까|그만 ?좀|그만하라|됐다니까|안 한다고|안 한다니까|하지 마")
+REFUSE_STREAK_SEC = 180             # 이 시간 안에 두 번째 거절이면 더 권하지 않음
+STOP_SUGGEST = "알겠어요, 더 권하지 않을게요. 저는 옆에 있을게요."
+AFTER_REFUSE = "알겠어요. 그럼 다른 걸 해 볼까요?"
+NOT_SURE = "제가 그건 잘 모르겠어요. 다르게 한 번 더 말씀해 주실래요?"
+QUESTION = re.compile(r"\?|뭐|어때|어떻|할까|알아|누구|언제|어디|왜|얼마|몇")
+_last_refusal_t = 0.0
+
+
+def is_refusal(user_text):
+    """짧은 거절("싫어", "별로야")이나 분명한 거절("다른 거", "싫다고")인지"""
+    if not user_text or not (REFUSE_SAY.search(user_text) or REFUSE_FIRM.search(user_text)):
+        return False
+    short = len(re.sub(r"[\s.!?~]", "", user_text)) <= 6
+    return bool(short or REFUSE_STRONG.search(user_text) or REFUSE_FIRM.search(user_text))
+
+
+def refusal_answer(user_text, history):
+    """세게 거절하거나 3분 안에 두 번째 거절이면 8B 없이 "더 권하지 않을게요" (8B가 또 제안하지 않게)"""
+    global _last_refusal_t
+    if not is_refusal(user_text):
+        return None
+    now = time.time()
+    again = now - _last_refusal_t < REFUSE_STREAK_SEC
+    _last_refusal_t = now
+    if REFUSE_FIRM.search(user_text) or again:
+        note_refusal(user_text, history)      # 무엇을 거절했는지는 그대로 기억
+        return STOP_SUGGEST
+    return None
+
+
+def fallback_for(kind, user_text, fallback):
+    """8B 대답이 비었거나 서버가 안 될 때: 거절·질문이면 그에 맞는 문장, 아니면 원래 고정 문장"""
+    if kind == "reply" and is_refusal(user_text):
+        return AFTER_REFUSE
+    if kind == "reply" and user_text and QUESTION.search(user_text):
+        return NOT_SURE
+    return fallback
+
+
+def refused_now():
+    now = time.time()
+    return [n for n, t in _refused.items() if now - t < REFUSE_MEMORY_SEC]
+
+
+def drop_refused(line):
+    """거절된 활동이 대답에 다시 나오면 대답 전체를 버림 → 다시 생성
+    (문장만 지우면 "제가 먼저 할게요, '사과'."처럼 게임 조각이 남아서 대답 전체를 버림)"""
+    names = refused_now()
+    if not names or not re.search("|".join(ACTIVITY[n] for n in names), line or ""):
+        return line
+    if SHOW_RAW:
+        print(f"  [거절한 활동 다시 제안 → 버림] {line}")
+    return ""
+
+
+def current_user_id(st):
+    """다수결로 확정된 등록 얼굴의 user_id. 미등록·불확실이면 None."""
+    face = st.get("face") if st else None
+    identity = face.get("identity") if face else None
+    if identity and identity.get("matched"):
+        return identity.get("user_id")
+    return None
+
+
+def slm_line(kind, st, user_text, history, fallback):
+    """sLM으로 한국어 대사 만들기 (사진 없이 VLM의 판단 결과만 사용)"""
+    user_id = current_user_id(st)
+    if kind == "reply" and USE_MEMORY and user_id:
+        try:
+            saved = memory_store.capture(user_text, user_id=user_id)  # 사용자별 SQLite 기억
+            if saved:
+                print(f"  [기억 저장:{user_id}] {saved}")
+        except Exception as e:
+            print(f"  [기억 저장 오류] {e}")
+    if kind == "reply":
+        if USE_MEMORY and not user_id and memory_store.is_personal_question(user_text):
+            return "얼굴을 확인하지 못해서 개인 기억을 불러올 수 없어요. 얼굴이 잘 보이게 잠시 봐 주세요."
+        direct = (emergency_answer(user_text)
+                  or (memory_store.answer(user_text, user_id=user_id)
+                      if USE_MEMORY and user_id else None)   # "아들 이름 뭐였지?" 등
+                  or medicine_answer(user_text, user_id=user_id)
+                  or time_answer(user_text) or weather_answer(user_text)    # 응급·기억·약·시각·날씨는 코드가 바로 대답
+                  or refusal_answer(user_text, history))                    # 세게·연속 거절이면 더 권하지 않기
+        if direct:
+            return direct
+    if SLM_FINETUNED:                       # 학습한 모델: 학습 때와 같은 짧은 프롬프트, 예시 없음
+        messages = [{"role": "system", "content": SLM_SYSTEM_FT}]
+    else:                                   # 원본 모델: 긴 규칙 + 예시
+        messages = [{"role": "system", "content": SLM_SYSTEM}]
+        for u, a in FEW_SHOT:
+            messages += [{"role": "user", "content": u}, {"role": "assistant", "content": a}]
+    messages += history
+    lines = [situation_line()] if USE_SITUATION else []
+    # 대답할 때는 평온·행동 없음이면 관찰을 빼서 "편안하신가요?" 반복을 줄임 (먼저 말 걸 때는 항상 넣음)
+    calm = st is None or (st["present"] and st["emotion"] in ("neutral", "unknown")
+                          and not ACT_KO.get(st["action"]))
+    if kind == "opener" or not calm:
+        lines.append(observation_ko(st, include_scene=(kind != "opener")))
+    trend = st.get("trend") if (USE_TREND and st) else None
+    if trend:
+        lines.append(trend[1])             # 예: [최근 흐름] 10분 사이 표정이 점점 어두워짐
+    mood = face_mood(st)
+    if mood:
+        lines.append(mood[1])              # 예: [표정] 평소보다 표정이 가라앉아 보임 (VLM과 같을 때만)
+    mem = ((memory_store.opener_summary_line(user_id=user_id) if kind == "opener"
+            else memory_store.summary_line(user_id=user_id))
+           if USE_MEMORY and user_id else None)
+    if mem:
+        lines.append(mem)                  # 예: [기억] 아드님 이름: 민수 / 오늘 약 먹었다고 하심: 오전 9시 10분
+    if kind == "opener":
+        lines.append("(어르신은 아직 말하지 않았어. 먼저 한 마디 건네.)")
+    else:
+        lines.append(f"[어르신의 말] {user_text}")
+        lines += [f"[참고] {h}" for h in hints_for(user_text)]
+        note_refusal(user_text, history)
+    if refused_now():
+        lines.append(f"[참고] 어르신이 거절한 것: {', '.join(refused_now())}. 이건 다시 권하지 말고 다른 종류로 제안해.")
+    messages.append({"role": "user", "content": "\n".join(lines)})
+    # 날씨를 말해도 되는 경우: 실제 날씨 값을 넣어 줬을 때, 또는 사람이 직접 날씨를 말했을 때 ("오늘 춥다")
+    real_weather = any("날씨:" in l for l in lines) or (bool(lines) and lines[0].startswith("[지금 상황]")
+                                                        and lines[0].count(",") >= 1)
+    weather_ok = real_weather or (kind != "opener" and bool(WEATHER_SAY.search(user_text or "")))
+
+    recent = [m["content"] for m in history if m["role"] == "assistant"][-2:]
+    line = ""
+    for temp in (None, 0.7):                # 반복이면 한 번 더 (조금 더 다양하게)
+        try:
+            raw = slm_chat(messages, temperature=temp).strip()
+        except Exception as e:              # 서버 오류여도 대화는 계속
+            print(f"  [sLM 오류] {e}")
+            return fallback_for(kind, user_text, fallback)
+        line = clean_reply(raw)
+        if SHOW_RAW and line != re.sub(r"\s+", " ", raw).strip():
+            print(f"  [정리 전] {raw!r}")   # 끊긴 문장 등 원인 확인용
+        if not weather_ok:
+            line = drop_weather_talk(line)  # 날씨 지어낸 문장 삭제 (다 지워지면 아래에서 다시 생성)
+        line = drop_unwanted(line, user_text, st["event"] if st else "")   # 못 지킬 약속·차 권하기 삭제
+        line = drop_refused(line)                 # 거절한 활동을 다시 제안한 문장 삭제
+        line = drop_wrong_time(line, user_text)   # 시각과 안 맞는 인사 삭제 ("오후 4시에 점심시간이네요")
+        if line and not any(SequenceMatcher(None, line, r).ratio() >= SIMILAR_RATIO for r in recent):
+            break
+        if SHOW_RAW:
+            print(f"  [반복 감지] {line}")
+        line = ""
+    if not line or HANJA.search(line):
+        return fallback_for(kind, user_text, fallback)
+    return line
+
+
+def register_face(user_id, name, samples):
+    """사용자 ID별 얼굴 특징을 등록. 같은 ID는 절대 덮어쓰지 않음."""
+    from face_identity import FaceIdentity
+    identity = FaceIdentity()
+    if identity.has_user_id(user_id):
+        raise SystemExit(f"이미 등록된 얼굴 ID입니다: {user_id}")
+    cam = Camera("realsense")
+    embeddings = []
+    poses = ("정면", "약간 왼쪽", "약간 오른쪽")
+    try:
+        print("얼굴 사진은 저장하지 않고 특징값만 등록합니다.")
+        for attempt in range(samples * 5):
+            pose_index = min(2, len(embeddings) * 3 // samples)
+            print(f"[{len(embeddings) + 1}/{samples}] {poses[pose_index]}을 봐 주세요.")
+            embedding = identity.embedding_from_jpeg(cam.read())
+            if embedding is None:
+                print("  얼굴을 찾지 못했습니다.")
+            else:
+                embeddings.append(embedding)
+                print("  수집 완료")
+                if len(embeddings) >= samples:
+                    break
+            time.sleep(0.6)
+    finally:
+        cam.close()
+    if len(embeddings) < samples:
+        raise SystemExit(f"등록 실패: {samples}개 중 {len(embeddings)}개만 수집")
+    path = identity.save_profile(embeddings, user_id=user_id, name=name)
+    print(f"얼굴 등록 완료: {user_id} / {name} / {path} ({samples}개 평균)")
+
+
+def check_face(count):
+    """등록 얼굴을 카메라에서 반복 확인하는 단독 시험."""
+    from face_identity import FaceIdentity, profiles_exist
+    if not profiles_exist():
+        raise SystemExit("등록된 얼굴이 없습니다. 먼저 --register-face를 실행하세요.")
+    identity = FaceIdentity()
+    cam = Camera("realsense")
+    try:
+        for index in range(count):
+            result = identity.compare_jpeg(cam.read())
+            if result["score"] is None:
+                print(f"[{index + 1}/{count}] 얼굴 없음")
+            else:
+                state = (f"{result['user_id']} / {result['name']}"
+                         if result["matched"] else "미등록 사용자/불확실")
+                print(f"[{index + 1}/{count}] {state}: 유사도 {result['score']:.3f}")
+            time.sleep(0.6)
+    finally:
+        cam.close()
+
+
+def main():
+    print(f"카메라={CAMERA_MODE}, 듣기={LISTEN_MODE}, 말하기={TTS_MODE}, "
+          f"대사={REPLY_MODE}, VLM={VLM_MODEL}")
+    cam, ear, mouth = Camera(CAMERA_MODE), Listener(LISTEN_MODE), Speaker(TTS_MODE)
+
+    # 워밍업: llama-server가 켜져 있는지 확인하고 한 번 불러 둠
+    print("모델 준비 중...", end=" ", flush=True)
+    t0 = time.time()
+    qwen_ok = kanana_ok = False
+    try:
+        vlm_chat([{"role": "user", "content": "hi"}], max_tokens=1)
+        qwen_ok = True
+    except urllib.error.URLError:
+        cam.close()
+        raise SystemExit(f"\nllama-server에 연결할 수 없음 ({VLM_URL}). 서버를 먼저 켜 줘.")
+    if REPLY_MODE == "slm":
+        try:
+            slm_chat([{"role": "user", "content": "안녕"}], max_tokens=1)
+            kanana_ok = True
+        except Exception as e:                # PC가 꺼져 있어도 멈추지 않고 고정 문장으로 대화
+            print(f"\n  [경고] 대화 모델 연결 안 됨 ({SLM_URL}, {type(e).__name__}) → 고정 문장으로 대답", end=" ")
+    print(f"완료 ({time.time() - t0:.1f}s)")
+
+    memory_store.DB_FILE = MEMORY_DB
+    if USE_MEMORY or OBS_LOG:
+        memory_store.cleanup()                 # 기한 지난 약·방문·관찰 기록 삭제
+    dashboard_server = None
+    dashboard = None
+    if DASHBOARD_ENABLED:
+        try:
+            from dashboard_server import DashboardServer
+            dashboard_server = DashboardServer(DASHBOARD_HOST, DASHBOARD_PORT)
+            dashboard = dashboard_server.state
+            dashboard.memory_reader = lambda user_id: memory_store.summary_line(user_id=user_id)
+            dashboard.update_services(qwen=qwen_ok, kanana=kanana_ok,
+                                      typecast=(TTS_MODE == "typecast"))
+            dashboard.update_mic("대기 중")
+            dashboard_server.start()
+            print(f"대시보드: http://127.0.0.1:{DASHBOARD_PORT} "
+                  f"(LAN: http://<Orin-IP>:{DASHBOARD_PORT})")
+        except Exception as e:
+            print(f"  [대시보드 비활성] {type(e).__name__}: {e}")
+            dashboard_server = dashboard = None
+    obs = Observer(cam, dashboard=dashboard)
+    if dashboard:
+        def start_dashboard_registration(payload):
+            dashboard.set_conversation_enabled(False)
+            return obs.begin_registration(
+                payload.get("user_id", ""), payload.get("name", ""),
+                payload.get("samples", 15))
+
+        dashboard.admin_handlers.update({
+            "users": lambda payload: obs.list_users(),
+            "register_face": start_dashboard_registration,
+            "rename_user": lambda payload: obs.rename_user(
+                payload.get("user_id", ""), payload.get("name", "")),
+            "memory_items": lambda payload: memory_store.memory_items(
+                payload.get("user_id", "")),
+            "delete_memory": lambda payload: memory_store.trash_memory_item(
+                payload.get("user_id", ""), payload.get("table", ""),
+                payload.get("id", 0)),
+            "settings": lambda payload: mouth.set_settings(
+                payload.get("tempo", TYPECAST_TEMPO), payload.get("volume", 80)),
+        })
+    obs.start()
+    # 첫 관찰이 끝날 때까지 기다림 (그 전에 말 걸면 사진이 없어 기본 문장만 나옴)
+    print("첫 관찰 중...", end=" ", flush=True)
+    t0 = time.time()
+    while obs.snapshot()[0] is None and time.time() - t0 < 30:
+        time.sleep(0.1)
+    print(f"완료 ({time.time() - t0:.1f}s)")
+    print("AI에게 말하려면 입력/말하기. 끝내려면 '그만' 또는 Ctrl+C\n")
+    histories = {}                           # user_id별 최근 대화. 미확인 사용자는 별도 세션
+    last_opener = last_talk = last_trend_opener = 0.0
+    last_by_key = {}                          # 먼저 말 걸기 이유별 마지막 시각 (같은 말 반복 방지)
+
+    new_log = not Path(LOG_FILE).exists()
+    log = open(LOG_FILE, "a", newline="", encoding="utf-8-sig")
+    writer = csv.writer(log)
+    if new_log:
+        writer.writerow(["시각", "종류", "사람", "감정", "행동", "상황", "사용자", "AI",
+                         "판단(초)", "대사(초)"])
+
+    def write(kind, st, user, line, t_judge, t_line):
+        writer.writerow([datetime.now().isoformat(timespec="seconds"), kind,
+                         st["present"] if st else "", st["emotion"] if st else "",
+                         st["action"] if st else "", st["event"] if st else "",
+                         user, line, round(t_judge, 1), round(t_line, 1)])
+        log.flush()
+
+    def speak(kind, st, user_text, image, history, opener=None):
+        if PAUSE_OBSERVE_ON_REPLY:
+            obs.pause_event.set()
+        try:
+            t1 = time.time()
+            line = make_line(kind, st, user_text, image, history, opener=opener)
+            mouth.say(line)
+            if dashboard:
+                dashboard.update_dialogue(ai_text=line)
+            return line, time.time() - t1
+        finally:
+            obs.pause_event.clear()
+
+    try:
+        while True:
+            # 1) 관찰 스레드가 남긴 '먼저 말 걸 이유'가 있으면 말하기
+            pending = obs.take_pending()
+            if pending and pending[0] in ("sad", "angry") and vlm_dark_doubtful(obs.snapshot()[1]):
+                print(f"  [표정] VLM은 {pending[0]}인데 표정 점수는 평소 → 먼저 말 걸기 건너뜀")
+                pending = None
+            now = time.time()
+            if (USE_TREND and not pending and now - last_trend_opener > TREND_OPENER_GAP
+                    and now - last_opener > PROACTIVE_COOLDOWN and now - last_talk > QUIET_AFTER_TALK):
+                _, st_now, _ = obs.snapshot()
+                if st_now and st_now.get("trend") and st_now["trend"][0] == "down":
+                    print(f"  [감정 흐름] {st_now['trend'][1]} → 먼저 말 걸기")
+                    pending = ("trend_down", st_now)
+                    last_trend_opener = now
+                elif face_mood(st_now) and face_mood(st_now)[0] == "down":
+                    print("  [표정] 평소보다 가라앉음 + VLM도 어둡게 봄 → 먼저 말 걸기")
+                    pending = ("trend_down", st_now)
+                    last_trend_opener = now
+            if pending and now - last_by_key.get(pending[0], 0.0) < SAME_OPENER_GAP:
+                pending = None                    # 같은 이유로 최근에 이미 말 걸었음 → 이번엔 건너뜀
+            if (pending and now - last_opener > PROACTIVE_COOLDOWN
+                    and now - last_talk > QUIET_AFTER_TALK):
+                key, st = pending
+                last_by_key[key] = now
+                image, latest_st, t_judge = obs.snapshot()
+                if st and latest_st and latest_st.get("face"):
+                    st = dict(st)
+                    st["face"] = latest_st["face"]
+                user_id = current_user_id(st)
+                session_key = user_id or "__unidentified__"
+                history = histories.setdefault(session_key, [])
+                line, t_line = speak("opener", st, "", image, history, opener=key)
+                history.append({"role": "assistant", "content": line})
+                histories[session_key] = history[-HISTORY_TURNS * 2:]
+                write("먼저말걸기", st, "", line, t_judge, t_line)
+                last_opener = time.time()
+
+            # 2) 듣기 (이 동안에도 관찰은 계속됨)
+            if dashboard and not dashboard.conversation_enabled():
+                dashboard.update_mic("대화 일시정지")
+                time.sleep(0.2)
+                continue
+            if dashboard:
+                dashboard.update_mic("듣는 중")
+            try:
+                user_text = ear.listen()
+            except Exception:
+                if dashboard:
+                    dashboard.update_mic("오류")
+                raise
+            finally:
+                if dashboard and dashboard.conversation_enabled():
+                    dashboard.update_mic("대기 중")
+            if not user_text:
+                continue
+            if dashboard:
+                dashboard.update_dialogue(user_text=user_text)
+            if user_text in ("그만", "종료", "quit"):
+                break
+
+            # 3) 대답 (가장 최신 화면 + 상태로)
+            image, st, t_judge = obs.snapshot()
+            user_id = current_user_id(st)
+            session_key = user_id or "__unidentified__"
+            history = histories.setdefault(session_key, [])
+            line, t_line = speak("reply", st, user_text, image, history)
+            history += [{"role": "user", "content": f"[어르신의 말] {user_text}"},
+                        {"role": "assistant", "content": line}]
+            histories[session_key] = history[-HISTORY_TURNS * 2:]
+            write("대답", st, user_text, line, t_judge, t_line)
+            last_talk = time.time()
+    except (KeyboardInterrupt, EOFError):
+        pass
+    finally:
+        obs.stop_event.set()
+        obs.join(timeout=5)
+        obs.close_resources()
+        if dashboard_server:
+            dashboard_server.stop()
+        cam.close()
+        ear.close()
+        log.close()
+        print(f"\n종료. 기록: {LOG_FILE}")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="감정 돌봄 음성·비전 대화 로봇")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--register-face", action="store_true", help="사용자 얼굴 등록")
+    mode.add_argument("--check-face", action="store_true", help="등록 얼굴 단독 확인")
+    parser.add_argument("--face-id", default="user_001", help="등록할 사용자 ID")
+    parser.add_argument("--face-name", default="사용자", help="등록할 사용자 이름")
+    parser.add_argument("--face-samples", type=int, default=15, help="등록 샘플 수")
+    parser.add_argument("--face-count", type=int, default=10, help="확인 횟수")
+    args = parser.parse_args()
+    if args.register_face:
+        register_face(args.face_id, args.face_name, max(3, args.face_samples))
+    elif args.check_face:
+        check_face(max(1, args.face_count))
+    else:
+        main()

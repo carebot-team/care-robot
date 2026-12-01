@@ -20,9 +20,11 @@ in_w  = orin_w + 2 * loose_clear;
 out_l = in_l + 2 * margin;
 out_w = in_w + 2 * margin;
 
-// 와플 플레이트 고정 위치: 바닥판 모서리 근처의 격자점 4개 (스페이서 중심을 플레이트 구멍 하나에 맞춘다는 가정)
-fx = floor((out_l / 2 - 7) / waffle_pitch_x) * waffle_pitch_x;
-fy = floor((out_w / 2 - 7) / waffle_pitch_y) * waffle_pitch_y;
+// 와플 플레이트 고정 위치: 키트 아래, 모서리 턱 안쪽의 격자점 4개 (스페이서 중심을 플레이트 구멍 하나에 맞춘다는 가정)
+// 너트 홈이 모서리 턱을 파먹지 않도록 턱 안쪽 끝에서 nut_keep 만큼 떨어뜨린다.
+nut_keep = lip_len / 2 + 4;
+fx = floor((in_l / 2 - nut_keep) / waffle_pitch_x) * waffle_pitch_x;
+fy = floor((in_w / 2 - nut_keep) / waffle_pitch_y) * waffle_pitch_y;
 fasteners = [[fx, fy], [-fx, fy], [fx, -fy], [-fx, -fy]];
 
 module corner_lip() {
@@ -55,7 +57,7 @@ module orin_spacer() {
                 cylinder(d = (m3_nut_af + fit_clear) / cos(30), h = 10, $fn = 6);
         }
         // 통풍·무게 줄이기 창 (키트 아래 가운데)
-        for (i = [-2 : 2])
+        for (i = [-1 : 1])  // 너트 자리와 겹치지 않게 가운데 3줄만
             translate([i * 14, 0, 0]) hull() {
                 translate([0, -in_w / 2 + 18, 0]) hole(8);
                 translate([0,  in_w / 2 - 18, 0]) hole(8);

@@ -32,7 +32,7 @@ from sensor_msgs.msg import CameraInfo, Image
 from care_interfaces.msg import Person, PersonArray
 from care_interfaces.action import RegisterFace
 from care_perception.people_utils import (
-    JUDGE_PROMPT, REGISTER_GAP_SEC, VOTE_FRAMES, FaceBaseline, IdentityVote, check_registration,
+    FER_EVERY_SEC, JUDGE_PROMPT, REGISTER_GAP_SEC, VOTE_FRAMES, FaceBaseline, IdentityVote, check_registration,
     clip_valence, deproject, face_center_depth, final_emotion_action, id_confidence, parse_judge, stable_state,
 )
 from care_perception.realsense_fall import read_image
@@ -82,6 +82,7 @@ class PeopleTracker(Node):
         self.identity = face_identity.FaceIdentity()
         self.get_logger().info(f"등록된 얼굴 {self.identity.profile_count}명")
         self.votes = IdentityVote()                 # 얼굴 ID 다수결 (기존 대화 코드와 같음)
+        self.last_vote_at = float("-inf")           # 기존 face_step처럼 1초에 한 표만
         self.registration = None                    # 진행 중인 얼굴 등록
         self.registration_lock = threading.Lock()
         # 등록은 끝날 때까지 기다리므로 영상 처리와 다른 콜백 그룹에서 처리한다 (등록 중에도 /perception/people 계속 발행)
@@ -146,6 +147,8 @@ class PeopleTracker(Node):
         if not ok:
             raise ValueError("JPEG 변환 실패")
         jpeg = buffer.tobytes()
+        # 기존 앱처럼 얼굴 ID도 표정 모델과 같은 JPEG 그림으로 본다 (compare_jpeg와 같은 입력)
+        image = cv2.imdecode(buffer, cv2.IMREAD_COLOR)
 
         face = self.identity._biggest_face(image)
         embedding = None
@@ -155,8 +158,12 @@ class PeopleTracker(Node):
         self.registration_step(embedding, time.monotonic())
         stable = None
         if self.identity.profile_count:
-            raw = self.identity.compare_embedding(embedding) if embedding is not None else {"score": None}
-            stable = self.votes.add(raw)
+            stable = self.votes.stable
+            now = time.monotonic()
+            if now - self.last_vote_at >= FER_EVERY_SEC:   # 기존 앱처럼 1초에 한 번만 투표 (7표 ≈ 7초)
+                self.last_vote_at = now
+                raw = self.identity.compare_embedding(embedding) if embedding is not None else {"score": None}
+                stable = self.votes.add(raw)
         if face is None:
             return [], jpeg
 
@@ -343,7 +350,12 @@ class PeopleTracker(Node):
         if not people and stable is not None and stable["present"]:
             # 얼굴은 안 보이지만 Qwen은 사람을 봄 (예: 손으로 얼굴 가림) → 신원·표정·위치는 모름으로 보냄
             # 표정 모델은 "얼굴 안 보임" → 기존 규칙대로 Qwen의 슬픔·화남은 unknown, 나머지는 Qwen 판단
-            people = [{"person_id": Person.UNKNOWN_ID, "id_confidence": 0.0,
+            # 신원은 기존 앱처럼 확정 ID가 아직 살아 있으면(얼굴 없음 5회 전) 그대로 쓴다
+            person_id, confidence = Person.UNKNOWN_ID, 0.0
+            voted = self.votes.stable if self.identity.profile_count else None
+            if voted and voted["matched"]:
+                person_id, confidence = voted["user_id"], id_confidence(voted["score"])
+            people = [{"person_id": person_id, "id_confidence": confidence,
                        "valence": 0.0, "position": (math.nan, math.nan, math.nan)}]
 
         message = PersonArray()

@@ -13,6 +13,7 @@
 | `ros2_ws/src/` | ROS 2 패키지 (Orin에서 실행) |
 | `firmware/` | MCU 펌웨어 (ESP32-S3 화면, Nucleo 바디) |
 | `models/` | AI 모델 (git 미포함) |
+| `rl_training/` | 월드모델·강화학습 시뮬레이션 및 학습 (외부 PC 전용, [안내](rl_training/README.md)) |
 
 ## 개발 환경
 

@@ -1,4 +1,9 @@
-"""Coordinate one fall response at a time using the shared topics."""
+"""Coordinate one fall response at a time using the shared topics.
+
+check_reply=True(실물): "괜찮으세요?" 다음 /interaction/heard를 보고 판단한다.
+  괜찮아요 → 표정·LED 되돌림 / 도와주세요·무응답 → 걱정 표정 유지 + [모의] 가족 알림 (실제 발송 없음)
+check_reply=False(Gazebo): 말하기가 끝나면 바로 되돌림 (대답은 fall_check_in의 모의 응답이 처리)
+"""
 
 import uuid
 
@@ -6,12 +11,17 @@ import rclpy
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
 
-from care_interfaces.msg import Expression, FallEvent, InteractionState, NavigationResult, Person, RobotAction
+from care_interfaces.msg import (
+    Expression, FallEvent, InteractionState, NavigationResult, Person, RobotAction, Utterance,
+)
+from care_emotion.reply_rules import classify
 
 
 class FallResponse(Node):
     def __init__(self):
         super().__init__("fall_response")
+        self.declare_parameter("check_reply", False)
+        self.declare_parameter("reply_timeout_s", 12.0)
         self.actions = self.create_publisher(RobotAction, "/emotion/action", 10)
         state_qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.expressions = self.create_publisher(Expression, "/robot/expression", state_qos)
@@ -25,6 +35,9 @@ class FallResponse(Node):
         self.person_id = ""
         self.blocked_person = ""
         self.blocked_until = 0
+        self.reply_deadline = None
+        self.create_subscription(Utterance, "/interaction/heard", self.on_heard, 10)
+        self.create_timer(0.5, self.check_timeout)
         self.publish_expression("neutral", Expression.GAZE_HOLD)
 
     def publish_expression(self, face, gaze):
@@ -86,13 +99,41 @@ class FallResponse(Node):
             and status.person_id == self.person_id
         ):
             self.phase = "speaking"
-        elif self.phase == "speaking" and status.state == InteractionState.IDLE:
+        elif self.phase == "speaking" and status.state != InteractionState.SPEAKING:
+            if not self.get_parameter("check_reply").value:
+                self.finish()
+                return
+            # 대화 노드는 말한 뒤 바로 듣기(listening)로 넘어간다 → 대답을 기다린다
+            self.phase = "awaiting_reply"
+            timeout = float(self.get_parameter("reply_timeout_s").value)
+            self.reply_deadline = self.get_clock().now().nanoseconds + int(timeout * 1e9)
+            self.get_logger().info(f"대답 기다림 · 최대 {timeout:.0f}초")
+
+    def on_heard(self, utterance):
+        if self.phase != "awaiting_reply":
+            return
+        verdict = classify(utterance.text)
+        if verdict == "ok":
+            self.get_logger().info(f"[대답] 괜찮음 · 가족 알림 없음 · \"{utterance.text}\"")
             self.finish()
+        elif verdict == "help":
+            self.get_logger().warning(f"[모의] 가족 알림 발생 · 도움 요청 · \"{utterance.text}\"")
+            self.finish(keep_alert=True)
+        else:
+            self.get_logger().info(f"[대답] 판단 못 함, 계속 기다림 · \"{utterance.text}\"")
+
+    def check_timeout(self):
+        if self.phase != "awaiting_reply" or self.reply_deadline is None:
+            return
+        if self.get_clock().now().nanoseconds >= self.reply_deadline:
+            self.get_logger().warning("[모의] 가족 알림 발생 · 대상자 무응답")
+            self.finish(keep_alert=True)
 
     def finish(self, keep_alert=False):
         self.blocked_person = self.person_id
         self.blocked_until = self.get_clock().now().nanoseconds + 15_000_000_000
         self.phase = "idle"
+        self.reply_deadline = None
         self.action_id = 0
         self.person_id = ""
         if not keep_alert:

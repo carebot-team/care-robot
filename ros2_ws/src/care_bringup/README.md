@@ -48,9 +48,9 @@ ros2 topic echo /navigation/result
 | --- | --- |
 | `care_interfaces` | 팀 공용 메시지. `RobotAction`과 `NavigationResult`는 `uint32 action_id`로 짝을 맞추고, 위치의 시각과 좌표계는 `target_point.header`를 사용합니다. |
 | `care_perception` | `people_tracker`는 D435 영상에서 등록 얼굴·표정·위치를 읽고 Qwen으로 동작을 판단해 `/perception/people`(5Hz)에 보냅니다. Gazebo는 모형에 맞춰 모의 `FallEvent`를 보냅니다. Orin은 D435 컬러와 정렬된 Depth를 기존 `FallPoseProcessor`에 연결하고, 낙상 의심 상태에서 시간상 가까운 3D 하강 근거가 있으면 `confirmed`를 보냅니다. |
-| `care_emotion` | `/perception/fall`의 `confirmed`에서 걱정 표정과 `approach`를 보냅니다. 같은 번호의 `/navigation/result`가 `succeeded`면 `check_on`을 보냅니다. |
+| `care_emotion` | `/perception/fall`의 `confirmed`에서 걱정 표정과 `approach`를 보냅니다. 같은 번호의 `/navigation/result`가 `succeeded`면 `check_on`을 보냅니다. 실물에서는 안부 뒤 `/interaction/heard`를 보고 괜찮음이면 표정을 되돌리고, 도움 요청·무응답이면 걱정 표정을 유지하며 `[모의] 가족 알림 발생`을 남깁니다(실제 발송 없음). |
 | `care_navigation` | TF로 사람 위치를 `map`으로 변환해 Nav2 `NavigateToPose`에 요청하고, 도착 거리를 확인합니다. 주행 속도 토픽 `/cmd_vel`은 Nav2가 보냅니다. |
-| `care_interaction` | `check_on`을 받으면 준비된 WAV나 로컬 음성을 출력하고 `/interaction/state`에 `speaking`, `idle`을 보냅니다. |
+| `care_interaction` | `conversation`: 기존 AI 대화 앱(`robot_runtime.py` + Whisper 실행본)을 ROS에 연결한 대화 노드. `/perception/people`을 보고 먼저 말 걸기·대답하고, `check_on`이면 "괜찮으세요?"(Typecast)를 말합니다. `/interaction/state`, `/interaction/heard`를 보냅니다. `fall_check_in`: Gazebo 시험용 안부 음성과 모의 응답입니다. |
 | `care_hardware` | `/robot/expression`에 따라 Gazebo LED를 켜고 끕니다. |
 | `care_bringup` | 시뮬레이션과 실물의 실행 설정입니다. Gazebo는 기존 집 구조에서 만든 지도와 초기 위치를 사용합니다. |
 
@@ -102,3 +102,34 @@ source /opt/ros/jazzy/setup.bash && source ~/mobi_fall_ros2_build/install/local_
 ros2 topic hz /perception/people     # 약 5Hz
 ros2 topic echo /perception/people
 ```
+
+## 대화 노드 `conversation` (Orin 전용)
+
+`run-real.sh`를 실행하면 기본으로 함께 켜집니다. 기존 AI 대화 앱을 고치지 않고 불러서 씁니다.
+
+| 하는 일 | 쓰는 코드 |
+| --- | --- |
+| 듣기 | `voice_vision_chat_whisper.py`의 Whisper (마이크·녹음 설정은 `robot_runtime.py` 그대로) |
+| 대사 | `robot_runtime.make_line` (PC의 Kanana, 기억·약·응급·날씨·시간 대답) |
+| 말하기 | `robot_runtime.Speaker` (Typecast 은경) |
+| 관찰 | 카메라 대신 `/perception/people` 구독. Qwen은 `people_tracker`만 부릅니다 |
+| 먼저 말 걸기 | 기존 규칙 그대로 (사람 등장·웃음·얼굴 가림·표정 흐름, 간격 설정 포함) |
+
+- 기존 대화 앱(`robot-start.sh`)과 동시에 켜지 않습니다. 마이크와 스피커를 같이 쓰기 때문입니다.
+- `memory.db`, `chat_log.csv`는 `talk_runtime_dir`(기본 `~/brain`)에 그대로 씁니다.
+- 대화 노드를 켜면 낙상 안부는 대화 노드가 말하고(`fall_check_in` 꺼짐), 대답은 `care_emotion`이 판단합니다.
+- 대화 노드 없이 시험하려면 `conversation:=false`를 지정합니다. 이때는 예전처럼 `fall_check_in`이 안부를 말합니다.
+- 레포의 AI 코드를 쓰려면 `runtime_dir:=<저장소>/AI/orin talk_runtime_dir:=<저장소>/AI/orin`을 지정합니다.
+
+```bash
+bash run-real.sh python_site_packages:="$HOME/pyvenv/lib/python3.12/site-packages"
+# 다른 터미널
+ros2 topic echo /interaction/state
+ros2 topic echo /interaction/heard
+```
+
+| 대답 해석 (`care_emotion/reply_rules.py`) | 예 |
+| --- | --- |
+| 괜찮음 | 괜찮아요, 일어났어, 안 아파, 네 |
+| 도움 필요 | 도와주세요, 아파, 못 일어나겠어, 괜찮지 않아, 119, 어지러워 |
+| 판단 못 함 | 그 밖의 말 → 계속 기다림, 12초 지나면 무응답 |

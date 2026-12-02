@@ -5,7 +5,7 @@ from pathlib import Path
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, OpaqueFunction
-from launch.conditions import IfCondition
+from launch.conditions import IfCondition, UnlessCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
@@ -38,6 +38,11 @@ def generate_launch_description():
         for key in ("runtime_dir", "python_site_packages", "color_topic", "depth_topic", "info_topic", "vlm_url")
     }
     people["use_vlm"] = ParameterValue(LaunchConfiguration("use_vlm"), value_type=bool)
+    talk = {
+        key: ParameterValue(LaunchConfiguration(key), value_type=str)
+        for key in ("python_site_packages", "whisper_model")
+    }
+    talk["runtime_dir"] = ParameterValue(LaunchConfiguration("talk_runtime_dir"), value_type=str)
     return LaunchDescription([
         DeclareLaunchArgument("start_camera", default_value="true"),
         DeclareLaunchArgument("enable_motion", default_value="false"),
@@ -52,15 +57,33 @@ def generate_launch_description():
         DeclareLaunchArgument("people", default_value="true"),
         DeclareLaunchArgument("use_vlm", default_value="true"),
         DeclareLaunchArgument("vlm_url", default_value="http://127.0.0.1:8080/v1/chat/completions"),
+        DeclareLaunchArgument("conversation", default_value="true"),
+        DeclareLaunchArgument("talk_runtime_dir", default_value=str(home / "brain")),
+        DeclareLaunchArgument("whisper_model", default_value="small"),
         OpaqueFunction(function=start_camera),
+        # 대화 노드를 켜면 "괜찮으세요?"는 대화 노드(은경)가 말하고, 대답은 care_emotion이 판단한다
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(str(pipeline)),
+            condition=IfCondition(LaunchConfiguration("conversation")),
+            launch_arguments={
+                "enable_motion": LaunchConfiguration("enable_motion"),
+                "base_frame": LaunchConfiguration("base_frame"),
+                "check_in": "false",
+                "check_reply": "true",
+            }.items(),
+        ),
+        IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(str(pipeline)),
+            condition=UnlessCondition(LaunchConfiguration("conversation")),
             launch_arguments={
                 "enable_motion": LaunchConfiguration("enable_motion"),
                 "base_frame": LaunchConfiguration("base_frame"),
                 "wav_file": LaunchConfiguration("wav_file"),
             }.items(),
         ),
+        Node(package="care_interaction", executable="conversation",
+             output="screen", parameters=[talk],
+             condition=IfCondition(LaunchConfiguration("conversation"))),
         Node(package="care_perception", executable="realsense_fall",
              output="screen", parameters=[perception]),
         Node(package="care_perception", executable="people_tracker",

@@ -14,9 +14,10 @@ setup(
     zip_safe=True,
     maintainer="dev-gabin",
     maintainer_email="tgb5808@gmail.com",
-    description="Speak after a successful Mobi fall approach",
+    description="Mobi conversation (Whisper, Kanana, Typecast) and fall check-in",
     license="MIT",
     entry_points={"console_scripts": [
         "fall_check_in = care_interaction.fall_check_in:main",
+        "conversation = care_interaction.conversation:main",
     ]},
 )

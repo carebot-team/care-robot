@@ -1,0 +1,4 @@
+[submodule "firmware/esp32_face/sim/lvgl"]
+	path = firmware/esp32_face/sim/lvgl
+	url = https://github.com/lvgl/lvgl.git
+	shallow = true

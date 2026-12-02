@@ -4,7 +4,7 @@
 - 대사: robot_runtime.make_line (Kanana, 기억·약·응급·날씨·시간 대답 포함)
 - 말하기: robot_runtime.Speaker (Typecast 은경)
 - 관찰: 카메라를 직접 열지 않고 /perception/people을 구독 (Qwen은 people_tracker만 부름)
-- 대시보드: 기존 dashboard_server.py를 이 노드 안에서 켬 (얼굴 등록은 /perception/register_face 서비스)
+- 대시보드: 기존 dashboard_server.py를 이 노드 안에서 켬 (얼굴 등록은 /perception/register_face 액션)
 
 토픽
 - 구독: /perception/people (PersonArray), /emotion/action (RobotAction: check_on, greet)
@@ -24,12 +24,13 @@ import threading
 import time
 
 import rclpy
+from rclpy.action import ActionClient
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from sensor_msgs.msg import Image
 
 from care_interfaces.msg import InteractionState, Person, PersonArray, RobotAction, Utterance
-from care_interfaces.srv import RegisterFace
+from care_interfaces.action import RegisterFace
 from care_interaction.dashboard_link import DashboardLink
 from care_interaction.people_state import PeopleState, person_dict
 
@@ -82,7 +83,7 @@ class Conversation(Node):
         self.mouth = rt.Speaker(rt.TTS_MODE)
         self.dashboard = None
         if self.get_parameter("dashboard").value and rt.DASHBOARD_ENABLED:
-            self.register_client = self.create_client(RegisterFace, "/perception/register_face")
+            self.register_client = ActionClient(self, RegisterFace, "/perception/register_face")
             face_dir = self.get_parameter("face_dir").value or str(runtime)
             try:
                 self.dashboard = DashboardLink(self, rt, runtime, Path(face_dir).expanduser(), self.mouth,
@@ -116,13 +117,14 @@ class Conversation(Node):
         if action.type in (RobotAction.CHECK_ON, RobotAction.GREET):
             self.actions.put(action)
 
-    def request_registration(self, user_id, name, samples):
-        """대시보드 → people_tracker 얼굴 등록 요청. 서비스가 없으면 None."""
-        if not self.register_client.wait_for_service(timeout_sec=1.0):
+    def request_registration(self, user_id, name, samples, on_feedback):
+        """대시보드 → people_tracker 얼굴 등록 액션. 액션 서버가 없으면 None, 있으면 목표 전송 future."""
+        if not self.register_client.wait_for_server(timeout_sec=1.0):
             return None
-        request = RegisterFace.Request()
-        request.user_id, request.name, request.samples = user_id, name, samples
-        return self.register_client.call_async(request)
+        goal = RegisterFace.Goal()
+        goal.user_id, goal.name, goal.samples = user_id, name, samples
+        return self.register_client.send_goal_async(
+            goal, feedback_callback=lambda message: on_feedback(message.feedback))
 
     # ---------- ROS 출력 ----------
     def publish_state(self, state, person_id=None):

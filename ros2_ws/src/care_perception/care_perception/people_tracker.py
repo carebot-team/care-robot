@@ -22,14 +22,15 @@ import urllib.request
 
 import message_filters
 import rclpy
-from rclpy.callback_groups import MutuallyExclusiveCallbackGroup
+from rclpy.action import ActionServer, CancelResponse, GoalResponse
+from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import CameraInfo, Image
 
 from care_interfaces.msg import Person, PersonArray
-from care_interfaces.srv import RegisterFace
+from care_interfaces.action import RegisterFace
 from care_perception.people_utils import (
     JUDGE_PROMPT, REGISTER_GAP_SEC, VOTE_FRAMES, FaceBaseline, IdentityVote, check_registration,
     clip_valence, deproject, face_center_depth, final_emotion_action, id_confidence, parse_judge, stable_state,
@@ -74,9 +75,12 @@ class PeopleTracker(Node):
         self.votes = IdentityVote()                 # 얼굴 ID 다수결 (기존 대화 코드와 같음)
         self.registration = None                    # 진행 중인 얼굴 등록
         self.registration_lock = threading.Lock()
-        # 등록 요청은 끝날 때까지 기다리므로, 영상 처리와 따로 도는 콜백 그룹에서 받는다
-        self.create_service(RegisterFace, "/perception/register_face", self.on_register,
-                            callback_group=MutuallyExclusiveCallbackGroup())
+        # 등록은 끝날 때까지 기다리므로 영상 처리와 다른 콜백 그룹에서 처리한다 (등록 중에도 /perception/people 계속 발행)
+        # Reentrant: 등록이 도는 동안에도 취소 요청과 다른 요청(busy 응답)을 받을 수 있게
+        self.register_server = ActionServer(
+            self, RegisterFace, "/perception/register_face", execute_callback=self.execute_register,
+            goal_callback=self.accept_goal, cancel_callback=self.accept_cancel,
+            callback_group=ReentrantCallbackGroup())
 
         self.camera_info = None
         self.frame = None              # (color, depth, info) 가장 최근 프레임
@@ -166,32 +170,65 @@ class PeopleTracker(Node):
         person["position"] = position
         return [person], jpeg
 
-    # ---------- 얼굴 등록 (기존 begin_registration / registration_step과 같은 규칙) ----------
-    def on_register(self, request, response):
+    # ---------- 얼굴 등록 액션 (기존 begin_registration / registration_step과 같은 규칙) ----------
+    def accept_goal(self, _goal):
+        return GoalResponse.ACCEPT        # 형식 검사·중복 등록은 실행하면서 reason으로 알려 준다
+
+    def accept_cancel(self, _goal_handle):
+        return CancelResponse.ACCEPT
+
+    def finish_register(self, goal_handle, success, reason, message):
+        result = RegisterFace.Result()
+        result.success, result.reason, result.message = success, reason, message
+        if reason == RegisterFace.Result.CANCELED:
+            goal_handle.canceled()
+        elif success:
+            goal_handle.succeed()
+        else:
+            goal_handle.abort()
+        log = self.get_logger().info if success else self.get_logger().warning
+        log(f"얼굴 등록 결과 · {reason} · {message}")
+        return result
+
+    def execute_register(self, goal_handle):
+        goal = goal_handle.request
         try:
             user_id, name, samples = check_registration(
-                request.user_id, request.name, request.samples, self.identity.has_user_id)
-        except (ValueError, FileExistsError) as error:
-            response.success, response.message = False, str(error)
-            return response
+                goal.user_id, goal.name, goal.samples, self.identity.has_user_id)
+        except FileExistsError as error:
+            return self.finish_register(goal_handle, False, RegisterFace.Result.DUPLICATE_ID, str(error))
+        except ValueError as error:
+            return self.finish_register(goal_handle, False, RegisterFace.Result.INVALID_INPUT, str(error))
         registration = {"user_id": user_id, "name": name, "samples": samples, "embeddings": [],
-                        "next_at": 0.0, "done": threading.Event(), "result": None}
+                        "next_at": 0.0, "done": threading.Event(), "result": None, "face_visible": False}
         with self.registration_lock:
             if self.registration is not None:
-                response.success, response.message = False, "다른 얼굴 등록이 진행 중"
-                return response
+                return self.finish_register(goal_handle, False, RegisterFace.Result.BUSY, "다른 얼굴 등록이 진행 중")
             self.registration = registration
         self.get_logger().info(f"얼굴 등록 시작 · {user_id} / {name} · {samples}장")
-        if not registration["done"].wait(timeout=samples * REGISTER_GAP_SEC + 30):
+
+        def stop():
             with self.registration_lock:
                 if self.registration is registration:
                     self.registration = None
-            response.success, response.message = False, "등록 실패: 시간 안에 얼굴이 충분히 보이지 않음"
-        else:
-            response.success, response.message = registration["result"]
-        log = self.get_logger().info if response.success else self.get_logger().warning
-        log(f"얼굴 등록 결과 · {response.message}")
-        return response
+
+        deadline = time.monotonic() + samples * REGISTER_GAP_SEC + 30
+        sent = None
+        while not registration["done"].wait(timeout=0.2):
+            if goal_handle.is_cancel_requested:
+                stop()
+                return self.finish_register(goal_handle, False, RegisterFace.Result.CANCELED, "등록 취소")
+            feedback = (len(registration["embeddings"]), samples, registration["face_visible"])
+            if feedback != sent:
+                message = RegisterFace.Feedback()
+                message.collected, message.target, message.face_visible = feedback
+                goal_handle.publish_feedback(message)
+                sent = feedback
+            if time.monotonic() > deadline:
+                stop()
+                return self.finish_register(goal_handle, False, RegisterFace.Result.NO_FACE,
+                                            "시간 안에 얼굴이 충분히 보이지 않음")
+        return self.finish_register(goal_handle, *registration["result"])
 
     def registration_step(self, embedding, now):
         """얼굴 분석 스레드에서 매 프레임 부른다. 0.6초마다 한 장씩 모아 평균 특징값을 저장."""
@@ -200,6 +237,7 @@ class PeopleTracker(Node):
             if registration is None or now < registration["next_at"]:
                 return
             registration["next_at"] = now + REGISTER_GAP_SEC
+            registration["face_visible"] = embedding is not None
             if embedding is None:
                 return
             registration["embeddings"].append(embedding)
@@ -209,9 +247,11 @@ class PeopleTracker(Node):
         try:
             self.identity.save_profile(registration["embeddings"], user_id=registration["user_id"],
                                        name=registration["name"])
-            registration["result"] = (True, f"등록 완료: {registration['user_id']} / {registration['name']}")
+            registration["result"] = (True, RegisterFace.Result.OK,
+                                      f"등록 완료: {registration['user_id']} / {registration['name']}")
         except Exception as error:
-            registration["result"] = (False, f"등록 실패: {type(error).__name__}: {error}")
+            registration["result"] = (False, RegisterFace.Result.SAVE_FAILED,
+                                      f"등록 실패: {type(error).__name__}: {error}")
         self.votes.clear()
         registration["done"].set()
 
@@ -322,7 +362,7 @@ def main():
     node = None
     try:
         node = PeopleTracker()
-        executor = MultiThreadedExecutor(num_threads=3)   # 얼굴 등록 요청이 기다리는 동안에도 영상 처리 계속
+        executor = MultiThreadedExecutor(num_threads=4)   # 얼굴 등록이 도는 동안에도 영상 처리·발행 계속
         executor.add_node(node)
         executor.spin()
     except KeyboardInterrupt:

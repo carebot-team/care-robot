@@ -144,7 +144,7 @@ ros2 topic echo /interaction/heard
 | 사용자·표정·동작 | `/perception/people` |
 | 대화 내용·마이크 상태·대화 일시정지 | 대화 노드 |
 | 기억 보기·삭제, 목소리 설정 | 대화 노드 (`memory_store`, Typecast) |
-| 얼굴 등록 | `/perception/register_face` 서비스 → `people_tracker`가 카메라로 등록 |
+| 얼굴 등록 | `/perception/register_face` 액션 → `people_tracker`가 카메라로 등록 (피드백으로 진행률, 실패 이유는 `reason`) |
 | 사용자 목록·이름 바꾸기 | `runtime_dir`의 얼굴 특징값 파일 |
 
 - 얼굴 등록 중에는 기존처럼 대화가 멈춥니다. 등록이 끝나면 대시보드에서 대화를 다시 켭니다.

@@ -3,7 +3,7 @@
 대시보드 서버는 대화 노드 안에서 켜고, 화면 값은 토픽에서 받는다.
 - 카메라 영상: D435 컬러 토픽 → JPEG (DASHBOARD_FPS만큼)
 - 얼굴·표정·관찰: /perception/people
-- 얼굴 등록: /perception/register_face 서비스 (카메라를 가진 people_tracker가 처리)
+- 얼굴 등록: /perception/register_face 액션 (카메라를 가진 people_tracker가 처리, 피드백으로 진행률)
 - 대화·마이크·기억·목소리 설정: 대화 노드 안에서 직접
 """
 
@@ -14,7 +14,16 @@ import time
 import urllib.request
 
 FACE_KO = {"happy": "기쁨", "sad": "슬픔", "angry": "화남", "surprised": "놀람", "neutral": "평온"}
-REGISTER_GAP_SEC = 0.6   # people_tracker와 같은 간격 (진행률 표시용)
+# RegisterFace.Result.reason → 대시보드 안내 (message가 비어 있을 때)
+REASON_KO = {
+    "ok": "등록 완료",
+    "duplicate_id": "이미 등록된 ID예요",
+    "invalid_input": "ID는 영문·숫자·_·-, 이름은 1~30자로 입력해 주세요",
+    "no_face": "얼굴이 충분히 보이지 않았어요. 화면 중앙에서 다시 시도해 주세요",
+    "busy": "다른 얼굴 등록이 진행 중이에요",
+    "canceled": "등록을 취소했어요",
+    "save_failed": "얼굴 정보를 저장하지 못했어요",
+}
 
 
 def list_profiles(face_dir):
@@ -54,7 +63,8 @@ def health(url, timeout=1.5):
 
 class DashboardLink:
     def __init__(self, node, rt, runtime_dir, face_dir, mouth, register_service):
-        """node: 대화 노드, rt: robot_runtime 모듈, register_service: (user_id, name, samples) → future"""
+        """node: 대화 노드, rt: robot_runtime 모듈
+        register_service: (user_id, name, samples, on_feedback) → 목표 전송 future (액션 서버가 없으면 None)"""
         self.node, self.rt, self.mouth = node, rt, mouth
         self.face_dir = Path(face_dir)
         self.register_service = register_service
@@ -109,27 +119,41 @@ class DashboardLink:
         total = max(5, min(30, int(payload.get("samples", 15) or 15)))
         if any(user["user_id"] == user_id for user in self.users()):
             raise FileExistsError(f"이미 등록된 ID: {user_id}")
-        future = self.register_service(user_id, name, total)
+        future = self.register_service(user_id, name, total, self.on_feedback)
         if future is None:
-            raise RuntimeError("얼굴 등록 서비스(people_tracker)가 켜져 있지 않음")
+            raise RuntimeError("얼굴 등록 기능(people_tracker)이 켜져 있지 않음")
         self.state.set_conversation_enabled(False)   # 기존과 같음: 등록 중에는 대화를 멈춤
         self.state.update_registration(active=True, progress=0, total=total, message="정면을 바라봐 주세요")
         threading.Thread(target=self.follow_registration, args=(future, total), daemon=True).start()
         return {"started": True, "user_id": user_id, "name": name}
 
-    def follow_registration(self, future, total):
-        started = time.monotonic()
+    def on_feedback(self, feedback):
+        """people_tracker가 보내는 실제 진행률 (모은 장수 / 목표 장수)."""
+        message = (registration_message(feedback.collected, feedback.target) if feedback.face_visible
+                   else "얼굴을 화면 중앙에 보여 주세요")
+        self.state.update_registration(progress=feedback.collected, total=feedback.target, message=message)
+
+    @staticmethod
+    def wait(future, timeout):
+        deadline = time.monotonic() + timeout
         while not future.done():
-            progress = min(total - 1, int((time.monotonic() - started) / REGISTER_GAP_SEC))
-            self.state.update_registration(progress=progress, total=total,
-                                           message=registration_message(progress, total))
-            time.sleep(0.3)
+            if time.monotonic() > deadline:
+                raise TimeoutError("응답 없음")
+            time.sleep(0.1)
+        return future.result()
+
+    def follow_registration(self, send_future, total):
         try:
-            result = future.result()
-            success, message = result.success, result.message
+            goal_handle = self.wait(send_future, 10)
+            if not goal_handle.accepted:
+                raise RuntimeError("등록 요청이 거절됨")
+            result = self.wait(goal_handle.get_result_async(), total * 0.6 + 60).result
+            success, reason = result.success, result.reason
+            message = result.message or REASON_KO.get(reason, reason)
         except Exception as error:
-            success, message = False, f"등록 실패: {type(error).__name__}: {error}"
-        self.state.update_registration(active=False, progress=total if success else 0, total=total, message=message)
+            success, reason, message = False, "error", f"등록 실패: {type(error).__name__}: {error}"
+        self.state.update_registration(active=False, progress=total if success else 0, total=total,
+                                       message=message, reason=reason)
         self.users()
 
     def watch_services(self):

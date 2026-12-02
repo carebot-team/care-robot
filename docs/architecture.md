@@ -1,6 +1,6 @@
 # 모비 (Mobi) — 저장소 구조
 
-> 상태: 초안 v0.3 (2026-11-30) · 팀 합의 전
+> 상태: v0.4 (2026-12-02) · 4장 토픽 약속 v1 확정
 > 하드웨어·전원 설계는 [Notion 시스템 구성 (확정본)](https://app.notion.com/p/41588052fe5d81ad92b8ead11e941313)이 원본이다. 이 문서는 저장소 구조와 모듈 간 약속만 정한다.
 
 ## 1. 목적
@@ -71,26 +71,111 @@ care-robot/
 - `firmware/`의 두 폴더는 각각 ESP32-S3와 Nucleo 보드에 올린다. 이 보드들은 ROS를 쓰지 않고, USB로 `care_hardware`와 바이트를 주고받는다(명령표는 `serial_protocol.md`). `care_hardware`가 이 바이트를 ROS 토픽으로 바꿔 주는 통역 역할을 한다.
 - 터틀봇의 라즈베리파이에서는 표준 `turtlebot3_bringup`만 돈다. 바퀴를 굴리고 라이다 값을 보낸다.
 
-## 4. 모듈 간 연결 (가안)
+## 4. 모듈 간 연결 (토픽 약속 v1)
 
-**토픽이란:** ROS 프로그램끼리 메시지를 주고받는 이름 붙은 채널이다. 단톡방과 비슷하다. 한 패키지가 `/hardware/touch` 같은 토픽에 메시지를 올리면(발행), 그 토픽을 구독하는 패키지가 모두 받는다. 보내는 쪽은 누가 받는지 몰라도 되고, 토픽 이름과 메시지 모양만 맞추면 된다. 아래 표는 어떤 토픽이 있고 누가 보내고 누가 받는지를 정한 목록이다.
+> 상태: v1 (2026-12-02 확정). 바꿀 때는 4.8의 방법을 따른다.
+> 메시지 정의 원본은 [`ros2_ws/src/care_interfaces/msg/`](../ros2_ws/src/care_interfaces/msg/)이다. 이 장과 `.msg` 파일이 다르면 `.msg` 파일을 따르고, 이 장을 고친다.
 
-**예시 (쓰다듬으면 표정이 바뀜):** Nucleo가 몸통 터치를 감지해 USB로 보낸다 → `care_hardware`가 `/hardware/touch`에 올린다 → `care_emotion`이 받아 감정을 "기쁨"으로 바꾸고 `/emotion/state`에 올린다 → `care_hardware`가 받아 ESP32 화면에 웃는 표정을 보내고 서보로 몸짓을 한다.
+**토픽이란:** ROS 프로그램(노드)끼리 메시지를 주고받는 이름 붙은 채널이다. 단톡방과 비슷하다. 한 노드가 `/hardware/touch` 같은 토픽에 메시지를 올리면(발행), 그 토픽을 구독하는 노드가 모두 받는다. 보내는 쪽은 누가 받는지 몰라도 되고, 토픽 이름과 메시지 양식만 맞추면 된다. 이 장은 그 이름과 양식을 정한 약속표다.
 
-첫 주에 실제로 연결하면서 확정한다. 확정된 메시지는 `care_interfaces`에 정의한다.
+**예시 (쓰다듬으면 표정이 바뀜):** Nucleo가 몸통 터치를 감지해 시리얼로 보낸다 → `care_hardware`가 `/hardware/touch`에 올린다 → `care_emotion`이 받아 기분을 "happy"로 바꾸고 `/emotion/state`에, 웃는 얼굴과 팔 파닥을 `/robot/expression`에 올린다 → `care_hardware`가 받아 ESP32 화면과 서보를 움직인다.
 
-| 토픽 | 보내는 쪽 | 받는 쪽 | 내용 |
-|---|---|---|---|
-| `/perception/person` | care_perception | care_emotion, care_interaction, care_hardware | 누구인지, 위치 |
-| `/perception/fall` | care_perception | care_emotion | 쓰러진 사람 감지, 위치 |
-| `/hardware/touch` | care_hardware | care_emotion | 머리·몸통 터치 |
-| `/emotion/state` | care_emotion | care_interaction, care_hardware | 현재 감정 (표정·몸짓에 사용) |
-| `/emotion/action` | care_emotion | care_navigation, care_interaction | 다가가기, 말 걸기, 대기 등. 다가가기에는 목표 위치나 대상 사람 ID를 담는다 |
-| `/navigation/result` | care_navigation | care_emotion | 이동 결과: 도착, 실패, 취소 |
+### 4.1 설계 원칙
 
-**이동:** care_navigation은 다가가기 명령을 Nav2 `NavigateToPose` 액션으로 보내고, Nav2가 돌려준 결과를 `/navigation/result`로 알린다. 주행 속도(`/cmd_vel`)는 Nav2가 내보내며, care_navigation이 직접 보내지 않는다. 말 걸기는 도착 결과를 받은 뒤에 한다.
+1. **메시지는 `care_interfaces`에 직접 만든다.** `std_msgs/String`에 여러 값을 섞어 보내지 않는다. 필드마다 이름과 타입을 붙여야 받는 쪽이 헷갈리지 않고, 오타가 빌드 단계에서 잡힌다.
+2. **값 목록은 문자열 상수로 쓴다.** 예: `Touch.STROKE = "stroke"`. `ros2 topic echo`로 볼 때 바로 읽히고, Python과 C++ 양쪽에서 같은 이름으로 쓴다. 코드에는 문자열을 직접 쓰지 말고 상수를 쓴다(`msg.gesture = Touch.STROKE`).
+3. **상태와 사건을 구분한다.**
+   - 상태(계속 보냄): 지금 보이는 사람처럼 계속 바뀌는 값. 할 말이 없어도 주기적으로 보낸다(사람이 없으면 빈 목록). 그래야 받는 쪽이 "없음"과 "노드가 멈춤"을 구분한다.
+   - 사건(일 생기면 보냄): 쓰러짐, 터치처럼 한 번 일어나는 일. 일이 생긴 순간에 한 번 보낸다.
+   - 바뀔 때만 보내는 상태: 표정 명령, 대화 상태처럼 자주 안 바뀌는 값. 나중에 켜진 노드도 마지막 값을 받을 수 있게 QoS를 `transient_local`로 한다.
+4. **모든 메시지에 `std_msgs/Header`를 붙인다.** `stamp`는 언제 잰 값인지, `frame_id`는 위치가 어느 좌표 기준인지 알려준다. 인식 노드는 카메라 기준 좌표 그대로 보내고, 지도 기준이 필요한 쪽(care_navigation)이 TF로 바꿔 쓴다.
+5. **사람의 감정과 로봇의 감정을 섞지 않는다.** 카메라로 본 사람 표정은 `Person.face_emotion`(인식 결과), 모비의 기분은 `EmotionState.mood`(감정 엔진 결과)다.
+6. **서보와 화면은 `care_hardware`만 움직인다.** 다른 노드는 토픽으로 요청만 한다. 감정을 어떤 표정·몸짓으로 보여줄지는 `care_emotion`이 정하고, `care_hardware`는 받은 대로 실행한다.
 
-**서보와 화면:** 서보와 화면은 care_hardware만 움직인다. 다른 패키지는 위 토픽으로 요청만 한다. 목 서보는 사람 쪽 쳐다보기(`/perception/person`의 위치)와 감정 몸짓(`/emotion/state`)에 함께 쓰이므로, 둘이 겹칠 때 무엇을 먼저 할지도 care_hardware가 정한다.
+### 4.2 토픽 목록
+
+| 토픽 | 메시지 | 보내는 쪽 → 받는 쪽 | 언제 보내나 | QoS |
+|---|---|---|---|---|
+| `/perception/people` | `PersonArray` | perception → emotion, interaction, hardware(쳐다보기) | 계속, 5Hz | 기본 |
+| `/perception/fall` | `FallEvent` | perception → emotion | 사건 (의심·확정) | 기본 |
+| `/hardware/touch` | `Touch` | hardware → emotion | 사건 (톡·쓰다듬기·손 대기가 판정될 때) | 기본 |
+| `/hardware/body` | `BodyEvent` | hardware → emotion | 사건 (들어 올림·내려놓음·기울어짐) | 기본 |
+| `/emotion/state` | `EmotionState` | emotion → interaction(말투), 대시보드 | 바뀔 때 + 1Hz | 기본 |
+| `/robot/expression` | `Expression` | emotion → hardware | 바뀔 때 | transient_local |
+| `/emotion/action` | `RobotAction` | emotion → navigation, interaction | 사건 (행동을 정할 때) | 기본 |
+| `/navigation/result` | `NavigationResult` | navigation → emotion | 사건 (이동이 끝날 때) | 기본 |
+| `/interaction/state` | `InteractionState` | interaction → emotion | 바뀔 때 | transient_local |
+| `/interaction/heard` | `Utterance` | interaction → emotion | 사건 (사람 말이 끝날 때) | 기본 |
+
+- 표의 패키지 이름은 `care_` 를 뺀 것이다(perception = `care_perception`).
+- "기본" QoS는 ROS 2 기본값(Reliable, depth 10)이다.
+- 주기는 오린 부하를 보고 바꿀 수 있다. 바꾸면 이 표를 고친다.
+
+### 4.3 메시지 요약
+
+자세한 필드 설명은 `.msg` 파일 주석에 있다.
+
+| 메시지 | 주요 필드 | 값 목록 |
+|---|---|---|
+| `Person` | `person_id`, `id_confidence`, `position`, `face_emotion`, `valence`, `action` | face_emotion: happy, sad, angry, surprised, neutral, unknown / action: smile, cover_face, hug, clap, none, other (AI 브랜치 `robot_runtime.py`의 값과 같음) |
+| `PersonArray` | `header`, `people[]` | |
+| `FallEvent` | `level`, `person_id`, `position`, `confidence` | level: suspect, confirmed |
+| `Touch` | `part`, `gesture`, `duration` | part: head, body / gesture: tap, stroke, hold |
+| `BodyEvent` | `kind` | lifted, put_down, tilted |
+| `EmotionState` | `mood`, `intensity`, `person_id`, `intimacy` | mood 처음 값: neutral, happy, sulky, worried |
+| `Expression` | `face`, `gesture`, `gaze`, `target_person_id` | face: `face_ui.h` 표정 이름 소문자 / gesture: none, nod, shake, wave, flap, droop / gaze: follow, search, hold |
+| `RobotAction` | `action_id`, `type`, `target_person_id`, `target_point` | type: greet, check_on, approach, patrol, stop |
+| `NavigationResult` | `action_id`, `result`, `message` | result: succeeded, failed, canceled |
+| `InteractionState` | `state`, `person_id` | idle, listening, thinking, speaking |
+| `Utterance` | `person_id`, `text` | |
+
+### 4.4 시연 흐름으로 보기
+
+**시연 1 (기억한 이야기 먼저 꺼내기):** `/perception/people`에 아는 사람이 나타남 → care_emotion이 `/emotion/action`에 `greet` → care_interaction이 대화 기억에서 이야기를 골라 말함 → `/interaction/state`가 `speaking` → 사람이 대답하면 `/interaction/heard`.
+
+**시연 2 (쓰다듬기, 친밀도):** `/hardware/touch` (body, stroke) → care_emotion이 기분·친밀도를 올리고 `/emotion/state`, `/robot/expression` (happy, flap) → care_hardware가 화면과 팔을 움직임. 친밀도가 높을수록 다른 표정·몸짓을 고른다.
+
+**시연 3 (쓰러진 사람에게 다가가기):** `/perception/fall` (suspect → confirmed) → care_emotion이 `/robot/expression` (worried, gaze follow)과 `/emotion/action` (approach, target_point = 쓰러진 위치) → care_navigation이 Nav2 `NavigateToPose`로 이동 → `/navigation/result` (succeeded) → care_emotion이 `/emotion/action` (check_on) → care_interaction이 "괜찮으세요?" 하고 말함.
+
+### 4.5 직접 만들지 않는 표준 토픽
+
+다른 패키지가 만드는 토픽이다. 이름은 실기·Gazebo에서 `ros2 topic list`로 확인하고 고친다.
+
+| 토픽 | 만드는 쪽 | 쓰는 쪽 |
+|---|---|---|
+| `/scan`, `/odom` | 터틀봇 bringup | SLAM, Nav2 |
+| `/cmd_vel` | Nav2 | 터틀봇 (care 패키지는 직접 보내지 않음) |
+| `/tf`, `/tf_static` | robot_state_publisher, SLAM | 좌표 변환이 필요한 모든 노드 |
+| `/joint_states` | care_hardware (목·팔 서보 각도) | robot_state_publisher → 머리에 달린 카메라 위치 계산 |
+| `/camera/camera/color/image_raw`, `/camera/camera/aligned_depth_to_color/image_raw` | realsense2_camera | care_perception |
+
+### 4.6 지금 AI 코드와의 연결
+
+AI 브랜치의 `AI/orin/robot_runtime.py`는 ROS 없이 한 프로그램에서 인식·대화를 모두 한다. ROS 노드로 나눌 때는 아래 경계를 기준으로 한다.
+
+| 지금 코드 | 옮길 패키지 | 내보낼 토픽 |
+|---|---|---|
+| Camera, judge, face_emotion, face_identity, pose_fall_runtime | care_perception | `/perception/people`, `/perception/fall` |
+| Listener(STT), Speaker(TTS), LLM 호출, memory_store, 날씨·시간·약 답변 | care_interaction | `/interaction/state`, `/interaction/heard` |
+| 먼저 말 걸기 시점(opener) 판단 | 1차 통합까지는 care_interaction 안에 둔다. 이후 care_emotion의 `greet`로 옮길지 AI 담당과 감정 담당이 정한다 | |
+
+- 대화 기억(memory_store)은 care_interaction 안에서만 쓴다. 다른 노드가 기억이 필요해지면 그때 서비스를 추가한다.
+- `face_emotion.py`는 표정을 한국어("기쁨")로 돌려준다. 토픽에 넣을 때는 영어 값(`happy`)으로 바꾼다.
+
+### 4.7 부품 도착 후 확정할 것
+
+토픽 이름과 메시지 구조는 부품과 관계없이 지금 확정한다. 아래 값만 부품을 보고 정한다.
+
+- `Touch.gesture` 구분 기준 (몇 초부터 hold인지, stroke 판정 방법)
+- `Person.position`의 좌표 축: RealSense 광학 좌표(앞 z, 오른쪽 x, 아래 y) 기준인지 실기에서 확인
+- `BodyEvent` 판단 기준 (기울기 각도, 들어 올림 가속도)
+- `Expression.gesture` 각 몸짓의 실제 서보 각도·속도 (care_hardware 안)
+- `/joint_states`의 관절 이름 (URDF와 맞춤)
+- 시리얼 명령 번호와 바이트 형식 (`serial_protocol.md`)
+
+### 4.8 바꾸는 방법
+
+`care_interfaces`와 이 장은 공용 약속이다. 바꿀 때는 `.msg` 파일과 이 장을 같은 PR에서 고치고, 보내는 쪽과 받는 쪽 담당자에게 리뷰를 받고, Slack에 알린다.
 
 **MCU 시리얼:** ESP32-S3, Nucleo와 주고받는 명령 번호와 데이터 형식은 [serial_protocol.md](serial_protocol.md)에 적는다. 펌웨어와 care_hardware는 이 표만 따른다.
 
@@ -107,7 +192,7 @@ care-robot/
 - [x] LLM 실행 위치: 외부 PC (11/25)
 - [ ] STT 실행 위치: Orin 로컬 / 외부 PC (Orin 로컬 테스트 중). SLAM·Nav2·D435 인식을 함께 켠 상태에서 메모리와 응답 시간을 재고 정한다. 어느 쪽이든 care_interaction 안에서만 바뀌고 폴더 구조와 토픽은 그대로다
 - [x] librealsense가 JetPack 7에서 동작하는지 (확인 완료)
-- [ ] 감정 상태 규칙 (기쁨, 시무룩함, 걱정에서 시작)
+- [ ] 감정 상태 규칙 (기쁨, 시무룩함, 걱정에서 시작). 토픽에 쓰는 값은 4장 `EmotionState.mood`
 - [ ] 모델 파일 공유 방법
-- [ ] 목 서보 우선순위 규칙 (쳐다보기, 감정 몸짓, 쓰러진 사람 찾기가 겹칠 때)
+- [ ] 목 서보 우선순위 규칙: 시선 모드(follow/search/hold)는 care_emotion이 `/robot/expression`으로 정한다. 쳐다보기와 몸짓(끄덕 등)이 겹칠 때의 처리는 care_hardware 안에서 정한다
 - [ ] MCU 명령표 내용 (`serial_protocol.md`)

@@ -129,6 +129,17 @@ care-robot/
 | `InteractionState` | `state`, `person_id` | idle, listening, thinking, speaking |
 | `Utterance` | `person_id`, `text` | |
 
+### 4.3.1 서비스
+
+요청하고 결과를 기다려야 하는 일은 토픽 대신 서비스로 한다. 정의 원본은 [`ros2_ws/src/care_interfaces/srv/`](../ros2_ws/src/care_interfaces/srv/)이다.
+
+| 서비스 | 타입 | 부르는 쪽 → 처리하는 쪽 | 요청 → 응답 |
+|---|---|---|---|
+| `/perception/register_face` | `RegisterFace` | 대시보드(interaction) → perception | `user_id`, `name`, `samples` → `success`, `message` |
+
+- 얼굴 등록은 카메라를 가진 care_perception만 할 수 있어서 서비스로 요청한다. 등록이 끝날 때까지 기다렸다가 결과를 돌려준다.
+- 얼굴 사진은 저장하지 않고 얼굴 특징값만 Orin 안에 저장한다.
+
 ### 4.4 시연 흐름으로 보기
 
 **시연 1 (기억한 이야기 먼저 꺼내기):** `/perception/people`에 아는 사람이 나타남 → care_emotion이 `/emotion/action`에 `greet` → care_interaction이 대화 기억에서 이야기를 골라 말함 → `/interaction/state`가 `speaking` → 사람이 대답하면 `/interaction/heard`.

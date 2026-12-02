@@ -52,6 +52,7 @@ if ! grep -q "source /opt/ros/jazzy/setup.bash" "$HOME/.bashrc"; then
         echo ""
         echo "# ROS 2 Jazzy & Mobi defaults"
         echo "source /opt/ros/jazzy/setup.bash"
+        echo "export ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST"
         echo "export TURTLEBOT3_MODEL=waffle_pi"
         echo "alias mobi-venv='source \$HOME/mobi_wsl_venv/bin/activate'"
     } >> "$HOME/.bashrc"

@@ -35,6 +35,7 @@ fi
 set +u
 source /opt/ros/jazzy/setup.bash
 set -u
+export ROS_AUTOMATIC_DISCOVERY_RANGE="${ROS_AUTOMATIC_DISCOVERY_RANGE:-LOCALHOST}"
 
 echo "[Gazebo] Starting 3D Living Room: ${WORLD_FILE}"
 gz sim "${GZ_ARGS[@]}" "${WORLD_FILE}" &

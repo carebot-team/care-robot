@@ -57,7 +57,16 @@ class PeopleTracker(Node):
         runtime = Path(self.get_parameter("runtime_dir").value).expanduser()
         site_packages = self.get_parameter("python_site_packages").value
         if site_packages:
-            site.addsitedir(str(Path(site_packages).expanduser()))
+            venv = str(Path(site_packages).expanduser())
+            # 시스템 OpenCV(4.6)는 YuNet/SFace를 못 써서 cv2만 pyvenv(OpenCV 5)에서 가져온다.
+            # numpy는 ROS 메시지가 맞춰 빌드된 시스템 버전(1.26)을 먼저 불러 고정한다.
+            import numpy  # noqa: F401
+            sys.path.insert(0, venv)
+            try:
+                import cv2  # noqa: F401
+            finally:
+                sys.path.remove(venv)
+            site.addsitedir(venv)   # 나머지(hsemotion, onnxruntime)는 기존처럼 뒤에서 찾음
         for name in ("face_identity.py", "face_emotion.py"):
             if not (runtime / name).is_file():
                 raise FileNotFoundError(f"기존 얼굴 코드를 찾을 수 없습니다: {runtime / name}")

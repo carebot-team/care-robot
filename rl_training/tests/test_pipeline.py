@@ -31,6 +31,7 @@ from rl_training.common.state_aggregator import StateAggregator
 from rl_training.envs.care_sim_env import CareSimEnv
 from rl_training.export.export_onnx import export_storm_onnx
 from rl_training.ros2_bridge.care_policy_node import PolicyRuntimeAdapter
+from rl_training.scripts.visualize_sim import SimSession, export_sim_gif
 from rl_training.world_model.storm import StormActorCritic, StormConfig, StormWorldModel
 from rl_training.world_model.tdmpc2 import SafeMPPIPlanner, TDMPC2Config, TDMPC2WorldModel
 
@@ -196,3 +197,50 @@ def test_tdmpc2_safe_mppi_cuda() -> None:
     action = planner.plan(state)
     assert action.shape == (2, cfg.action_dim)
     assert torch.all(action >= -1.0) and torch.all(action <= 1.0)
+
+
+def test_care_sim_interactive_hooks_and_render_state() -> None:
+    env = CareSimEnv(use_depth_cnn=False, max_steps=100, fall_episode_prob=0.0)
+    env.reset(seed=11)
+
+    env.move_elder_to(0.5, 0.5)
+    assert abs(env.elder_x - 0.5) < 0.05
+
+    env.trigger_touch(duration_sec=1.5)
+    env.step(np.zeros((TOTAL_ACTION_DIM,), dtype=np.float32))
+    snap = env.get_render_state()
+    assert snap["sensors"]["head_touch"] is True
+    assert snap["sensors"]["body_touch"] is True
+
+    # Priority 1: Fall override
+    env.trigger_fall()
+    env.step(np.zeros((TOTAL_ACTION_DIM,), dtype=np.float32))
+    snap_fall = env.get_render_state()
+    assert snap_fall["elder"]["falling"] is True
+    assert snap_fall["command"]["emergency_fall_alert"] is True
+    assert snap_fall["command"]["intent"] == "CHECK_FALL_AROUND"
+
+    # Priority 0: STM32 Lift override
+    env.trigger_stm32_lift(duration_sec=2.0)
+    env.step(np.zeros((TOTAL_ACTION_DIM,), dtype=np.float32))
+    snap_lift = env.get_render_state()
+    assert snap_lift["sensors"]["is_lifted"] is True
+    assert snap_lift["command"]["servo_torque_enable"] is False
+    assert snap_lift["command"]["esp32_expression"] == "ALERT"
+
+
+def test_visualizer_session_and_gif_export(tmp_path: Path) -> None:
+    from PIL import Image
+
+    for mode in ("smart_demo", "random", "storm"):
+        session = SimSession(policy_mode=mode, seed=5)
+        snap = session.step_once()
+        assert snap["viewer"]["policy_mode"] == mode
+        assert snap["metrics"]["step_count"] == 1
+
+    gif_session = SimSession(policy_mode="smart_demo", seed=9)
+    gif_path = tmp_path / "mobi_rollout.gif"
+    export_sim_gif(gif_session, gif_path, steps=16, trigger_fall_step=8)
+    assert gif_path.exists()
+    with Image.open(gif_path) as im:
+        assert getattr(im, "n_frames", 1) == 16

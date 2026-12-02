@@ -19,6 +19,7 @@ from rl_training.common.schema import (
     Esp32FacePacket,
     HighLevelIntent,
     MicInteractionPacket,
+    RobotCommand,
     RpiBasePacket,
     Stm32BodyPacket,
     decode_raw_action,
@@ -122,6 +123,15 @@ class CareSimEnv(gym.Env):
         self.shield_overrides = 0
         self.collisions = 0
 
+        # Interactive / telemetry state
+        self.last_cmd: RobotCommand | None = None
+        self.last_reward: float = 0.0
+        self.episode_reward: float = 0.0
+        self.lift_timer: float = 0.0
+        self.manual_touch_timer: float = 0.0
+        self.last_person_visible: bool = False
+        self.robot_trail: list[tuple[float, float]] = []
+
     def reset(
         self, *, seed: int | None = None, options: dict[str, Any] | None = None
     ) -> tuple[Any, dict[str, Any]]:
@@ -165,6 +175,15 @@ class CareSimEnv(gym.Env):
         self.shield_overrides = 0
         self.collisions = 0
 
+        # Interactive / telemetry state reset
+        self.last_cmd = None
+        self.last_reward = 0.0
+        self.episode_reward = 0.0
+        self.lift_timer = 0.0
+        self.manual_touch_timer = 0.0
+        self.last_person_visible = False
+        self.robot_trail = [(self.robot_x, self.robot_y)]
+
         self.aggregator.reset(now_sec=0.0)
         self._push_sensor_updates(force_camera=True)
         obs = self._get_obs()
@@ -176,6 +195,7 @@ class CareSimEnv(gym.Env):
 
         raw_action = decode_raw_action(action)
         cmd = self.shield.filter(raw_action, self.aggregator)
+        self.last_cmd = cmd
         if cmd.override_reason:
             self.shield_overrides += 1
 
@@ -218,6 +238,17 @@ class CareSimEnv(gym.Env):
         else:
             self.robot_x = next_x
             self.robot_y = next_y
+        self.robot_trail.append((self.robot_x, self.robot_y))
+        if len(self.robot_trail) > 150:
+            self.robot_trail.pop(0)
+
+        # Decrement interactive event timers
+        if self.lift_timer > 0.0:
+            self.lift_timer = max(0.0, self.lift_timer - self.DT)
+        if self.manual_touch_timer > 0.0:
+            self.manual_touch_timer = max(0.0, self.manual_touch_timer - self.DT)
+            self.elder_mood = min(1.0, self.elder_mood + 0.04)
+            self.intimacy = min(1.0, self.intimacy + 0.01)
 
         # Update elder state (fall trigger or gentle wandering)
         if self.step_count == self.elder_fall_trigger_step:
@@ -291,9 +322,12 @@ class CareSimEnv(gym.Env):
             if raw_action.intent == HighLevelIntent.INITIATE_GREETING and self.since_last_chat_min < 2.0:
                 reward -= 0.2
 
+        self.last_reward = float(reward)
+        self.episode_reward += self.last_reward
+
         terminated = False
         truncated = self.step_count >= self.max_steps
-        return self._get_obs(), float(reward), terminated, truncated, self._build_info(collision)
+        return self._get_obs(), self.last_reward, terminated, truncated, self._build_info(collision)
 
     def get_privileged_state(self) -> np.ndarray:
         """16-dim privileged simulator state for Teacher-Student (RMA) distillation."""
@@ -334,6 +368,7 @@ class CareSimEnv(gym.Env):
 
         if not dropped:
             visible = in_fov and not occluded
+            self.last_person_visible = visible
             depth_grid = self._render_depth_grid() if self.use_depth_cnn else np.ones(
                 (1, DEPTH_GRID_SIZE, DEPTH_GRID_SIZE), dtype=np.float32
             )
@@ -368,12 +403,19 @@ class CareSimEnv(gym.Env):
             )
         )
 
-        # Occasional affectionate touch when robot is calmly close and elder mood is positive
-        touched = elder_dist < 1.25 and self.elder_mood > 0.25 and self.np_random.random() < 0.03
+        # Occasional affectionate touch or interactive manual touch
+        auto_touch = elder_dist < 1.25 and self.elder_mood > 0.25 and self.np_random.random() < 0.03
+        manual_touch = self.manual_touch_timer > 0.0
+        is_lifted = self.lift_timer > 0.0
         self.aggregator.update_stm32(
-            Stm32BodyPacket(stamp=self.sim_time, body_touch=touched, tilt_deg=0.0, is_lifted=False)
+            Stm32BodyPacket(
+                stamp=self.sim_time,
+                body_touch=bool(auto_touch or manual_touch),
+                tilt_deg=45.0 if is_lifted else 0.0,
+                is_lifted=is_lifted,
+            )
         )
-        self.aggregator.update_esp32(Esp32FacePacket(stamp=self.sim_time, head_touch=False))
+        self.aggregator.update_esp32(Esp32FacePacket(stamp=self.sim_time, head_touch=manual_touch))
         self.aggregator.update_mic(
             MicInteractionPacket(
                 stamp=self.sim_time,
@@ -399,6 +441,117 @@ class CareSimEnv(gym.Env):
         if self.use_depth_cnn:
             return {"state": state_vec, "depth_grid": depth_grid}
         return state_vec
+
+    def trigger_fall(self) -> None:
+        """Immediately trigger an elder fall event for live simulation testing."""
+        self.elder_falling = True
+        self.elder_mood = -0.8
+        self.elder_fall_hold = max(self.elder_fall_hold, 0.7)
+        self._push_sensor_updates(force_camera=True)
+
+    def trigger_stm32_lift(self, duration_sec: float = 2.5) -> None:
+        """Simulate picking up / tilting the robot (Nucleo MPU-6050 Priority 0 override)."""
+        self.lift_timer = max(self.lift_timer, float(duration_sec))
+        self._push_sensor_updates(force_camera=False)
+
+    def trigger_touch(self, duration_sec: float = 1.2) -> None:
+        """Simulate affectionate head/body touch on ESP32 + STM32."""
+        self.manual_touch_timer = max(self.manual_touch_timer, float(duration_sec))
+        self.elder_mood = min(1.0, self.elder_mood + 0.15)
+        self._push_sensor_updates(force_camera=False)
+
+    def move_elder_to(self, x: float, y: float) -> None:
+        """Move elder inside living room bounds (used by interactive map click)."""
+        margin = self.ELDER_RADIUS + 0.08
+        lim = self.ROOM_HALF_EXTENT - margin
+        cx = float(np.clip(x, -lim, lim))
+        cy = float(np.clip(y, -lim, lim))
+        for ox, oy, r in self._obstacles:
+            dist = math.hypot(cx - ox, cy - oy)
+            min_d = r + self.ELDER_RADIUS + 0.08
+            if dist < min_d:
+                ang = math.atan2(cy - oy, cx - ox) if dist > 1e-4 else 0.0
+                cx = float(np.clip(ox + math.cos(ang) * min_d, -lim, lim))
+                cy = float(np.clip(oy + math.sin(ang) * min_d, -lim, lim))
+        self.elder_x = cx
+        self.elder_y = cy
+        self._push_sensor_updates(force_camera=True)
+
+    def get_render_state(self) -> dict[str, Any]:
+        """Return JSON-serializable snapshot for web/Tkinter/GIF visualization."""
+        cmd = self.last_cmd
+        cam = self.aggregator.camera
+        rpi = self.aggregator.rpi
+        stm = self.aggregator.stm32
+        esp = self.aggregator.esp32
+        mic = self.aggregator.mic
+        obs_age_sec = max(0.0, self.sim_time - cam.stamp) if self.aggregator._has_camera else 10.0
+
+        return {
+            "room_half_extent": self.ROOM_HALF_EXTENT,
+            "fov_half_rad": self.D435_FOV_HALF,
+            "fov_range_m": self.D435_MAX_RANGE,
+            "lidar_stop_m": self.shield.MIN_LIDAR_STOP_M,
+            "comfort_dist_m": self.shield.COMFORT_BASE_DIST_M,
+            "obstacles": [
+                {"x": ox, "y": oy, "r": r, "label": "소파" if i == 0 else "테이블"}
+                for i, (ox, oy, r) in enumerate(self._obstacles)
+            ],
+            "robot": {
+                "x": round(self.robot_x, 4),
+                "y": round(self.robot_y, 4),
+                "yaw": round(self.robot_yaw, 4),
+                "lin_vel": round(self.lin_vel, 3),
+                "ang_vel": round(self.ang_vel, 3),
+                "neck_yaw": round(self.neck_yaw, 4),
+                "neck_pitch": round(self.neck_pitch, 4),
+                "trail": [[round(tx, 3), round(ty, 3)] for tx, ty in self.robot_trail],
+            },
+            "elder": {
+                "x": round(self.elder_x, 4),
+                "y": round(self.elder_y, 4),
+                "yaw": round(self.elder_yaw, 4),
+                "mood": round(self.elder_mood, 3),
+                "falling": bool(self.elder_falling),
+                "visible": bool(self.last_person_visible),
+                "dist_m": round(math.hypot(self.elder_x - self.robot_x, self.elder_y - self.robot_y), 3),
+            },
+            "sensors": {
+                "min_lidar_dist_m": round(rpi.min_lidar_dist_m, 3),
+                "lidar_left_m": round(rpi.lidar_left_m, 3),
+                "lidar_front_m": round(rpi.lidar_front_m, 3),
+                "lidar_right_m": round(rpi.lidar_right_m, 3),
+                "obs_age_sec": round(obs_age_sec, 2),
+                "is_speaking": bool(mic.is_speaking),
+                "since_last_chat_min": round(mic.since_last_chat_min, 2),
+                "head_touch": bool(esp.head_touch),
+                "body_touch": bool(stm.body_touch),
+                "is_lifted": bool(stm.is_lifted),
+                "joy": round(self.joy, 3),
+                "gloom": round(self.gloom, 3),
+                "worry": round(self.worry, 3),
+                "intimacy": round(self.intimacy, 3),
+            },
+            "command": {
+                "intent": cmd.intent.name if cmd else "WAIT",
+                "stop_wheels": bool(cmd.stop_wheels) if cmd else True,
+                "servo_torque_enable": bool(cmd.servo_torque_enable) if cmd else True,
+                "esp32_expression": cmd.esp32_expression if cmd else "NEUTRAL",
+                "trigger_kanana": bool(cmd.trigger_kanana_proactive) if cmd else False,
+                "emergency_fall_alert": bool(cmd.emergency_fall_alert) if cmd else False,
+                "override_reason": cmd.override_reason if cmd else "",
+            },
+            "metrics": {
+                "step_count": self.step_count,
+                "max_steps": self.max_steps,
+                "sim_time": round(self.sim_time, 1),
+                "last_reward": round(self.last_reward, 3),
+                "episode_reward": round(self.episode_reward, 2),
+                "fall_verified": bool(self.fall_verified),
+                "total_collisions": self.collisions,
+                "shield_overrides": self.shield_overrides,
+            },
+        }
 
     def _build_info(self, collision: bool) -> dict[str, Any]:
         return {

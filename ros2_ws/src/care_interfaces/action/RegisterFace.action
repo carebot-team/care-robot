@@ -1,0 +1,36 @@
+# 얼굴 등록. 액션 /perception/register_face
+# 부르는 쪽: 대시보드(care_interaction), 처리하는 쪽: care_perception (카메라를 가진 노드)
+# 등록에 수 초~수십 초가 걸려서 액션으로 한다: 진행률을 피드백으로 받고, 중간에 취소할 수 있다
+# 처리하는 쪽은 등록 중에도 /perception/people를 5Hz로 계속 보내야 한다 (4.1절 원칙 3)
+# 얼굴 사진은 저장하지 않고 얼굴 특징값만 Orin 안에 저장한다
+
+uint16 DEFAULT_SAMPLES=15
+uint16 MIN_SAMPLES=5
+uint16 MAX_SAMPLES=30
+
+string user_id                  # 새 사용자 ID (영문, 숫자, _, -). 대화 기억의 user_id, Person.person_id와 같은 값
+string name                     # 화면에 보일 이름 (1~30자)
+uint16 samples                  # 모을 얼굴 장수. 0이면 DEFAULT_SAMPLES, MIN~MAX 밖이면 범위 안으로 맞춤
+---
+# 등록 성공
+string OK="ok"
+# 이미 등록된 user_id
+string DUPLICATE_ID="duplicate_id"
+# user_id 형식이나 name 길이가 맞지 않음
+string INVALID_INPUT="invalid_input"
+# 시간 안에 얼굴이 충분히 보이지 않음
+string NO_FACE="no_face"
+# 다른 등록이 진행 중
+string BUSY="busy"
+# 부르는 쪽이 취소함
+string CANCELED="canceled"
+# 특징값 저장 실패
+string SAVE_FAILED="save_failed"
+
+bool success
+string reason                   # 위 값 중 하나. 대시보드는 이 값으로 안내를 고른다
+string message                  # 사람이 읽을 설명 (없으면 비움)
+---
+uint16 collected                # 지금까지 모은 얼굴 장수
+uint16 target                   # 목표 장수
+bool face_visible               # 마지막으로 본 화면에 얼굴이 있었는지 (대시보드 안내용)

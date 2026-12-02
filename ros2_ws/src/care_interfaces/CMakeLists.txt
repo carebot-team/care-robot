@@ -18,7 +18,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/NavigationResult.msg"
   "msg/InteractionState.msg"
   "msg/Utterance.msg"
-  "srv/RegisterFace.srv"
+  "action/RegisterFace.action"
   DEPENDENCIES std_msgs geometry_msgs
 )
 

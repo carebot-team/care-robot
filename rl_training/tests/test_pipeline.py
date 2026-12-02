@@ -1,0 +1,198 @@
+"""Comprehensive unit and CUDA integration tests for Mobi World Model + RL pipeline."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+import numpy as np
+import pytest
+import torch
+
+from rl_training.common.safety_shield import SafetyShield
+from rl_training.common.schema import (
+    DEPTH_GRID_SIZE,
+    STATE_DIM,
+    TOTAL_ACTION_DIM,
+    CameraPerceptionPacket,
+    EmotionInternalState,
+    Esp32FacePacket,
+    HighLevelIntent,
+    MicInteractionPacket,
+    PolicyAction,
+    RpiBasePacket,
+    Stm32BodyPacket,
+)
+from rl_training.common.state_aggregator import StateAggregator
+from rl_training.envs.care_sim_env import CareSimEnv
+from rl_training.export.export_onnx import export_storm_onnx
+from rl_training.ros2_bridge.care_policy_node import PolicyRuntimeAdapter
+from rl_training.world_model.storm import StormActorCritic, StormConfig, StormWorldModel
+from rl_training.world_model.tdmpc2 import SafeMPPIPlanner, TDMPC2Config, TDMPC2WorldModel
+
+
+def test_state_aggregator_async_and_staleness() -> None:
+    agg = StateAggregator()
+    agg.reset(now_sec=0.0)
+    agg.update_camera(CameraPerceptionPacket(stamp=1.0, person_detected=True, rel_dist_m=1.5, bearing_rad=0.2))
+    agg.update_stm32(Stm32BodyPacket(stamp=1.2, body_touch=True))
+    agg.update_esp32(Esp32FacePacket(stamp=0.1, head_touch=True))
+
+    obs, grid = agg.build_observation(now_sec=1.5)
+    assert obs.shape == (STATE_DIM,)
+    assert grid.shape == (1, DEPTH_GRID_SIZE, DEPTH_GRID_SIZE)
+    assert obs[0] == 1.0  # person_detected
+    assert np.isclose(obs[5], 0.05, atol=1e-5)  # cam_age = 0.5s / 10.0
+    assert obs[20] == 0.0  # head_touch expired (> 1.0s old)
+    assert obs[21] == 1.0  # body_touch active (0.3s old)
+
+    # Without new camera frame at t=6.0s, staleness rises to 5.0 / 10.0 = 0.5
+    obs_later, _ = agg.build_observation(now_sec=6.0)
+    assert np.isclose(obs_later[5], 0.50, atol=1e-5)
+
+
+def test_safety_shield_all_priorities_and_slew_limits() -> None:
+    shield = SafetyShield()
+    agg = StateAggregator()
+    agg.reset(0.0)
+    agg.update_camera(CameraPerceptionPacket(stamp=1.0, person_detected=True, rel_dist_m=1.4, bearing_rad=0.1))
+    agg.update_rpi(RpiBasePacket(stamp=1.0, min_lidar_dist_m=1.2))
+    agg.update_mic(MicInteractionPacket(stamp=1.0, is_speaking=False, is_listening=False, since_last_chat_min=5.0))
+    agg.update_emotion(EmotionInternalState(stamp=1.0, neck_yaw_rad=1.15, neck_pitch_rad=0.55))
+
+    # Priority 4: Neck clamping & slew-rate limit
+    cmd_neck = shield.filter(
+        PolicyAction(intent=HighLevelIntent.WAIT, neck_yaw_delta_rad=0.5, neck_pitch_delta_rad=0.5),
+        agg,
+    )
+    assert cmd_neck.neck_yaw_rad <= SafetyShield.NECK_YAW_LIMIT
+    assert cmd_neck.neck_pitch_rad <= SafetyShield.NECK_PITCH_MAX
+
+    # Priority 3: Mic busy / cooldown blocks proactive Kanana greeting
+    agg.update_mic(MicInteractionPacket(stamp=1.0, is_speaking=True, since_last_chat_min=5.0))
+    cmd_mic = shield.filter(PolicyAction(intent=HighLevelIntent.INITIATE_GREETING), agg)
+    assert not cmd_mic.trigger_kanana_proactive
+    assert "MIC_SPEECH_LOCK_OR_COOLDOWN" in cmd_mic.override_reason
+
+    # Priority 2: RPi LiDAR < 0.50m stops wheels & blocks forward approach
+    agg.update_mic(MicInteractionPacket(stamp=1.0, is_speaking=False, since_last_chat_min=5.0))
+    agg.update_rpi(RpiBasePacket(stamp=1.0, min_lidar_dist_m=0.35))
+    cmd_lidar = shield.filter(PolicyAction(intent=HighLevelIntent.APPROACH_FRONT), agg)
+    assert cmd_lidar.stop_wheels is True
+    assert cmd_lidar.intent != HighLevelIntent.APPROACH_FRONT
+    assert "RPI_LIDAR_MIN_DIST" in cmd_lidar.override_reason
+
+    # Priority 1: Camera YOLO fall overrides normal intent & triggers alert
+    agg.update_rpi(RpiBasePacket(stamp=1.0, min_lidar_dist_m=1.2))
+    agg.update_camera(CameraPerceptionPacket(stamp=1.0, person_detected=True, fall_prob=0.90, fall_hold_sec=1.0))
+    cmd_fall = shield.filter(PolicyAction(intent=HighLevelIntent.INITIATE_GREETING), agg)
+    assert cmd_fall.intent == HighLevelIntent.CHECK_FALL_AROUND
+    assert cmd_fall.emergency_fall_alert is True
+    assert cmd_fall.trigger_kanana_proactive is False
+    assert cmd_fall.esp32_expression == "WORRIED"
+
+    # Priority 0: STM32 lift/tilt overrides everything & disables servo torque
+    agg.update_stm32(Stm32BodyPacket(stamp=1.0, is_lifted=True, tilt_deg=42.0))
+    cmd_stm = shield.filter(PolicyAction(intent=HighLevelIntent.APPROACH_FRONT), agg)
+    assert cmd_stm.stop_wheels is True
+    assert cmd_stm.servo_torque_enable is False
+    assert cmd_stm.esp32_expression == "ALERT"
+    assert "STM32_LIFT_OR_TILT" in cmd_stm.override_reason
+
+
+@pytest.mark.parametrize("use_depth_cnn", [False, True])
+def test_care_sim_env_modes(use_depth_cnn: bool) -> None:
+    env = CareSimEnv(use_depth_cnn=use_depth_cnn, max_steps=20, fall_episode_prob=1.0)
+    obs, info = env.reset(seed=7)
+    if use_depth_cnn:
+        assert isinstance(obs, dict)
+        assert obs["state"].shape == (STATE_DIM,)
+        assert obs["depth_grid"].shape == (1, DEPTH_GRID_SIZE, DEPTH_GRID_SIZE)
+    else:
+        assert obs.shape == (STATE_DIM,)
+    assert env.get_privileged_state().shape == (16,)
+
+    for _ in range(10):
+        obs, reward, term, trunc, info = env.step(env.action_space.sample())
+        assert isinstance(reward, float)
+        assert not term
+        assert "shield_overrides" in info
+
+
+@pytest.mark.parametrize("use_depth_cnn", [False, True])
+def test_storm_cuda_train_and_onnx_export(tmp_path: Path, use_depth_cnn: bool) -> None:
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    cfg = StormConfig(
+        use_depth_cnn=use_depth_cnn,
+        d_model=64,
+        n_layers=2,
+        n_heads=4,
+        stoch_dims=8,
+        stoch_classes=8,
+        context_len=8,
+        imagination_horizon=4,
+    )
+    wm = StormWorldModel(cfg).to(device)
+    ac = StormActorCritic(cfg).to(device)
+
+    bsz, seq_len = 2, 8
+    states = torch.randn(bsz, seq_len, STATE_DIM, device=device)
+    prev_acts = torch.zeros(bsz, seq_len, TOTAL_ACTION_DIM, device=device)
+    acts = torch.tanh(torch.randn(bsz, seq_len, TOTAL_ACTION_DIM, device=device))
+    rews = torch.randn(bsz, seq_len, device=device)
+    dones = torch.zeros(bsz, seq_len, device=device)
+    depths = torch.rand(bsz, seq_len, 1, DEPTH_GRID_SIZE, DEPTH_GRID_SIZE, device=device) if use_depth_cnn else None
+
+    wm_loss, wm_metrics, h_seq, z_seq, tok_seq = wm.compute_world_model_loss(
+        states, prev_acts, acts, rews, dones, depth_grids=depths
+    )
+    wm_loss.backward()
+    assert np.isfinite(wm_metrics["loss/wm_total"])
+
+    actor_loss, critic_loss, ac_metrics = ac.compute_imagination_losses(wm, tok_seq, h_seq, z_seq)
+    (actor_loss + critic_loss).backward()
+    assert np.isfinite(ac_metrics["loss/actor"])
+
+    ckpt_path = tmp_path / f"storm_{use_depth_cnn}.pt"
+    torch.save(
+        {
+            "storm_config": cfg.__dict__,
+            "wm_state_dict": wm.cpu().state_dict(),
+            "ac_state_dict": ac.cpu().state_dict(),
+        },
+        ckpt_path,
+    )
+    onnx_path = tmp_path / f"storm_{use_depth_cnn}.onnx"
+    max_diff = export_storm_onnx(onnx_path, checkpoint_path=ckpt_path)
+    assert max_diff < 1e-4
+
+    # Test PolicyRuntimeAdapter + Shadow Mode + RLPD .npz logging
+    rlpd_dir = tmp_path / "rlpd_logs"
+    adapter = PolicyRuntimeAdapter(onnx_path=onnx_path, shadow_mode=True, log_dir=rlpd_dir)
+    adapter.aggregator.update_camera(CameraPerceptionPacket(stamp=0.1, person_detected=True, rel_dist_m=1.8))
+    adapter.aggregator.update_rpi(RpiBasePacket(stamp=0.1, min_lidar_dist_m=1.2))
+    cmd1 = adapter.step(now_sec=0.1)
+    cmd2 = adapter.step(now_sec=0.2)
+    assert cmd1.stop_wheels in (True, False)
+    assert cmd2.neck_yaw_rad >= -SafetyShield.NECK_YAW_LIMIT
+
+    npz_path = adapter.flush_transitions("test_rlpd.npz")
+    assert npz_path is not None and npz_path.exists()
+    data = np.load(npz_path)
+    assert data["obs"].shape == (1, STATE_DIM)
+    assert data["action"].shape == (1, TOTAL_ACTION_DIM)
+
+
+def test_tdmpc2_safe_mppi_cuda() -> None:
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    cfg = TDMPC2Config(latent_dim=64, mlp_dim=128, horizon=3, num_samples=64, num_iterations=2)
+    model = TDMPC2WorldModel(cfg).to(device)
+    planner = SafeMPPIPlanner(model)
+    state = torch.randn(2, STATE_DIM, device=device)
+    action = planner.plan(state)
+    assert action.shape == (2, cfg.action_dim)
+    assert torch.all(action >= -1.0) and torch.all(action <= 1.0)

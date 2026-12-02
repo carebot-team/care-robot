@@ -1,0 +1,52 @@
+# Local development / smoke-test profile for NVIDIA GTX 1660 (6GB VRAM, Turing sm_75)
+profile_name: dev_1660
+
+hardware:
+  device: cuda
+  amp_dtype: float16
+  torch_compile: false
+  num_envs: 8
+  pin_memory: true
+
+observation:
+  state_dim: 30
+  use_depth_cnn: false
+  depth_grid_size: 64
+
+storm:
+  d_model: 256
+  n_layers: 2
+  n_heads: 4
+  stoch_classes: 16
+  stoch_dims: 16
+  context_len: 32
+  batch_size: 8
+  seq_len: 32
+  imagination_horizon: 10
+  lr_world_model: 1.0e-4
+  lr_actor_critic: 3.0e-5
+
+dreamerv3:
+  deter_size: 512
+  stoch_classes: 16
+  stoch_dims: 16
+  batch_size: 8
+  seq_len: 32
+  imagination_horizon: 10
+
+tdmpc2:
+  latent_dim: 128
+  mlp_dim: 256
+  horizon: 3
+  num_samples: 128
+  safe_mppi: true
+  safety_cost_weight: 10.0
+
+teacher_student:
+  enabled: false
+  privileged_dim: 16
+
+rlpd:
+  enabled: false
+  prior_data_ratio: 0.5
+  utd_ratio: 4

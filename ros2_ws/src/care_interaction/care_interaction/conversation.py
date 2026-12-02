@@ -4,6 +4,7 @@
 - 대사: robot_runtime.make_line (Kanana, 기억·약·응급·날씨·시간 대답 포함)
 - 말하기: robot_runtime.Speaker (Typecast 은경)
 - 관찰: 카메라를 직접 열지 않고 /perception/people을 구독 (Qwen은 people_tracker만 부름)
+- 대시보드: 기존 dashboard_server.py를 이 노드 안에서 켬 (얼굴 등록은 /perception/register_face 서비스)
 
 토픽
 - 구독: /perception/people (PersonArray), /emotion/action (RobotAction: check_on, greet)
@@ -24,9 +25,12 @@ import time
 
 import rclpy
 from rclpy.node import Node
-from rclpy.qos import DurabilityPolicy, QoSProfile
+from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
+from sensor_msgs.msg import Image
 
 from care_interfaces.msg import InteractionState, Person, PersonArray, RobotAction, Utterance
+from care_interfaces.srv import RegisterFace
+from care_interaction.dashboard_link import DashboardLink
 from care_interaction.people_state import PeopleState, person_dict
 
 
@@ -39,6 +43,9 @@ class Conversation(Node):
         self.declare_parameter("check_on_text", "괜찮으세요?")
         self.declare_parameter("people_max_age_s", 2.0)   # /perception/people이 이보다 오래 끊기면 관찰 없음으로 대화
         self.declare_parameter("proactive", True)         # 먼저 말 걸기
+        self.declare_parameter("dashboard", True)         # 기존 웹 대시보드 (포트는 robot_runtime.DASHBOARD_PORT)
+        self.declare_parameter("face_dir", "")            # 얼굴 특징값 폴더 = people_tracker의 runtime_dir (비우면 runtime_dir)
+        self.declare_parameter("color_topic", "/camera/camera/color/image_raw")   # 대시보드 영상
 
         runtime = Path(self.get_parameter("runtime_dir").value).expanduser()
         site_packages = self.get_parameter("python_site_packages").value
@@ -73,6 +80,19 @@ class Conversation(Node):
 
         self.ear = rt.Listener(rt.LISTEN_MODE)
         self.mouth = rt.Speaker(rt.TTS_MODE)
+        self.dashboard = None
+        if self.get_parameter("dashboard").value and rt.DASHBOARD_ENABLED:
+            self.register_client = self.create_client(RegisterFace, "/perception/register_face")
+            face_dir = self.get_parameter("face_dir").value or str(runtime)
+            try:
+                self.dashboard = DashboardLink(self, rt, runtime, Path(face_dir).expanduser(), self.mouth,
+                                               self.request_registration)
+                self.create_subscription(Image, self.get_parameter("color_topic").value,
+                                         self.dashboard.update_frame, qos_profile_sensor_data)
+                self.get_logger().info(f"대시보드: http://127.0.0.1:{rt.DASHBOARD_PORT} (LAN: http://<Orin-IP>:{rt.DASHBOARD_PORT})")
+            except Exception as error:   # 대시보드가 안 떠도 대화는 계속
+                self.get_logger().warning(f"대시보드 비활성 · {type(error).__name__}: {error}")
+                self.dashboard = None
         self.publish_state(InteractionState.IDLE)
         self.loop = threading.Thread(target=self.run, daemon=True)
         self.loop.start()
@@ -81,7 +101,10 @@ class Conversation(Node):
     # ---------- ROS 입력 ----------
     def on_people(self, message):
         now = time.time()
-        logged = self.people.update(now, [person_dict(p) for p in message.people])
+        people = [person_dict(p) for p in message.people]
+        logged = self.people.update(now, people)
+        if self.dashboard:
+            self.dashboard.update_people(people, self.people.baseline)
         rt = self.rt
         if logged and rt.OBS_LOG and logged[0] == 1:   # 기존 코드처럼 1명일 때만 관찰 기록
             try:
@@ -92,6 +115,14 @@ class Conversation(Node):
     def on_action(self, action):
         if action.type in (RobotAction.CHECK_ON, RobotAction.GREET):
             self.actions.put(action)
+
+    def request_registration(self, user_id, name, samples):
+        """대시보드 → people_tracker 얼굴 등록 요청. 서비스가 없으면 None."""
+        if not self.register_client.wait_for_service(timeout_sec=1.0):
+            return None
+        request = RegisterFace.Request()
+        request.user_id, request.name, request.samples = user_id, name, samples
+        return self.register_client.call_async(request)
 
     # ---------- ROS 출력 ----------
     def publish_state(self, state, person_id=None):
@@ -131,6 +162,8 @@ class Conversation(Node):
             line = rt.make_line(kind, st, user_text, b"", history, opener=opener)
         self.publish_state(InteractionState.SPEAKING)
         self.mouth.say(line)
+        if self.dashboard:
+            self.dashboard.state.update_dialogue(ai_text=line)
         return line, time.time() - t0
 
     def run(self):
@@ -203,12 +236,25 @@ class Conversation(Node):
                     write("먼저말걸기", st, "", line, t_line)
                     last_opener = time.time()
 
-                # 2) 듣기
+                # 2) 듣기 (대시보드에서 대화를 멈췄으면 쉬기 — 기존과 같음)
+                if self.dashboard and not self.dashboard.state.conversation_enabled():
+                    self.dashboard.state.update_mic("대화 일시정지")
+                    self.publish_state(InteractionState.IDLE)
+                    time.sleep(0.2)
+                    continue
                 self.publish_state(InteractionState.LISTENING, rt.current_user_id(self.observation()))
-                user_text = self.ear.listen()
+                if self.dashboard:
+                    self.dashboard.state.update_mic("듣는 중")
+                try:
+                    user_text = self.ear.listen()
+                finally:
+                    if self.dashboard and self.dashboard.state.conversation_enabled():
+                        self.dashboard.state.update_mic("대기 중")
                 if not user_text:
                     continue
                 self.publish_heard(user_text)
+                if self.dashboard:
+                    self.dashboard.state.update_dialogue(user_text=user_text)
 
                 # 3) 대답
                 st = self.observation()
@@ -229,6 +275,8 @@ class Conversation(Node):
     def close(self):
         self.stop_event.set()
         self.ear.close()
+        if self.dashboard:
+            self.dashboard.stop()
 
 
 def main():

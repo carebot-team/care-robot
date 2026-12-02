@@ -43,6 +43,9 @@ def generate_launch_description():
         for key in ("python_site_packages", "whisper_model")
     }
     talk["runtime_dir"] = ParameterValue(LaunchConfiguration("talk_runtime_dir"), value_type=str)
+    talk["face_dir"] = ParameterValue(LaunchConfiguration("runtime_dir"), value_type=str)   # people_tracker가 쓰는 얼굴 폴더
+    talk["color_topic"] = ParameterValue(LaunchConfiguration("color_topic"), value_type=str)
+    talk["dashboard"] = ParameterValue(LaunchConfiguration("dashboard"), value_type=bool)
     return LaunchDescription([
         DeclareLaunchArgument("start_camera", default_value="true"),
         DeclareLaunchArgument("enable_motion", default_value="false"),
@@ -60,6 +63,7 @@ def generate_launch_description():
         DeclareLaunchArgument("conversation", default_value="true"),
         DeclareLaunchArgument("talk_runtime_dir", default_value=str(home / "brain")),
         DeclareLaunchArgument("whisper_model", default_value="small"),
+        DeclareLaunchArgument("dashboard", default_value="true"),
         OpaqueFunction(function=start_camera),
         # 대화 노드를 켜면 "괜찮으세요?"는 대화 노드(은경)가 말하고, 대답은 care_emotion이 판단한다
         IncludeLaunchDescription(

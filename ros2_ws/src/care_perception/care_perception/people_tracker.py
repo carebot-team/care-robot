@@ -11,6 +11,7 @@
 import base64
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
+import threading
 import json
 import math
 from pathlib import Path
@@ -21,14 +22,17 @@ import urllib.request
 
 import message_filters
 import rclpy
+from rclpy.callback_groups import MutuallyExclusiveCallbackGroup
+from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import CameraInfo, Image
 
 from care_interfaces.msg import Person, PersonArray
+from care_interfaces.srv import RegisterFace
 from care_perception.people_utils import (
-    JUDGE_PROMPT, VOTE_FRAMES, FaceBaseline, clip_valence, deproject, face_center_depth,
-    final_emotion_action, id_confidence, parse_judge, stable_state,
+    JUDGE_PROMPT, REGISTER_GAP_SEC, VOTE_FRAMES, FaceBaseline, IdentityVote, check_registration,
+    clip_valence, deproject, face_center_depth, final_emotion_action, id_confidence, parse_judge, stable_state,
 )
 from care_perception.realsense_fall import read_image
 
@@ -67,6 +71,12 @@ class PeopleTracker(Node):
         self.normalize = face_identity._normalize
         self.identity = face_identity.FaceIdentity()
         self.get_logger().info(f"등록된 얼굴 {self.identity.profile_count}명")
+        self.votes = IdentityVote()                 # 얼굴 ID 다수결 (기존 대화 코드와 같음)
+        self.registration = None                    # 진행 중인 얼굴 등록
+        self.registration_lock = threading.Lock()
+        # 등록 요청은 끝날 때까지 기다리므로, 영상 처리와 따로 도는 콜백 그룹에서 받는다
+        self.create_service(RegisterFace, "/perception/register_face", self.on_register,
+                            callback_group=MutuallyExclusiveCallbackGroup())
 
         self.camera_info = None
         self.frame = None              # (color, depth, info) 가장 최근 프레임
@@ -125,15 +135,21 @@ class PeopleTracker(Node):
         jpeg = buffer.tobytes()
 
         face = self.identity._biggest_face(image)
+        embedding = None
+        if face is not None:
+            aligned = self.identity.recognizer.alignCrop(image, face)
+            embedding = self.normalize(self.identity.recognizer.feature(aligned))
+        self.registration_step(embedding, time.monotonic())
+        stable = None
+        if self.identity.profile_count:
+            raw = self.identity.compare_embedding(embedding) if embedding is not None else {"score": None}
+            stable = self.votes.add(raw)
         if face is None:
             return [], jpeg
 
         person = {"person_id": Person.UNKNOWN_ID, "id_confidence": 0.0}
-        if self.identity.profile_count:
-            aligned = self.identity.recognizer.alignCrop(image, face)
-            match = self.identity.compare_embedding(self.normalize(self.identity.recognizer.feature(aligned)))
-            if match["matched"]:
-                person = {"person_id": match["user_id"], "id_confidence": id_confidence(match["score"])}
+        if stable and stable["matched"]:
+            person = {"person_id": stable["user_id"], "id_confidence": id_confidence(stable["score"])}
 
         emotion = self.face_emotion.analyze(jpeg)
         person["raw_valence"] = emotion["valence"] if emotion else None
@@ -149,6 +165,55 @@ class PeopleTracker(Node):
                 position = deproject(x + w / 2, y + h / 2, depth_m, info.k[0], info.k[4], info.k[2], info.k[5])
         person["position"] = position
         return [person], jpeg
+
+    # ---------- 얼굴 등록 (기존 begin_registration / registration_step과 같은 규칙) ----------
+    def on_register(self, request, response):
+        try:
+            user_id, name, samples = check_registration(
+                request.user_id, request.name, request.samples, self.identity.has_user_id)
+        except (ValueError, FileExistsError) as error:
+            response.success, response.message = False, str(error)
+            return response
+        registration = {"user_id": user_id, "name": name, "samples": samples, "embeddings": [],
+                        "next_at": 0.0, "done": threading.Event(), "result": None}
+        with self.registration_lock:
+            if self.registration is not None:
+                response.success, response.message = False, "다른 얼굴 등록이 진행 중"
+                return response
+            self.registration = registration
+        self.get_logger().info(f"얼굴 등록 시작 · {user_id} / {name} · {samples}장")
+        if not registration["done"].wait(timeout=samples * REGISTER_GAP_SEC + 30):
+            with self.registration_lock:
+                if self.registration is registration:
+                    self.registration = None
+            response.success, response.message = False, "등록 실패: 시간 안에 얼굴이 충분히 보이지 않음"
+        else:
+            response.success, response.message = registration["result"]
+        log = self.get_logger().info if response.success else self.get_logger().warning
+        log(f"얼굴 등록 결과 · {response.message}")
+        return response
+
+    def registration_step(self, embedding, now):
+        """얼굴 분석 스레드에서 매 프레임 부른다. 0.6초마다 한 장씩 모아 평균 특징값을 저장."""
+        with self.registration_lock:
+            registration = self.registration
+            if registration is None or now < registration["next_at"]:
+                return
+            registration["next_at"] = now + REGISTER_GAP_SEC
+            if embedding is None:
+                return
+            registration["embeddings"].append(embedding)
+            if len(registration["embeddings"]) < registration["samples"]:
+                return
+            self.registration = None
+        try:
+            self.identity.save_profile(registration["embeddings"], user_id=registration["user_id"],
+                                       name=registration["name"])
+            registration["result"] = (True, f"등록 완료: {registration['user_id']} / {registration['name']}")
+        except Exception as error:
+            registration["result"] = (False, f"등록 실패: {type(error).__name__}: {error}")
+        self.votes.clear()
+        registration["done"].set()
 
     # ---------- 동작 판단 (Qwen, 작업 스레드) ----------
     def judge(self, jpeg):
@@ -257,7 +322,9 @@ def main():
     node = None
     try:
         node = PeopleTracker()
-        rclpy.spin(node)
+        executor = MultiThreadedExecutor(num_threads=3)   # 얼굴 등록 요청이 기다리는 동안에도 영상 처리 계속
+        executor.add_node(node)
+        executor.spin()
     except KeyboardInterrupt:
         pass
     finally:

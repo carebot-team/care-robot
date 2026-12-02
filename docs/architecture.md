@@ -98,7 +98,7 @@ care-robot/
 |---|---|---|---|---|
 | `/perception/people` | `PersonArray` | perception → emotion, interaction, hardware(쳐다보기) | 계속, 5Hz | 기본 |
 | `/perception/fall` | `FallEvent` | perception → emotion | 사건 (의심·확정) | 기본 |
-| `/hardware/touch` | `Touch` | hardware → emotion | 사건 (터치가 끝날 때) | 기본 |
+| `/hardware/touch` | `Touch` | hardware → emotion | 사건 (톡·쓰다듬기·손 대기가 판정될 때) | 기본 |
 | `/hardware/body` | `BodyEvent` | hardware → emotion | 사건 (들어 올림·내려놓음·기울어짐) | 기본 |
 | `/emotion/state` | `EmotionState` | emotion → interaction(말투), 대시보드 | 바뀔 때 + 1Hz | 기본 |
 | `/robot/expression` | `Expression` | emotion → hardware | 바뀔 때 | transient_local |
@@ -124,7 +124,7 @@ care-robot/
 | `BodyEvent` | `kind` | lifted, put_down, tilted |
 | `EmotionState` | `mood`, `intensity`, `person_id`, `intimacy` | mood 처음 값: neutral, happy, sulky, worried |
 | `Expression` | `face`, `gesture`, `gaze`, `target_person_id` | face: `face_ui.h` 표정 이름 소문자 / gesture: none, nod, shake, wave, flap, droop / gaze: follow, search, hold |
-| `RobotAction` | `action_id`, `type`, `target_person_id`, `target_pose` | type: greet, check_on, approach, patrol, stop |
+| `RobotAction` | `action_id`, `type`, `target_person_id`, `target_point` | type: greet, check_on, approach, patrol, stop |
 | `NavigationResult` | `action_id`, `result`, `message` | result: succeeded, failed, canceled |
 | `InteractionState` | `state`, `person_id` | idle, listening, thinking, speaking |
 | `Utterance` | `person_id`, `text` | |
@@ -135,7 +135,7 @@ care-robot/
 
 **시연 2 (쓰다듬기, 친밀도):** `/hardware/touch` (body, stroke) → care_emotion이 기분·친밀도를 올리고 `/emotion/state`, `/robot/expression` (happy, flap) → care_hardware가 화면과 팔을 움직임. 친밀도가 높을수록 다른 표정·몸짓을 고른다.
 
-**시연 3 (쓰러진 사람에게 다가가기):** `/perception/fall` (suspect → confirmed) → care_emotion이 `/robot/expression` (worried, gaze follow)과 `/emotion/action` (approach, target_pose = 쓰러진 위치) → care_navigation이 Nav2 `NavigateToPose`로 이동 → `/navigation/result` (succeeded) → care_emotion이 `/emotion/action` (check_on) → care_interaction이 "괜찮으세요?" 하고 말함.
+**시연 3 (쓰러진 사람에게 다가가기):** `/perception/fall` (suspect → confirmed) → care_emotion이 `/robot/expression` (worried, gaze follow)과 `/emotion/action` (approach, target_point = 쓰러진 위치) → care_navigation이 Nav2 `NavigateToPose`로 이동 → `/navigation/result` (succeeded) → care_emotion이 `/emotion/action` (check_on) → care_interaction이 "괜찮으세요?" 하고 말함.
 
 ### 4.5 직접 만들지 않는 표준 토픽
 
@@ -167,6 +167,7 @@ AI 브랜치의 `AI/orin/robot_runtime.py`는 ROS 없이 한 프로그램에서 
 토픽 이름과 메시지 구조는 부품과 관계없이 지금 확정한다. 아래 값만 부품을 보고 정한다.
 
 - `Touch.gesture` 구분 기준 (몇 초부터 hold인지, stroke 판정 방법)
+- `Person.position`의 좌표 축: RealSense 광학 좌표(앞 z, 오른쪽 x, 아래 y) 기준인지 실기에서 확인
 - `BodyEvent` 판단 기준 (기울기 각도, 들어 올림 가속도)
 - `Expression.gesture` 각 몸짓의 실제 서보 각도·속도 (care_hardware 안)
 - `/joint_states`의 관절 이름 (URDF와 맞춤)

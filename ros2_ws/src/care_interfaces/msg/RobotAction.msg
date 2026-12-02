@@ -18,5 +18,5 @@ std_msgs/Header header
 uint32 action_id                # 행동 번호. 결과(/navigation/result)와 짝을 맞출 때 쓴다
 string type                     # 위 값 중 하나
 string target_person_id         # 대상 사람. 없으면 "unknown"
-geometry_msgs/PoseStamped target_pose   # APPROACH 목적지. 어느 좌표 기준이든 frame_id만 맞게 넣으면
-                                        # care_navigation이 지도 기준으로 바꾸고 사람 앞에 멈출 위치를 계산한다
+geometry_msgs/PointStamped target_point # APPROACH 목적지 (사람이 있는 점). 어느 좌표 기준이든 frame_id만 맞게 넣으면
+                                        # care_navigation이 지도 기준으로 바꾸고, 사람 앞 멈출 위치와 바라볼 방향을 계산한다

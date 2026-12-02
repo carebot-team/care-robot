@@ -1,0 +1,69 @@
+"""Connect the fall pipeline to D435 and an independently brought-up TurtleBot."""
+
+from pathlib import Path
+
+from ament_index_python.packages import get_package_share_directory
+from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, OpaqueFunction
+from launch.conditions import IfCondition
+from launch.launch_description_sources import PythonLaunchDescriptionSource
+from launch.substitutions import LaunchConfiguration
+from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
+
+
+def start_camera(context):
+    if LaunchConfiguration("start_camera").perform(context).lower() != "true":
+        return []
+    camera_launch = Path(get_package_share_directory("realsense2_camera")) / "launch/rs_launch.py"
+    return [IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(str(camera_launch)),
+        launch_arguments={
+            "enable_color": "true", "enable_depth": "true", "align_depth.enable": "true",
+            "enable_sync": "true", "rgb_camera.color_profile": "640x480x15",
+            "depth_module.depth_profile": "640x480x15",
+        }.items(),
+    )]
+
+
+def generate_launch_description():
+    home = Path.home()
+    pipeline = Path(get_package_share_directory("care_bringup")) / "launch/fall_pipeline.launch.py"
+    perception = {
+        key: ParameterValue(LaunchConfiguration(key), value_type=str)
+        for key in ("runtime_dir", "python_site_packages", "engine", "color_topic", "depth_topic", "info_topic")
+    }
+    people = {
+        key: ParameterValue(LaunchConfiguration(key), value_type=str)
+        for key in ("runtime_dir", "python_site_packages", "color_topic", "depth_topic", "info_topic", "vlm_url")
+    }
+    people["use_vlm"] = ParameterValue(LaunchConfiguration("use_vlm"), value_type=bool)
+    return LaunchDescription([
+        DeclareLaunchArgument("start_camera", default_value="true"),
+        DeclareLaunchArgument("enable_motion", default_value="false"),
+        DeclareLaunchArgument("base_frame", default_value="base_footprint"),
+        DeclareLaunchArgument("runtime_dir", default_value=str(home / "brain")),
+        DeclareLaunchArgument("python_site_packages", default_value=""),
+        DeclareLaunchArgument("engine", default_value=str(home / "models/yolo11n-pose-320-mixed-fp16.engine")),
+        DeclareLaunchArgument("wav_file", default_value=""),
+        DeclareLaunchArgument("color_topic", default_value="/camera/camera/color/image_raw"),
+        DeclareLaunchArgument("depth_topic", default_value="/camera/camera/aligned_depth_to_color/image_raw"),
+        DeclareLaunchArgument("info_topic", default_value="/camera/camera/color/camera_info"),
+        DeclareLaunchArgument("people", default_value="true"),
+        DeclareLaunchArgument("use_vlm", default_value="true"),
+        DeclareLaunchArgument("vlm_url", default_value="http://127.0.0.1:8080/v1/chat/completions"),
+        OpaqueFunction(function=start_camera),
+        IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(str(pipeline)),
+            launch_arguments={
+                "enable_motion": LaunchConfiguration("enable_motion"),
+                "base_frame": LaunchConfiguration("base_frame"),
+                "wav_file": LaunchConfiguration("wav_file"),
+            }.items(),
+        ),
+        Node(package="care_perception", executable="realsense_fall",
+             output="screen", parameters=[perception]),
+        Node(package="care_perception", executable="people_tracker",
+             output="screen", parameters=[people],
+             condition=IfCondition(LaunchConfiguration("people"))),
+    ])

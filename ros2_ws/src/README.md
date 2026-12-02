@@ -22,4 +22,11 @@ ros2 pkg create care_perception --build-type ament_python   # Python
 ros2 pkg create care_hardware --build-type ament_cmake      # C++
 ```
 
-`care_interfaces`는 메시지 정의용이라 `ament_cmake`로 만듭니다.
+`care_interfaces`는 메시지 정의용 `ament_cmake` 패키지로 이미 만들어 두었습니다. 메시지는 `care_interfaces/msg/`에 있고, 토픽 약속은 [architecture.md 4장](../../docs/architecture.md#4-모듈-간-연결-토픽-약속-v1)을 따릅니다.
+
+```bash
+cd ros2_ws
+colcon build --packages-select care_interfaces
+source install/setup.bash
+ros2 interface show care_interfaces/msg/Touch   # 메시지 양식 확인
+```

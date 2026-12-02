@@ -151,3 +151,8 @@ ros2 topic echo /interaction/heard
 - 얼굴 ID는 기존 규칙대로 최근 7번 중 5번 이상 같아야 확정합니다.
 - 낙상 자세 그래프(`pose`)는 아직 토픽이 없어 표시하지 않습니다.
 - 끄려면 `dashboard:=false`를 지정합니다.
+
+## 실행 설정 (`run-real.sh`)
+
+- `~/.config/care-robot/env`(Typecast 키, 대시보드 PIN)를 `AI/robot-start.sh`처럼 자동으로 읽습니다.
+- `python_site_packages:=`를 적지 않으면 `~/pyvenv/lib/python3.12/site-packages`를 자동으로 씁니다(`ROBOT_VENV`로 바꿀 수 있음).

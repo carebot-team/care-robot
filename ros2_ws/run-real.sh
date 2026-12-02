@@ -12,4 +12,17 @@ if [[ ! -r "$state/install/care_bringup/share/care_bringup/package.xml" ]]; then
     bash "$root/build.sh"
 fi
 source "$state/install/local_setup.bash"
-exec ros2 launch care_bringup real.launch.py "$@"
+
+# AI/robot-start.sh와 같은 설정 파일 (TYPECAST_API_KEY, DASHBOARD_ADMIN_PIN 등)
+config="${XDG_CONFIG_HOME:-$HOME/.config}/care-robot/env"
+if [[ -r "$config" ]]; then
+    source "$config"
+fi
+
+# AI 코드가 쓰는 파이썬 패키지(OpenCV, faster-whisper 등)가 pyvenv에만 있으면 자동으로 지정
+args=("$@")
+venv_site="${ROBOT_VENV:-$HOME/pyvenv}/lib/python3.12/site-packages"
+if [[ " $* " != *" python_site_packages:="* && -d "$venv_site" ]]; then
+    args+=("python_site_packages:=$venv_site")
+fi
+exec ros2 launch care_bringup real.launch.py "${args[@]}"

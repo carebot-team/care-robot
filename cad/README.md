@@ -66,4 +66,4 @@ OpenSCAD 2021.01 이상. Windows는 Git Bash에서 실행합니다.
 
 | 날짜 | 부품 | 재질 | 프린터 | 결과 |
 |---|---|---|---|---|
-| 2026-12 | 02 D435 마운트 | PLA | | 사용 가능. 나사 홈 표면 거침, 밑판 살짝 휨 ([#5](https://github.com/carebot-team/care-robot/issues/5)) |
+| 2026-12 | 02 D435 마운트 | PLA | 학원 A1 mini | 사용 가능. 나사 홈 표면 거침, 밑판 살짝 휨 ([#5](https://github.com/carebot-team/care-robot/issues/5)) |

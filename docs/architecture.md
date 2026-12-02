@@ -74,7 +74,7 @@ care-robot/
 ## 4. 모듈 간 연결 (토픽 약속 v1)
 
 > 상태: v1 (2026-12-02 확정). 바꿀 때는 4.8의 방법을 따른다.
-> 메시지 정의 원본은 [`ros2_ws/src/care_interfaces/msg/`](../ros2_ws/src/care_interfaces/msg/)이다. 이 장과 `.msg` 파일이 다르면 `.msg` 파일을 따르고, 이 장을 고친다.
+> 메시지·액션 정의 원본은 [`ros2_ws/src/care_interfaces/msg/`](../ros2_ws/src/care_interfaces/msg/)와 [`action/`](../ros2_ws/src/care_interfaces/action/)이다. 이 장과 `.msg`·`.action` 파일이 다르면 정의 파일을 따르고, 이 장을 고친다.
 
 **토픽이란:** ROS 프로그램(노드)끼리 메시지를 주고받는 이름 붙은 채널이다. 단톡방과 비슷하다. 한 노드가 `/hardware/touch` 같은 토픽에 메시지를 올리면(발행), 그 토픽을 구독하는 노드가 모두 받는다. 보내는 쪽은 누가 받는지 몰라도 되고, 토픽 이름과 메시지 양식만 맞추면 된다. 이 장은 그 이름과 양식을 정한 약속표다.
 
@@ -100,7 +100,7 @@ care-robot/
 | `/perception/fall` | `FallEvent` | perception → emotion | 사건 (의심·확정) | 기본 |
 | `/hardware/touch` | `Touch` | hardware → emotion | 사건 (톡·쓰다듬기·손 대기가 판정될 때) | 기본 |
 | `/hardware/body` | `BodyEvent` | hardware → emotion | 사건 (들어 올림·내려놓음·기울어짐) | 기본 |
-| `/emotion/state` | `EmotionState` | emotion → interaction(말투), 대시보드 | 바뀔 때 + 1Hz | 기본 |
+| `/emotion/state` | `EmotionState` | emotion → interaction(말투·대시보드) | 바뀔 때 + 1Hz | 기본 |
 | `/robot/expression` | `Expression` | emotion → hardware | 바뀔 때 | transient_local |
 | `/emotion/action` | `RobotAction` | emotion → navigation, interaction | 사건 (행동을 정할 때) | 기본 |
 | `/navigation/result` | `NavigationResult` | navigation → emotion | 사건 (이동이 끝날 때) | 기본 |
@@ -113,7 +113,7 @@ care-robot/
 
 ### 4.3 메시지 요약
 
-자세한 필드 설명은 `.msg` 파일 주석에 있다.
+자세한 필드 설명은 `.msg`·`.action` 파일 주석에 있다.
 
 | 메시지 | 주요 필드 | 값 목록 |
 |---|---|---|
@@ -129,16 +129,19 @@ care-robot/
 | `InteractionState` | `state`, `person_id` | idle, listening, thinking, speaking |
 | `Utterance` | `person_id`, `text` | |
 
-### 4.3.1 서비스
+### 4.3.1 액션
 
-요청하고 결과를 기다려야 하는 일은 토픽 대신 서비스로 한다. 정의 원본은 [`ros2_ws/src/care_interfaces/srv/`](../ros2_ws/src/care_interfaces/srv/)이다.
+시간이 걸리고 진행 상황을 봐야 하는 요청은 액션으로 한다. 정의 원본은 [`ros2_ws/src/care_interfaces/action/`](../ros2_ws/src/care_interfaces/action/)이다.
 
-| 서비스 | 타입 | 부르는 쪽 → 처리하는 쪽 | 요청 → 응답 |
+| 액션 | 타입 | 부르는 쪽 → 처리하는 쪽 | 목표 → 피드백 → 결과 |
 |---|---|---|---|
-| `/perception/register_face` | `RegisterFace` | 대시보드(interaction) → perception | `user_id`, `name`, `samples` → `success`, `message` |
+| `/perception/register_face` | `RegisterFace` | interaction(대시보드) → perception | `user_id`, `name`, `samples` → `collected`, `target`, `face_visible` → `success`, `reason`, `message` |
 
-- 얼굴 등록은 카메라를 가진 care_perception만 할 수 있어서 서비스로 요청한다. 등록이 끝날 때까지 기다렸다가 결과를 돌려준다.
+- 얼굴 등록은 카메라를 가진 care_perception만 할 수 있어서 액션으로 요청한다. 피드백으로 진행률을 보여주고, 중간에 취소할 수 있다.
+- 실패 이유는 `reason` 상수로 구분한다: `ok`, `duplicate_id`, `invalid_input`, `no_face`, `busy`, `canceled`, `save_failed`. `message`는 사람이 읽는 설명이다.
+- 처리하는 쪽은 등록하는 동안에도 `/perception/people`를 계속 보낸다(4.1절 원칙 3). 액션 처리는 영상 처리와 다른 콜백 그룹에서 한다.
 - 얼굴 사진은 저장하지 않고 얼굴 특징값만 Orin 안에 저장한다.
+- 대시보드는 care_interaction 안에서 돈다.
 
 ### 4.4 시연 흐름으로 보기
 
@@ -171,6 +174,7 @@ AI 브랜치의 `AI/orin/robot_runtime.py`는 ROS 없이 한 프로그램에서 
 | 먼저 말 걸기 시점(opener) 판단 | 1차 통합까지는 care_interaction 안에 둔다. 이후 care_emotion의 `greet`로 옮길지 AI 담당과 감정 담당이 정한다 | |
 
 - 대화 기억(memory_store)은 care_interaction 안에서만 쓴다. 다른 노드가 기억이 필요해지면 그때 서비스를 추가한다.
+- 사용자 만들기: 대시보드에서 얼굴을 등록하면 care_perception이 `user_id`를 확정한다. 대화 기억에는 사용자 표가 따로 없고, 그 `user_id`로 기억할 일이 생길 때 care_interaction이 기록을 쌓는다. 얼굴 삭제·다시 등록(`DeleteFace`)은 후속으로 정한다.
 - `face_emotion.py`는 표정을 한국어("기쁨")로 돌려준다. 토픽에 넣을 때는 영어 값(`happy`)으로 바꾼다.
 
 ### 4.7 부품 도착 후 확정할 것
@@ -186,7 +190,7 @@ AI 브랜치의 `AI/orin/robot_runtime.py`는 ROS 없이 한 프로그램에서 
 
 ### 4.8 바꾸는 방법
 
-`care_interfaces`와 이 장은 공용 약속이다. 바꿀 때는 `.msg` 파일과 이 장을 같은 PR에서 고치고, 보내는 쪽과 받는 쪽 담당자에게 리뷰를 받고, Slack에 알린다.
+`care_interfaces`와 이 장은 공용 약속이다. 바꿀 때는 `.msg`·`.action` 파일과 이 장을 같은 PR에서 고치고, 보내는 쪽과 받는 쪽 담당자에게 리뷰를 받고, Slack에 알린다.
 
 **MCU 시리얼:** ESP32-S3, Nucleo와 주고받는 명령 번호와 데이터 형식은 [serial_protocol.md](serial_protocol.md)에 적는다. 펌웨어와 care_hardware는 이 표만 따른다.
 

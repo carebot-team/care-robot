@@ -39,6 +39,7 @@ care-robot/
 ├─ firmware/
 │  ├─ esp32_face/        # ESP32-S3 화면
 │  └─ nucleo_body/       # Nucleo 바디 MCU
+├─ cad/                  # 3D 출력 부품 (OpenSCAD). STL은 git 미포함, export.sh로 만든다
 ├─ models/               # AI 모델 (git 미포함, 받는 방법은 README)
 └─ README.md
 ```

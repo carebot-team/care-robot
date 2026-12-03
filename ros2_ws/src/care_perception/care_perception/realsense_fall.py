@@ -50,7 +50,7 @@ class RealSenseFall(Node):
 
         self.np = np
         self.processor = FallPoseProcessor(Path(self.get_parameter("engine").value).expanduser())
-        self.last_depth_evidence = float("-inf")
+        self.last_fall_evidence = float("-inf")
         self.last_level = None
         self.camera_info = None
         self.last_warning = float("-inf")
@@ -113,13 +113,13 @@ class RealSenseFall(Node):
     def handle_status(self, header, status):
         now = time.monotonic()
         if status["people"] != 1:
-            self.last_depth_evidence = float("-inf")
+            self.last_fall_evidence = float("-inf")
             if status["state"] != "FALL SUSPECT":
                 self.last_level = None
             return
 
-        if status["depth_confirmed"] and status["rapid_motion"]:
-            self.last_depth_evidence = now
+        if status["rapid_motion"] and (status["depth_confirmed"] or not status["depth_valid"]):
+            self.last_fall_evidence = now
         if status["state"] != "FALL SUSPECT":
             self.last_level = None
             return
@@ -127,9 +127,9 @@ class RealSenseFall(Node):
             return
         position = (status["depth_x_m"], status["depth_y_m"], status["depth_m"])
         if not all(value is not None and math.isfinite(value) for value in position) or position[2] <= 0:
-            return
+            position = (math.nan, math.nan, math.nan)
         duration = self.processor.tracker.fall_hold_seconds + 0.6
-        confirmed = now - self.last_depth_evidence <= duration
+        confirmed = now - self.last_fall_evidence <= duration
         if self.last_level is None:
             self.publish_event(header, position, FallEvent.SUSPECT)
         if confirmed:

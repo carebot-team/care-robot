@@ -57,6 +57,7 @@ async function refresh() {
     const response = await fetch("/api/state", {cache: "no-store"});
     latest = await response.json();
     render(latest);
+    startVideoFrames();
   } catch (_) {
     text("micStatus", "대시보드 연결 끊김");
     ["qwenDot", "kananaDot", "typecastDot", "micDot"].forEach(id => service(id, false));
@@ -97,10 +98,12 @@ function stopVideoFrames() {
 }
 
 function startVideoFrames() {
-  if (videoEnabled && !document.hidden && !frameLoading && frameTimer === null) loadNextFrame();
+  if (latest?.video_available && videoEnabled && !document.hidden && !frameLoading && frameTimer === null) loadNextFrame();
 }
 
 function render(data) {
+  $("videoBtn").disabled = !data.video_available;
+  $("videoWrap").classList.toggle("hidden", !data.video_available || !videoEnabled);
   const known = Boolean(data.user_id);
   text("userName", known ? data.user_name : data.identity_state);
   text("userId", known ? data.user_id : "ID 없음");
@@ -270,8 +273,12 @@ document.querySelectorAll(".range").forEach(button => {
 $("fullscreenBtn").onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
 $("conversationBtn").onclick = async () => {
   if (!latest) return;
-  await fetch("/api/control", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({action: "conversation", enabled: !latest.conversation_enabled})});
-  refresh();
+  try {
+    await adminRequest("conversation", {enabled: !latest.conversation_enabled});
+    refresh();
+  } catch (error) {
+    window.alert(error.message);
+  }
 };
 $("memoryBtn").onclick = async () => {
   $("memoryModal").classList.remove("hidden");
@@ -283,11 +290,10 @@ $("memoryBtn").onclick = async () => {
   text("memoryTitle", `${latest.user_name || latest.user_id}님의 기억`);
   text("memoryContent", "기억을 불러오는 중입니다.");
   try {
-    const response = await fetch(`/api/memory?user_id=${encodeURIComponent(latest.user_id)}`);
-    const result = await response.json();
-    text("memoryContent", result.memory, "저장된 기억이 없습니다.");
-  } catch (_) {
-    text("memoryContent", "기억을 불러오지 못했습니다.");
+    const memory = await adminRequest("read_memory", {user_id: latest.user_id});
+    text("memoryContent", memory, "저장된 기억이 없습니다.");
+  } catch (error) {
+    text("memoryContent", error.message);
   }
 };
 function closeMemory() { $("memoryModal").classList.add("hidden"); }

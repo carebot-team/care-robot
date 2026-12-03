@@ -12,7 +12,7 @@ import secrets
 import tempfile
 import threading
 import time
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import urlparse
 
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -260,6 +260,14 @@ class DashboardState:
             raise PermissionError("관리자 PIN을 먼저 설정해 주세요.")
         if not matches:
             raise PermissionError("관리자 PIN이 올바르지 않음")
+        if action == "read_memory":
+            return self.memory(payload.get("user_id")) or "저장된 기억 없음"
+        if action == "conversation":
+            enabled = payload.get("enabled")
+            if not isinstance(enabled, bool):
+                raise ValueError("대화 상태는 true 또는 false여야 합니다.")
+            self.set_conversation_enabled(enabled)
+            return {"conversation_enabled": enabled}
         handler = self.admin_handlers.get(action)
         if not handler:
             raise ValueError("지원하지 않는 관리자 기능")
@@ -282,7 +290,7 @@ class DashboardState:
             return result
 
     def memory(self, user_id):
-        if not self.memory_reader or not user_id or not USER_ID.fullmatch(user_id):
+        if not self.memory_reader or not isinstance(user_id, str) or not USER_ID.fullmatch(user_id):
             return None
         return self.memory_reader(user_id)
 
@@ -316,14 +324,15 @@ def _handler_for(state):
             parsed = urlparse(self.path)
             if parsed.path == "/api/state":
                 data = state.snapshot()
+                data["video_available"] = self._local_dashboard()
                 data["admin_setup_available"] = (
                     self._local_dashboard() and not data["admin_available"] and not state.admin_pin_file_error
                 )
                 return self._json(data)
             if parsed.path == "/api/memory":
-                user_id = parse_qs(parsed.query).get("user_id", [""])[0]
-                memory = state.memory(user_id)
-                return self._json({"user_id": user_id, "memory": memory or "저장된 기억 없음"})
+                return self.send_error(403)
+            if parsed.path in ("/frame.jpg", "/stream.mjpg") and not self._local_dashboard():
+                return self.send_error(403)
             if parsed.path == "/frame.jpg":
                 return self._frame()
             if parsed.path == "/stream.mjpg":
@@ -356,9 +365,6 @@ def _handler_for(state):
             except (ValueError, json.JSONDecodeError):
                 return self._json({"ok": False, "error": "잘못된 요청"}, 400)
             action = payload.get("action")
-            if action == "conversation":
-                state.set_conversation_enabled(bool(payload.get("enabled")))
-                return self._json({"ok": True, "conversation_enabled": state.conversation_enabled()})
             try:
                 if action == "setup_admin_pin":
                     origin = "http://" + self.headers.get("Host", "").lower()

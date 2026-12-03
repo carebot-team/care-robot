@@ -13,7 +13,6 @@ HELP = re.compile(
 )
 OK = re.compile(r"괜찮|괜찬|문제\s*없|멀쩡|일어났|일어날\s*수\s*있")
 NOT_OK = re.compile(r"안\s*괜찮|괜찮지\s*않|괜찮지\s*못|안\s*괜찬")
-YES_ONLY = re.compile(r"^\s*(네|예|응|어|그래|그럼)\s*[.!?~요]*\s*$")
 
 
 def classify(text):
@@ -26,6 +25,6 @@ def classify(text):
         return "help" if HELP.search(rest) else "ok"
     if HELP.search(text):
         return "help"
-    if OK.search(text) or YES_ONLY.match(text):
+    if OK.search(text):
         return "ok"
     return None

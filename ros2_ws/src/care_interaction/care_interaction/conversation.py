@@ -95,7 +95,8 @@ class Conversation(Node):
                 self.get_logger().warning(f"대시보드 비활성 · {type(error).__name__}: {error}")
                 self.dashboard = None
         self.publish_state(InteractionState.IDLE)
-        self.loop = threading.Thread(target=self.run, daemon=True)
+        self.loop_error = None
+        self.loop = threading.Thread(target=self.run_worker, daemon=True)
         self.loop.start()
         self.get_logger().info(f"대화 준비 완료 · 듣기={rt.LISTEN_MODE}, 말하기={rt.TTS_MODE}, 대사={rt.REPLY_MODE}")
 
@@ -167,6 +168,12 @@ class Conversation(Node):
         if self.dashboard:
             self.dashboard.state.update_dialogue(ai_text=line)
         return line, time.time() - t0
+
+    def run_worker(self):
+        try:
+            self.run()
+        except Exception as error:
+            self.loop_error = error
 
     def run(self):
         rt = self.rt
@@ -267,9 +274,6 @@ class Conversation(Node):
                 histories[key] = history[-rt.HISTORY_TURNS * 2:]
                 write("대답", st, user_text, line, t_line)
                 last_talk = time.time()
-        except Exception as error:   # 녹음 장치 끊김 등: 로그를 남기고 노드를 멈춘다
-            self.get_logger().error(f"대화 루프 중단 · {type(error).__name__}: {error}")
-            raise
         finally:
             self.publish_state(InteractionState.IDLE)
             log.close()
@@ -286,7 +290,10 @@ def main():
     node = None
     try:
         node = Conversation()
-        rclpy.spin(node)
+        while rclpy.ok() and node.loop.is_alive():
+            rclpy.spin_once(node, timeout_sec=0.25)
+        if node.loop_error is not None:
+            raise RuntimeError("대화 루프 중단") from node.loop_error
     except KeyboardInterrupt:
         pass
     finally:

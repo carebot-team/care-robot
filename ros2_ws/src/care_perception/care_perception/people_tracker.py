@@ -193,8 +193,14 @@ class PeopleTracker(Node):
     def accept_goal(self, _goal):
         return GoalResponse.ACCEPT        # 형식 검사·중복 등록은 실행하면서 reason으로 알려 준다
 
-    def accept_cancel(self, _goal_handle):
-        return CancelResponse.ACCEPT
+    def accept_cancel(self, goal_handle):
+        with self.registration_lock:
+            registration = self.registration
+            if (registration is None or registration["goal_handle"] is not goal_handle
+                    or registration["saving"]):
+                return CancelResponse.REJECT
+            registration["canceling"] = True
+            return CancelResponse.ACCEPT
 
     def finish_register(self, goal_handle, success, reason, message):
         result = RegisterFace.Result()
@@ -219,41 +225,42 @@ class PeopleTracker(Node):
         except ValueError as error:
             return self.finish_register(goal_handle, False, RegisterFace.Result.INVALID_INPUT, str(error))
         registration = {"user_id": user_id, "name": name, "samples": samples, "embeddings": [],
-                        "next_at": 0.0, "done": threading.Event(), "result": None, "face_visible": False}
+                        "next_at": 0.0, "done": threading.Event(), "result": None, "face_visible": False,
+                        "goal_handle": goal_handle, "canceling": False, "saving": False}
         with self.registration_lock:
             if self.registration is not None:
                 return self.finish_register(goal_handle, False, RegisterFace.Result.BUSY, "다른 얼굴 등록이 진행 중")
             self.registration = registration
         self.get_logger().info(f"얼굴 등록 시작 · {user_id} / {name} · {samples}장")
 
-        def stop():
-            with self.registration_lock:
-                if self.registration is registration:
-                    self.registration = None
-
         deadline = time.monotonic() + samples * REGISTER_GAP_SEC + 30
         sent = None
         while not registration["done"].wait(timeout=0.2):
-            if goal_handle.is_cancel_requested:
-                stop()
+            with self.registration_lock:
+                canceled = goal_handle.is_cancel_requested
+                expired = (not registration["saving"] and not registration["canceling"]
+                           and time.monotonic() > deadline)
+                if canceled or expired:
+                    self.registration = None
+            if canceled:
                 return self.finish_register(goal_handle, False, RegisterFace.Result.CANCELED, "등록 취소")
+            if expired:
+                return self.finish_register(goal_handle, False, RegisterFace.Result.NO_FACE,
+                                            "시간 안에 얼굴이 충분히 보이지 않음")
             feedback = (len(registration["embeddings"]), samples, registration["face_visible"])
             if feedback != sent:
                 message = RegisterFace.Feedback()
                 message.collected, message.target, message.face_visible = feedback
                 goal_handle.publish_feedback(message)
                 sent = feedback
-            if time.monotonic() > deadline:
-                stop()
-                return self.finish_register(goal_handle, False, RegisterFace.Result.NO_FACE,
-                                            "시간 안에 얼굴이 충분히 보이지 않음")
         return self.finish_register(goal_handle, *registration["result"])
 
     def registration_step(self, embedding, now):
         """얼굴 분석 스레드에서 매 프레임 부른다. 0.6초마다 한 장씩 모아 평균 특징값을 저장."""
         with self.registration_lock:
             registration = self.registration
-            if registration is None or now < registration["next_at"]:
+            if (registration is None or registration["canceling"] or registration["saving"]
+                    or now < registration["next_at"]):
                 return
             registration["next_at"] = now + REGISTER_GAP_SEC
             registration["face_visible"] = embedding is not None
@@ -262,7 +269,7 @@ class PeopleTracker(Node):
             registration["embeddings"].append(embedding)
             if len(registration["embeddings"]) < registration["samples"]:
                 return
-            self.registration = None
+            registration["saving"] = True
         try:
             self.identity.save_profile(registration["embeddings"], user_id=registration["user_id"],
                                        name=registration["name"])
@@ -272,7 +279,9 @@ class PeopleTracker(Node):
             registration["result"] = (False, RegisterFace.Result.SAVE_FAILED,
                                       f"등록 실패: {type(error).__name__}: {error}")
         self.votes.clear()
-        registration["done"].set()
+        with self.registration_lock:
+            self.registration = None
+            registration["done"].set()
 
     # ---------- 동작 판단 (Qwen, 작업 스레드) ----------
     def judge(self, jpeg):

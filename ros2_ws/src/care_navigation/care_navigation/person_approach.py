@@ -90,7 +90,8 @@ class PersonApproach(Node):
 
     def on_action(self, action):
         if action.type == RobotAction.STOP and self.active is not None:
-            self.request_cancel(self.active, "정지 요청")
+            if action.action_id in (0, self.active.action_id):
+                self.request_cancel(self.active, "정지 요청")
             return
         if (
             action.type != RobotAction.APPROACH
@@ -159,9 +160,6 @@ class PersonApproach(Node):
             return
 
         distance, x, y, yaw = goal_xy(robot.x, robot.y, target.x, target.y, self.standoff)
-        if distance < self.standoff - self.tolerance:
-            self.finish(session, NavigationResult.FAILED, "사람이 정지 거리보다 가까워 접근을 생략했습니다.")
-            return
         if distance <= self.standoff + self.tolerance:
             self.finish(session, NavigationResult.SUCCEEDED, "사람 앞의 정지 거리 안에 있습니다.")
             return

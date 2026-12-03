@@ -15,6 +15,7 @@ def generate_launch_description():
         DeclareLaunchArgument("use_sim_time", default_value="false"),
         DeclareLaunchArgument("enable_motion", default_value="false"),
         DeclareLaunchArgument("base_frame", default_value="base_footprint"),
+        DeclareLaunchArgument("arrival_tolerance_m", default_value="0.2"),
         DeclareLaunchArgument("wav_file", default_value=""),
         DeclareLaunchArgument("sim_reply", default_value=""),
         # 실물: 대화 노드가 "괜찮으세요?"를 말하면 check_in:=false, check_reply:=true
@@ -25,6 +26,8 @@ def generate_launch_description():
                           "check_reply": ParameterValue(LaunchConfiguration("check_reply"), value_type=bool)}]),
         Node(package="care_navigation", executable="person_approach", output="screen",
              parameters=[{"use_sim_time": sim_time, "enable_motion": enable_motion,
+                          "arrival_tolerance_m": ParameterValue(
+                              LaunchConfiguration("arrival_tolerance_m"), value_type=float),
                           "base_frame": LaunchConfiguration("base_frame")}]),
         Node(package="care_interaction", executable="fall_check_in", output="screen",
              condition=IfCondition(LaunchConfiguration("check_in")),

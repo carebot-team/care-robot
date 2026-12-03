@@ -72,6 +72,7 @@ def generate_launch_description():
             launch_arguments={
                 "enable_motion": LaunchConfiguration("enable_motion"),
                 "base_frame": LaunchConfiguration("base_frame"),
+                "arrival_tolerance_m": "0.25",
                 "check_in": "false",
                 "check_reply": "true",
             }.items(),
@@ -86,7 +87,7 @@ def generate_launch_description():
             }.items(),
         ),
         Node(package="care_interaction", executable="conversation",
-             output="screen", parameters=[talk],
+             output="screen", parameters=[talk], respawn=True, respawn_delay=2.0,
              condition=IfCondition(LaunchConfiguration("conversation"))),
         Node(package="care_perception", executable="realsense_fall",
              output="screen", parameters=[perception]),

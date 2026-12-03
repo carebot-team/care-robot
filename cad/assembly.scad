@@ -17,6 +17,7 @@ use <parts/09_hub_holder.scad>
 use <parts/10_front_cover.scad>
 use <parts/11_body_sheet.scad>
 use <parts/12_head_sheet.scad>
+use <parts/13_battery_clip.scad>
 
 show_items = true;   // 장비 상자
 show_tb    = true;   // 와플 파이
@@ -89,6 +90,9 @@ items = concat(plates, supports, [
     B("보조배터리 MT-65", [xb + gap + mt65_size[0] / 2, 0], layer_top(1), mt65_size, m_mt65, "royalblue", 1),
     B("서보 배터리 LB-012", [xb + 2 * gap + mt65_size[0] + lb012_size[1] / 2, 0], layer_top(1),
       [lb012_size[1], lb012_size[0], lb012_size[2]], m_lb012, "purple", 1),
+    // 13 배터리 클립 (판 옆 끝에 C자로 끼움, 벨크로 끈). 상자 3개로 근사
+    for (i = [0, 1], s = [-1, 1], b = bclip_boxes(bclip_yin()[i]))
+        BX(str("13 배터리 클립 ", i == 0 ? "MT" : "LB", s > 0 ? " L" : " R"), place(b, [bclip_x(xb)[i], 0, layer_top(1)], s), m_battery_clip / 3, "khaki", 0, "배터리클립"),
     B("퓨즈·WAGO·스위치", [xb + 3 * gap + mt65_size[0] + lb012_size[1] + 7, 0], layer_top(1), [14, 40, 15], m_power_misc, "red", 1),
     // 허브: 층에 자리가 없어 1층 뒤 끝 바깥에 세워 매닮 (09 거치대, 판 귀 M3)
     BX("USB 허브 HUB-4U", place(hub_box(), hub_o, 1), m_hub, "silver", 0, "허브"),
@@ -141,11 +145,12 @@ items = concat(plates, supports, [
 // ---------- 그리기 ----------
 if (show_tb) dummy_waffle_pi();
 if (show_items)
-    for (it = items) if (it[5] != "virtual" && it[5] != "tb" && !(show_parts && (it[5] == "neck" || search("어깨", it[5]) != [] || search("08", it[0]) != [] || it[0] == "09 USB 허브 거치대" || it[5] == "커버" || it[5] == "시트" || it[0] == "마이크 XVF3800" || (it[5] == "head" && (search("목", it[0]) != [] || it[0] == "06 머리 프레임" || it[0] == "12 머리 뒤 시트" || it[0] == "화면" || it[0] == "D435")))))
+    for (it = items) if (it[5] != "virtual" && it[5] != "tb" && !(show_parts && (it[5] == "neck" || search("어깨", it[5]) != [] || search("08", it[0]) != [] || it[0] == "09 USB 허브 거치대" || it[5] == "배터리클립" || it[5] == "커버" || it[5] == "시트" || it[0] == "마이크 XVF3800" || (it[5] == "head" && (search("목", it[0]) != [] || it[0] == "06 머리 프레임" || it[0] == "12 머리 뒤 시트" || it[0] == "화면" || it[0] == "D435")))))
         color(it[4], it[6] ? 0.25 : undef) translate(it[1]) cube(it[2]);
 if (show_parts) {
     if (show_sheet) color("white", 0.35) sheet_3d();
     color("khaki") for (cl = clips_list()) clip_placed(cl);
+    translate([0, 0, layer_top(1)]) color("khaki") battery_clips_assembled(xb);
     translate([xf, 0, 0]) { color("khaki", 0.5) front_cover(); color("khaki") cover_anchors_assembled(); }
     translate(hub_o) color("khaki") hub_holder();
     translate([spk_front, 0, spk_cz]) color("khaki") spk_bracket();

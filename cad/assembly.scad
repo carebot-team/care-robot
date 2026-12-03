@@ -15,10 +15,12 @@ use <parts/07_arm.scad>
 use <parts/08_mic_speaker.scad>
 use <parts/09_hub_holder.scad>
 use <parts/10_front_cover.scad>
+use <parts/11_body_sheet.scad>
 
 show_items = true;   // 장비 상자
 show_tb    = true;   // 와플 파이
-show_parts = true;   // 다 그린 출력 부품은 상자 대신 실제 모양 (목, 머리 프레임)
+show_parts = true;
+show_sheet = true;   // 11 몸통 시트 (끄면 속이 보임)   // 다 그린 출력 부품은 상자 대신 실제 모양 (목, 머리 프레임)
 nod = 0;             // 고개 숙임 각도 (그림만. 아래로 +). 계산은 아래 "끄덕임 범위"
 pitch = 0;           // 어깨 1축 각도 (그림만. 팔을 앞으로 +)
 abd = 0;             // 어깨 2축 각도 (그림만. 팔을 바깥으로 벌림 +)
@@ -126,6 +128,9 @@ items = concat(plates, supports, [
     for (b = cover_boxes()) BX("10 앞면 커버", [[xf + b[0][0], b[0][1], b[0][2]], b[1]], m_front_cover * b[2], "khaki", 0, "커버", true),
     for (b = cover_boss_boxes()) BX("10 커버 나사 기둥", [[xf + b[0][0], b[0][1], b[0][2]], b[1]], 0, "khaki", 0, "커버"),
     for (b = cover_anchor_boxes()) BX("10b 커버 받침", [[xf + b[0][0], b[0][1], b[0][2]], b[1]], m_cover_anchor, "khaki", 0, "커버"),
+    // 11 몸통 시트 (옆·뒤, 상자 근사: 옆은 어깨 홈 앞·뒤·아래) + 11b 클립 (블록만)
+    for (b = sheet_boxes()) BX("11 몸통 시트", b, m_body_sheet / len(sheet_boxes()), [1, 1, 1, 0.3], 0, "시트", true),
+    for (b = clip_boxes()) BX("11b 시트 클립", b, m_sheet_clip, "khaki", 0, "시트"),
     // 배선 (무게만)
     B("배선", [layer_cx, 0], layer_top(1), [1, 1, layer_bot(3) - layer_top(1)], m_wires, "red", 0, "virtual"),
 ]);
@@ -133,9 +138,11 @@ items = concat(plates, supports, [
 // ---------- 그리기 ----------
 if (show_tb) dummy_waffle_pi();
 if (show_items)
-    for (it = items) if (it[5] != "virtual" && it[5] != "tb" && !(show_parts && (it[5] == "neck" || search("어깨", it[5]) != [] || search("08", it[0]) != [] || it[0] == "09 USB 허브 거치대" || it[5] == "커버" || it[0] == "마이크 XVF3800" || (it[5] == "head" && (search("목", it[0]) != [] || it[0] == "06 머리 프레임" || it[0] == "화면" || it[0] == "D435")))))
+    for (it = items) if (it[5] != "virtual" && it[5] != "tb" && !(show_parts && (it[5] == "neck" || search("어깨", it[5]) != [] || search("08", it[0]) != [] || it[0] == "09 USB 허브 거치대" || it[5] == "커버" || it[5] == "시트" || it[0] == "마이크 XVF3800" || (it[5] == "head" && (search("목", it[0]) != [] || it[0] == "06 머리 프레임" || it[0] == "화면" || it[0] == "D435")))))
         color(it[4], it[6] ? 0.25 : undef) translate(it[1]) cube(it[2]);
 if (show_parts) {
+    if (show_sheet) color("white", 0.35) sheet_3d();
+    color("khaki") for (cl = clips_list()) clip_placed(cl);
     translate([xf, 0, 0]) { color("khaki", 0.5) front_cover(); color("khaki") cover_anchors_assembled(); }
     translate(hub_o) color("khaki") hub_holder();
     translate([spk_front, 0, spk_cz]) color("khaki") spk_bracket();
@@ -216,7 +223,7 @@ arm_clear = find("07 팔 L")[1][2] - tb_top_z;
 // 팔을 안으로 접을 때 (2축, L 기준 -y로): 팔 안쪽 점이 층 판(귀 포함 + 1mm)이나 와플 파이 차체에 닿기 전까지
 function arm_rot(p, a) = [p[0] * cos(a) - p[1] * sin(a), p[0] * sin(a) + p[1] * cos(a)];   // [y, z], 바깥으로 +a
 function arm_hit(a) = len([for (p = arm_inner_pts()) let(q = arm_rot(p, a), y = lift_y + q[0], z = lift_z + q[1])
-    if ((z > layer_bot(1) && z < layer_top(n_layers) && y < layer_out / 2 + 1) || (z < tb_top_z && y < tb_body_w / 2)) 1]) > 0;
+    if ((z > layer_bot(1) && z < layer_top(n_layers) && y < layer_out / 2 + 1) || (z > sheet_z()[0] && z < sheet_z()[1] && y < sheet_outer_y() + 1) || (z < tb_top_z && y < tb_body_w / 2)) 1]) > 0;
 function arm_free_to(a, step, lim) = (abs(a + step) > lim || arm_hit(a + step)) ? a : arm_free_to(a + step, step, lim);
 arm_free_in = -arm_free_to(0, -1, 90);
 // D435가 하체 앞 모서리를 보려면 숙여야 하는 각도 (깊이 세로 시야 58°의 절반 29°를 뺌)
@@ -257,7 +264,7 @@ echo(str("무게중심 전체 x=", fmt(c_all[0]), " y=", fmt(c_all[1]), " z=", f
 for (t = tips) echo(str("넘어가는 각도 ", t[0], ": ", fmt(t[1]), "°", t[1] < tip_min_deg ? "  ← 기준 미달" : ""));
 echo(str("마이크-스피커 거리 ", fmt(mic_spk), "mm", mic_spk < mic_speaker_min ? "  ← 기준 미달" : ""));
 echo(str("팔 끝-와플 파이 윗판 틈 ", fmt(arm_clear), "mm", arm_clear < arm_plate_min ? "  ← 기준 미달" : ""));
-echo(str("팔 안으로 접기 (2축): ", arm_free_in, "°까지 안 닿음 (층 판 귀 +1mm, 와플 파이 차체). 바깥으로는 90°까지 막는 것 없음 (가로대가 05b 볼에 닿는 건 120° 넘어서)"));
+echo(str("팔 안으로 접기 (2축): ", arm_free_in, "°까지 안 닿음 (몸통 시트 +1mm, 층 판 귀 +1mm, 와플 파이 차체). 바깥으로는 90°까지 막는 것 없음 (가로대가 05b 볼에 닿는 건 120° 넘어서)"));
 echo(str("라이다를 가리는 첫 층 서포트 각도 합 ", fmt(lidar_block), "°"));
 echo(str("D435: 하체 앞 모서리는 아래 ", fmt(edge_angle), "° → 고개를 ", fmt(edge_angle - 29), "° 넘게 숙이면 화면 아래에 보임 / 앞면 커버 위 모서리는 아래 ", fmt(cover_angle), "° → ", fmt(cover_angle - 29), "° 넘게 숙이면 보임"));
 echo(str("어깨 1축이 돌 때: 05b 관(반지름 ", tube[0], ")과 3층 판 ", fmt(sh_gap_lo), "mm, 4층 판 ", fmt(sh_gap_hi), "mm, 층 서포트 ", fmt(sh_gap_sup), "mm",

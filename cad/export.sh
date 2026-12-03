@@ -14,3 +14,6 @@ for f in parts/*.scad test/*.scad; do
     "$OPENSCAD" -q -D "fit_clear=$c" -o "stl/${name}${suffix}.stl" "$f"
   done
 done
+# 시트 전개도 (2D): 칼로 자를 때 1:1로 출력하거나 레이저 업체에 보냄
+"$OPENSCAD" -q -D 'part="sheet"' -o stl/11_body_sheet_flat.dxf parts/11_body_sheet.scad
+"$OPENSCAD" -q -D 'part="sheet"' -o stl/11_body_sheet_flat.svg parts/11_body_sheet.scad

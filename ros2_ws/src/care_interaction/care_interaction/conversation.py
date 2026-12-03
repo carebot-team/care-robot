@@ -16,6 +16,7 @@
 import csv
 from datetime import datetime
 import importlib
+import json
 from pathlib import Path
 import queue
 import site
@@ -28,11 +29,16 @@ from rclpy.action import ActionClient
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from sensor_msgs.msg import Image
+from std_msgs.msg import String
 
-from care_interfaces.msg import InteractionState, Person, PersonArray, RobotAction, Utterance
+from care_interfaces.msg import EmotionState, InteractionState, Person, PersonArray, RobotAction, Utterance
 from care_interfaces.action import RegisterFace
 from care_interaction.dashboard_link import DashboardLink
 from care_interaction.people_state import PeopleState, person_dict
+from care_perception.people_utils import SCENE_ACTIONS, SCENE_EVENT_MAX_CHARS
+
+
+EMOTION_MAX_AGE_S = 3.0
 
 
 class Conversation(Node):
@@ -71,6 +77,8 @@ class Conversation(Node):
         self.actions = queue.Queue()
         self.state_value = None
         self.person_id = Person.UNKNOWN_ID
+        self.robot_emotion = None
+        self.scene_context = None
         self.stop_event = threading.Event()
 
         qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
@@ -78,6 +86,8 @@ class Conversation(Node):
         self.heard_pub = self.create_publisher(Utterance, "/interaction/heard", 10)
         self.create_subscription(PersonArray, "/perception/people", self.on_people, 10)
         self.create_subscription(RobotAction, "/emotion/action", self.on_action, 10)
+        self.create_subscription(EmotionState, "/emotion/state", self.on_emotion, 1)
+        self.create_subscription(String, "/perception/scene_context", self.on_scene_context, 1)
 
         self.ear = rt.Listener(rt.LISTEN_MODE)
         self.mouth = rt.Speaker(rt.TTS_MODE)
@@ -118,6 +128,26 @@ class Conversation(Node):
         if action.type in (RobotAction.CHECK_ON, RobotAction.GREET):
             self.actions.put(action)
 
+    def on_emotion(self, message):
+        self.robot_emotion = (time.monotonic(), message)
+
+    def on_scene_context(self, message):
+        try:
+            scene = json.loads(message.data)
+        except json.JSONDecodeError:
+            self.scene_context = None
+            return
+        if not isinstance(scene, dict) or not isinstance(scene.get("person_id"), str):
+            self.scene_context = None
+            return
+        action = scene.get("action")
+        event = scene.get("event")
+        self.scene_context = (
+            time.monotonic(), scene["person_id"],
+            action if action in SCENE_ACTIONS else None,
+            " ".join(event.split())[:SCENE_EVENT_MAX_CHARS] if isinstance(event, str) else "",
+        )
+
     def request_registration(self, user_id, name, samples, on_feedback):
         """대시보드 → people_tracker 얼굴 등록 액션. 액션 서버가 없으면 None, 있으면 목표 전송 future."""
         if not self.register_client.wait_for_server(timeout_sec=1.0):
@@ -154,6 +184,26 @@ class Conversation(Node):
             return None
         return self.people.snapshot()
 
+    def with_robot_emotion(self, st, person_id):
+        emotion = self.robot_emotion
+        if st is None or not person_id or person_id == Person.UNKNOWN_ID or emotion is None:
+            return st
+        received_at, message = emotion
+        if message.person_id != person_id or time.monotonic() - received_at > EMOTION_MAX_AGE_S:
+            return st
+        # 관찰 상태를 복사해 이번 대화에만 로봇 감정을 붙인다.
+        return dict(st, robot_emotion=(message.mood, message.intensity, message.intimacy))
+
+    def with_scene_context(self, st, person_id):
+        scene = self.scene_context
+        if st is None or not st.get("present") or scene is None:
+            return st
+        received_at, subject, action, event = scene
+        max_age = float(self.get_parameter("people_max_age_s").value)
+        if subject != (person_id or Person.UNKNOWN_ID) or time.monotonic() - received_at > max_age:
+            return st
+        return dict(st, action=action or st["action"], event=event, qwen_scene=bool(event))
+
     def say(self, kind, st, user_text, history, opener=None, line=None, person_id=None):
         rt = self.rt
         if person_id is None:
@@ -162,7 +212,9 @@ class Conversation(Node):
         t0 = time.time()
         if line is None:
             # 이미지 대신 b"": REPLY_MODE="slm"(Kanana)은 사진을 쓰지 않는다. None이면 고정 문장으로 바뀐다
-            line = rt.make_line(kind, st, user_text, b"", history, opener=opener)
+            prompt_state = self.with_scene_context(st, person_id)
+            prompt_state = self.with_robot_emotion(prompt_state, person_id)
+            line = rt.make_line(kind, prompt_state, user_text, b"", history, opener=opener)
         self.publish_state(InteractionState.SPEAKING)
         self.mouth.say(line)
         if self.dashboard:

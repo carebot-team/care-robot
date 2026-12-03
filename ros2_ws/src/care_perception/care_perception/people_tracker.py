@@ -33,7 +33,8 @@ from std_msgs.msg import String
 from care_interfaces.msg import Person, PersonArray
 from care_interfaces.action import RegisterFace
 from care_perception.people_utils import (
-    FER_EVERY_SEC, JUDGE_PROMPT, REGISTER_GAP_SEC, VOTE_FRAMES, FaceBaseline, IdentityVote, check_registration,
+    FER_EVERY_SEC, JUDGE_PROMPT, REGISTER_GAP_SEC, SCENE_ACTIONS, VOTE_FRAMES,
+    FaceBaseline, IdentityVote, check_registration,
     clip_valence, deproject, face_center_depth, final_emotion_action, id_confidence, parse_judge, stable_state,
 )
 from care_perception.realsense_fall import read_image
@@ -112,6 +113,7 @@ class PeopleTracker(Node):
 
         self.publisher = self.create_publisher(PersonArray, "/perception/people", 10)
         self.face_display = self.create_publisher(String, "/perception/face_display", 1)
+        self.scene_context = self.create_publisher(String, "/perception/scene_context", 1)
         self.create_subscription(
             CameraInfo, self.get_parameter("info_topic").value, self.on_info, qos_profile_sensor_data
         )
@@ -319,6 +321,10 @@ class PeopleTracker(Node):
         if (self.get_parameter("use_vlm").value and self.vlm_future is None
                 and self.latest is not None and now >= self.next_vlm_at):
             self.vlm_future = self.vlm_pool.submit(self.judge, self.latest[2])
+            people = self.latest[1]
+            self.vlm_future.scene_person_id = (
+                people[0]["person_id"] if len(people) == 1 else Person.UNKNOWN_ID if not people else None
+            )
         self.publish(now)
 
     def collect_face(self, now):
@@ -351,6 +357,7 @@ class PeopleTracker(Node):
             self.next_vlm_at = now + 5.0
             return
         if result is not None:
+            result["scene_person_id"] = future.scene_person_id
             self.judgments.append(result)
             self.last_judgment_at = now
 
@@ -380,9 +387,19 @@ class PeopleTracker(Node):
             person.position.x, person.position.y, person.position.z = (float(v) for v in item["position"])
             person.face_emotion = emotion
             person.valence = float(item["valence"])
-            person.action = action
+            person.action = "other" if action in SCENE_ACTIONS else action
             message.people.append(person)
         self.publisher.publish(message)
+
+        scene = {}
+        if stable is not None and stable["present"] and len(people) == 1:
+            latest_judgment = self.judgments[-1]
+            person_id = people[0]["person_id"]
+            if latest_judgment["person"] == 1 and latest_judgment["scene_person_id"] == person_id:
+                scene = {"person_id": person_id, "event": latest_judgment["event"]}
+                if action in SCENE_ACTIONS and latest_judgment["action"] == action:
+                    scene["action"] = action
+        self.scene_context.publish(String(data=json.dumps(scene, ensure_ascii=False)))
 
         summary = tuple((p.person_id, p.face_emotion, p.action) for p in message.people)
         if summary != self.last_summary:

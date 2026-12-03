@@ -28,14 +28,17 @@ FACE_ID_MIN_VOTES = 5    # 같은 ID가 5표 이상일 때만 최종 확정
 FACE_ID_NO_FACE_CLEAR = 5  # 얼굴 없음이 5회 연속이면 확정 ID 해제
 REGISTER_GAP_SEC = 0.6   # 얼굴 등록: 장과 장 사이 간격
 
-# Qwen 값 목록 = 팀 Person.msg 값 목록 (그대로 보낼 수 있음)
+# 공용 Person.action 값과 모비 내부에서만 사용하는 세부 동작.
 EMOTIONS = ["happy", "sad", "angry", "surprised", "neutral", "unknown"]
 ACTIONS = ["smile", "cover_face", "hug", "clap", "none", "other"]
+SCENE_ACTIONS = ("wave", "sleepy", "head_down")
+SCENE_EVENT_MAX_CHARS = 240
 JUDGE_PROMPT = "\n".join([
     "사진을 보고 JSON으로만 답해. 다른 말은 쓰지 마.",
     "- person: 사진 속 사람 수 (숫자)",
     f"- emotion: {', '.join(EMOTIONS)} 중 하나",
-    f"- action: {', '.join(ACTIONS)} 중 하나",
+    f"- action: {', '.join((*ACTIONS, *SCENE_ACTIONS))} 중 하나",
+    "  wave는 손을 흔드는 모습, sleepy는 졸려 보이는 모습, head_down은 고개를 숙인 모습.",
     "- event: one sentence describing what is visible in the photo (English)",
 ])
 
@@ -84,7 +87,7 @@ def deproject(u, v, depth_m, fx, fy, cx, cy):
 
 
 def parse_judge(text):
-    """Qwen 대답(JSON 글자) → {"person", "emotion", "action"}. 읽을 수 없으면 None. (기존 judge()와 같음)"""
+    """Qwen JSON에서 사람 수, 표정, 동작 및 장면 설명을 읽는다."""
     try:
         data = json.loads(text)
     except (TypeError, json.JSONDecodeError):
@@ -99,12 +102,15 @@ def parse_judge(text):
         person = 0
     emotion = str(data.get("emotion", "unknown")).strip().lower()
     action = str(data.get("action", "none")).strip().lower()
+    event = data.get("event", "")
+    event = " ".join(event.split())[:SCENE_EVENT_MAX_CHARS] if isinstance(event, str) else ""
     if person == 0:
         emotion, action = "unknown", "none"
     return {
         "person": person,
         "emotion": emotion if emotion in EMOTIONS else "unknown",
-        "action": action if action in ACTIONS else "other",
+        "action": action if action in ACTIONS or action in SCENE_ACTIONS else "other",
+        "event": event,
     }
 
 

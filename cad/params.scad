@@ -134,8 +134,16 @@ nucleo_size = [82.5, 70, 20];  // Nucleo-F411RE + MPU-6050 [확정] 높이는 [�
 mpr121_size = [30, 25, 8];     // MPR121 알리 보드 [가정]
 speaker_size = [50, 45, 22];   // 스피커 4R 5W [확정]
 xvf_size    = [102, 102, 10];  // XVF3800 케이스판 [가정]
-screen_size = [106.1, 67.8, 12]; // ESP32-S3 4.3" 화면 보드 [확정] 두께 [가정]
-head_size   = [60, 130, 110];  // 머리 바깥 (앞뒤, 좌우, 높이) [가정] 안쪽 폭 110 이상
+screen_size = [106.1, 67.8, 8.8]; // ESP32-S3-Touch-LCD-4.3 유리 외곽 x 높이 x 전체 두께 [도면]
+// 화면 보드 상세: Waveshare 문서 docs.waveshare.com/ESP32-S3-Touch-LCD-4.3 치수도 (터치판). [도면] = 이 그림
+screen_active   = [95.54, 54.36]; // 표시 영역 [도면]
+screen_act_off  = [5.33, 9.09];   // 표시 영역 ↔ 유리 끝: 앞에서 봐서 오른쪽, 아래 [도면]
+screen_glass_t  = 4.0;            // 유리 + LCD 두께 [도면]
+screen_pcb      = [106, 68];      // 뒤 PCB 외곽 [도면]
+screen_pcb_t    = 1.6;            // PCB 두께 [가정]
+screen_holes    = [98, 60];       // PCB 고정 구멍 4개 간격 (끝에서 4mm) [도면] 구멍 지름은 M2.5로 가정
+// 커넥터: 앞에서 봐서 오른쪽 끝 USB-C 2개(위에서 12.93, 32.90), 왼쪽 끝 HY2.0 단자들, 위쪽 끝 TF 카드, 아래쪽 노란 단자 [도면]
+// 머리 크기는 parts/06_head_frame.scad에서 계산 (head_x_front 등)
 arm_len     = 110;    // 어깨 2축에서 팔 끝까지 [가정] 팀 결정 전
 arm_size    = [30, 10];        // 팔 단면 (앞뒤, 두께) [가정]
 sts_shaft_off = sts_l / 2 - sts_shaft_x;  // 서보 몸체 끝에서 출력축까지 = 10.2 [STEP]

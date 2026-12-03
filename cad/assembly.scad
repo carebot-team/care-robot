@@ -8,10 +8,12 @@ include <params.scad>
 use <lib/dummies.scad>
 use <parts/03_neck_pan_base.scad>
 use <parts/04_neck_tilt_bracket.scad>
+use <parts/06_head_frame.scad>
 
 show_items = true;   // 장비 상자
 show_tb    = true;   // 와플 파이
-show_parts = true;   // 다 그린 출력 부품은 상자 대신 실제 모양 (목)
+show_parts = true;   // 다 그린 출력 부품은 상자 대신 실제 모양 (목, 머리 프레임)
+nod = 0;             // 고개 숙임 각도 (그림만. 아래로 +). 계산은 아래 "끄덕임 범위"
 
 // ---------- 층 높이 ----------
 function layer_bot(i) = i == 1 ? tb_top_z + layer_gaps[0] : layer_top(i - 1) + layer_gaps[i - 1];
@@ -44,9 +46,10 @@ neck_z0    = layer_top(4);
 tilt_z0    = neck_z0 + neck_pan_top();               // 04 브래킷 바닥 = 좌우 서보 혼 윗면
 tilt_ax_z  = tilt_z0 + neck_tilt_axis_z();           // 끄덕임 축 높이
 tilt_box   = neck_tilt_box();
-head_z0    = tilt_z0;                                // 머리 아래 끝 = 좌우 혼 윗면 [가정] 머리 프레임 설계 때 고침
-head_front = neck_x + sts_horn_d / 2 + 5 + screen_size[2] + 3;  // 끄덕임 혼 앞 + 화면 + 벽
-head_cx    = head_front - head_size[0] / 2;
+// 머리: 06 머리 프레임 좌표(끄덕임 축 원점)를 그대로 옮김
+head_o     = [neck_x, 0, tilt_ax_z];
+head_zr    = head_z_range();
+function head_item(name, box, m, col, shell = false) = B(name, [head_o[0] + box[0][0] + box[1][0] / 2, head_o[1] + box[0][1] + box[1][1] / 2], head_o[2] + box[0][2], box[1], m, col, 0, "head", shell);
 
 supports = [for (i = [1 : n_layers], sx = [-1, 1], sy = [-1, 1])
     let(z0 = i == 1 ? tb_top_z : layer_top(i - 1))
@@ -92,9 +95,10 @@ items = concat(plates, supports, [
     // 머리 (껍데기 안의 항목은 그룹 head)
     B("04 목 끄덕임 브래킷", [neck_x + tilt_box[0][0] + tilt_box[1][0] / 2, 0], tilt_z0, [tilt_box[1][0], tilt_box[1][1], tilt_box[1][2]], m_neck_bracket, "khaki", 0, "head", true),
     B("목 끄덕임 서보", [neck_x - sts_shaft_x, 0], tilt_ax_z - sts_w / 2, [sts_l, 2 * sts_horn_z1, sts_w], m_sts, "black", 0, "head"),
-    B("머리 프레임", [head_cx, 0], head_z0, head_size, m_head_frame, [1, 1, 1, 0.25], 0, "head", true),
-    B("화면", [head_front - 3 - screen_size[2] / 2, 0], head_z0 + 8, [screen_size[2], screen_size[0], screen_size[1]], m_screen, "navy", 0, "head"),
-    B("D435", [head_front - 3 - d435_d / 2, 0], head_z0 + 8 + screen_size[1] + 4, [d435_d, d435_l, d435_h], m_d435, "dimgray", 0, "head"),
+    head_item("06 머리 프레임", [[head_x_back(), -head_half_w(), head_zr[0]], [head_x_front() - head_x_back(), 2 * head_half_w(), head_zr[1] - head_zr[0]]],
+              m_head_frame, [1, 1, 1, 0.25], true),
+    head_item("화면", head_screen_box(), m_screen, "navy"),
+    head_item("D435", head_cam_box(), m_d435, "dimgray"),
     // 배선 (무게만)
     B("배선", [layer_cx, 0], layer_top(1), [1, 1, layer_bot(3) - layer_top(1)], m_wires, "red", 0, "virtual"),
 ]);
@@ -102,7 +106,7 @@ items = concat(plates, supports, [
 // ---------- 그리기 ----------
 if (show_tb) dummy_waffle_pi();
 if (show_items)
-    for (it = items) if (it[5] != "virtual" && it[5] != "tb" && !(show_parts && (it[5] == "neck" || (it[5] == "head" && search("목", it[0]) != []))))
+    for (it = items) if (it[5] != "virtual" && it[5] != "tb" && !(show_parts && (it[5] == "neck" || (it[5] == "head" && (search("목", it[0]) != [] || it[0] == "06 머리 프레임" || it[0] == "화면" || it[0] == "D435")))))
         color(it[4], it[6] ? 0.25 : undef) translate(it[1]) cube(it[2]);
 if (show_parts) {
     translate([neck_x, 0, neck_z0]) rotate([0, 0, 90]) {
@@ -112,6 +116,11 @@ if (show_parts) {
     translate([neck_x, 0, tilt_z0]) {
         color("khaki") neck_tilt_bracket();
         translate([-sts_shaft_x, 0, neck_tilt_axis_z()]) rotate([90, 0, 0]) dummy_sts3215_full();
+    }
+    translate(head_o) rotate([0, nod, 0]) {
+        color("khaki") head_frame_assembled();
+        color("navy") translate(head_screen_box()[0]) cube(head_screen_box()[1]);
+        color("dimgray") translate(head_cam_box()[0]) cube(head_cam_box()[1]);
     }
 }
 
@@ -141,7 +150,8 @@ tips = [for (e = edges) [e[0], atan(dist_line(p2, e[1], e[2]) / c_all[2])]];
 eps = 0.01;
 function ov1(a0, as, b0, bs) = a0 < b0 + bs - eps && b0 < a0 + as - eps;
 function ov(a, b) = ov1(a[1][0], a[2][0], b[1][0], b[2][0]) && ov1(a[1][1], a[2][1], b[1][1], b[2][1]) && ov1(a[1][2], a[2][2], b[1][2], b[2][2]);
-function skip(a, b) = a[5] == "virtual" || b[5] == "virtual" || (a[5] == b[5] && a[5] != "" && (a[5] == "tb" || a[6] || b[6]));
+// 머리 프레임 상자는 목 아래쪽과 상자끼리 겹치지만 실제 간섭은 "끄덕임 범위"로 따로 본다
+function skip(a, b) = a[5] == "virtual" || b[5] == "virtual" || (a[0] == "06 머리 프레임" && b[5] == "neck") || (b[0] == "06 머리 프레임" && a[5] == "neck") || (a[5] == b[5] && a[5] != "" && (a[5] == "tb" || a[6] || b[6]));
 n = len(items);
 clashes = [for (i = [0 : n - 2], j = [i + 1 : n - 1]) if (!skip(items[i], items[j]) && ov(items[i], items[j])) str(items[i][0], " ↔ ", items[j][0])];
 // 층 밖으로 나간 항목
@@ -164,6 +174,23 @@ d435_eye = [d[1][0] + d[2][0], d[1][2] + d[2][2] / 2];
 edge_angle = atan((d435_eye[1] - tb_top_z) / (tb_body_cx + tb_body_l / 2 - d435_eye[0]));
 height = max([for (it = items) top(it)]);
 
+// 끄덕임 범위: 머리 바깥 점들을 축 둘레로 돌려 목 아래쪽 장애물(옆에서 본 사각형, y는 겹친다고 봄)에 닿는지
+// 장애물 (끄덕임 축 기준 [x0, x1, z0, z1, |y| 최대]): 좌우 서보 몸체, 그 혼·칼라, 03 받침, 04 브래킷, 맨 위층 판, 마이크
+pan_c = neck_z0 + neck_pan_servo_z() + sts_t / 2 - tilt_ax_z;   // 좌우 서보 몸체 가운데 높이
+nod_obst = [
+    [-sts_w / 2, sts_w / 2, pan_c - sts_t / 2, pan_c + sts_t / 2, sts_shaft_x + sts_l / 2],
+    [-sts_collar_d / 2, sts_collar_d / 2, pan_c, pan_c + sts_horn_z1, sts_collar_d / 2],
+    [-pan_box[1][1] / 2, pan_box[1][1] / 2, neck_z0 - tilt_ax_z, neck_z0 + pan_box[1][2] - tilt_ax_z, max(abs(pan_box[0][0]), abs(pan_box[0][0] + pan_box[1][0]))],
+    [tilt_box[0][0], tilt_box[0][0] + tilt_box[1][0], -neck_tilt_axis_z(), tilt_box[1][2] - neck_tilt_axis_z(), tilt_box[1][1] / 2],
+    [xb - head_o[0], xf - head_o[0], -1000, neck_z0 - tilt_ax_z, 1000],
+    [mic_x0 - head_o[0], mic_x0 + xvf_size[0] - head_o[0], -1000, neck_z0 + xvf_size[2] - tilt_ax_z, xvf_size[1] / 2]];
+function rot_xz(p, a) = [p[0] * cos(a) + p[1] * sin(a), -p[0] * sin(a) + p[1] * cos(a)];   // 아래로 숙이면 +a
+function hit(a) = len([for (p = head_low_pts(), o = nod_obst) let(q = rot_xz(p, a))
+    if (q[0] > o[0] && q[0] < o[1] && q[1] > o[2] && q[1] < o[3] && p[2] < o[4]) 1]) > 0;
+function free_to(a, step, lim) = (abs(a + step) > lim || hit(a + step)) ? a : free_to(a + step, step, lim);
+nod_free_down = free_to(0, 1, 60);
+nod_free_up   = -free_to(0, -1, 60);
+
 function fmt(v) = round(v * 10) / 10;
 echo("========== 모비 조립 결과 ==========");
 echo(str("전체 높이 ", fmt(height), "mm, 무게 ", fmt(m_all / 1000), "kg (상체 ", fmt(m_up / 1000), "kg)"));
@@ -174,6 +201,8 @@ echo(str("마이크-스피커 거리 ", fmt(mic_spk), "mm", mic_spk < mic_speake
 echo(str("팔 끝-와플 파이 윗판 틈 ", fmt(arm_clear), "mm", arm_clear < arm_plate_min ? "  ← 기준 미달" : ""));
 echo(str("라이다를 가리는 첫 층 서포트 각도 합 ", fmt(lidar_block), "°"));
 echo(str("D435: 하체 앞 모서리는 아래 ", fmt(edge_angle), "° → 고개를 ", fmt(edge_angle - 29), "° 넘게 숙이면 화면 아래에 보임"));
+echo(str("끄덕임: 아래로 ", nod_free_down, "°, 위로 ", nod_free_up, "°까지 안 닿음 (목표 아래 ", head_nod()[1], "°, 위 ", head_nod()[0], "°, 60° 넘으면 60)",
+         nod_free_down < head_nod()[1] || nod_free_up < head_nod()[0] ? "  ← 목표 미달" : ""));
 echo(str("층 높이 ", [for (i = [1 : n_layers]) layer_bot(i)], "mm (바닥면)"));
 echo(str("겹침 ", len(clashes), "개"));
 for (c = clashes) echo(str("  겹침: ", c));

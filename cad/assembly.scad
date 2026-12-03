@@ -6,12 +6,14 @@
 // 치수·무게는 params.scad. [가정] 값이 많으니 실측·CAD 확인 후 고친다.
 include <params.scad>
 use <lib/dummies.scad>
+use <parts/01_orin_spacer.scad>
 use <parts/03_neck_pan_base.scad>
 use <parts/04_neck_tilt_bracket.scad>
 use <parts/05_shoulder.scad>
 use <parts/06_head_frame.scad>
 use <parts/07_arm.scad>
 use <parts/08_mic_speaker.scad>
+use <parts/09_hub_holder.scad>
 
 show_items = true;   // 장비 상자
 show_tb    = true;   // 와플 파이
@@ -55,6 +57,8 @@ mic_cx     = neck_x - pan_box[1][1] / 2 - gap - mic_r;  // 마이크는 목 받�
 mic_x0     = mic_cx - xvf_size[0] / 2;
 // 스피커: 2층 앞 끝 바깥에 앞을 보게 세움 (08a). 몸체 높이 49.6이 층 틈 45에 안 들어감
 spk_front  = xf + spk_front_from_edge();
+osp        = orin_spacer_size();                 // 01 스페이서 [긴 쪽(로봇 y), 짧은 쪽(로봇 x), 바닥 두께]
+hub_o      = [xb, 0, layer_top(1)];               // 09 좌표 원점: 1층 뒤 끝 · 1층 윗면
 spk_cz     = layer_top(2) + spk_cz_above_l2();
 neck_z0    = layer_top(4);
 tilt_z0    = neck_z0 + neck_pan_top();               // 04 브래킷 바닥 = 좌우 서보 혼 윗면
@@ -82,13 +86,14 @@ items = concat(plates, supports, [
     B("서보 배터리 LB-012", [xb + 2 * gap + mt65_size[0] + lb012_size[1] / 2, 0], layer_top(1),
       [lb012_size[1], lb012_size[0], lb012_size[2]], m_lb012, "purple", 1),
     B("퓨즈·WAGO·스위치", [xb + 3 * gap + mt65_size[0] + lb012_size[1] + 7, 0], layer_top(1), [14, 40, 15], m_power_misc, "red", 1),
-    // 허브: 층에 자리가 없어 1·2층 뒤쪽 바깥에 세워 붙임 (금속 케이스 벽걸이 구멍 → 출력 거치대 필요)
-    B("USB 허브 HUB-4U (뒤에 세움)", [xb - gap - hub_size[2] / 2, 0], layer_top(1), [hub_size[2], hub_size[0], hub_size[1]], m_hub, "silver"),
+    // 허브: 층에 자리가 없어 1층 뒤 끝 바깥에 세워 매닮 (09 거치대, 판 귀 M3)
+    BX("USB 허브 HUB-4U", place(hub_box(), hub_o, 1), m_hub, "silver", 0, "허브"),
+    BX("09 USB 허브 거치대", place(hub_holder_box(), hub_o, 1), m_hub_holder, "khaki", 0, "허브", true),
     // 2층: 오린(뒤), 서보 어댑터·MPR121(세움), 스피커(앞, 앞을 보게 세움)
-    B("오린 + 스페이서", [xb + gap + orin_w / 2, 0], layer_top(2), [orin_w, orin_l, 4 + orin_h], m_orin + m_orin_spacer, "darkgreen", 2),
-    B("오린 팬 위 빈 공간", [xb + gap + orin_w / 2, 0], layer_top(2) + 4 + orin_h, [orin_w, orin_l, orin_fan_clear], 0, [1, 0, 0, 0.15], 2),
-    B("서보 어댑터 (세움)", [xb + 2 * gap + orin_w + adapter_size[2] / 2, -25], layer_top(2), [adapter_size[2], adapter_size[0], adapter_size[1]], m_adapter, "teal", 2),
-    B("MPR121 (세움)", [xb + 2 * gap + orin_w + mpr121_size[2] / 2, 30], layer_top(2), [mpr121_size[2], mpr121_size[0], mpr121_size[1]], m_mpr121, "teal", 2),
+    B("오린 + 스페이서", [xb + gap + osp[1] / 2, 0], layer_top(2), [osp[1], osp[0], osp[2] + orin_h], m_orin + m_orin_spacer, "darkgreen", 2),
+    B("오린 팬 위 빈 공간", [xb + gap + osp[1] / 2, 0], layer_top(2) + osp[2] + orin_h, [orin_w, orin_l, orin_fan_clear], 0, [1, 0, 0, 0.15], 2),
+    B("서보 어댑터 (세움)", [xb + 2 * gap + osp[1] + adapter_size[2] / 2, -25], layer_top(2), [adapter_size[2], adapter_size[0], adapter_size[1]], m_adapter, "teal", 2),
+    B("MPR121 (세움)", [xb + 2 * gap + osp[1] + mpr121_size[2] / 2, 30], layer_top(2), [mpr121_size[2], mpr121_size[0], mpr121_size[1]], m_mpr121, "teal", 2),
     B("스피커", [spk_front - speaker_size[2] / 2, 0], spk_cz - speaker_size[1] / 2, [speaker_size[2], speaker_size[0], speaker_size[1]], m_speaker, "black", 0, "스피커"),
     BX("08a 스피커 받침 앞", place(spk_bracket_boxes()[0], [spk_front, 0, spk_cz], 1), m_spk_bracket * 0.7, "khaki", 0, "스피커", true),
     BX("08a 스피커 받침 발", place(spk_bracket_boxes()[1], [spk_front, 0, spk_cz], 1), m_spk_bracket * 0.3, "khaki", 2, "스피커", true),
@@ -123,9 +128,10 @@ items = concat(plates, supports, [
 // ---------- 그리기 ----------
 if (show_tb) dummy_waffle_pi();
 if (show_items)
-    for (it = items) if (it[5] != "virtual" && it[5] != "tb" && !(show_parts && (it[5] == "neck" || search("어깨", it[5]) != [] || search("08", it[0]) != [] || it[0] == "마이크 XVF3800" || (it[5] == "head" && (search("목", it[0]) != [] || it[0] == "06 머리 프레임" || it[0] == "화면" || it[0] == "D435")))))
+    for (it = items) if (it[5] != "virtual" && it[5] != "tb" && !(show_parts && (it[5] == "neck" || search("어깨", it[5]) != [] || search("08", it[0]) != [] || it[0] == "09 USB 허브 거치대" || it[0] == "마이크 XVF3800" || (it[5] == "head" && (search("목", it[0]) != [] || it[0] == "06 머리 프레임" || it[0] == "화면" || it[0] == "D435")))))
         color(it[4], it[6] ? 0.25 : undef) translate(it[1]) cube(it[2]);
 if (show_parts) {
+    translate(hub_o) color("khaki") hub_holder();
     translate([spk_front, 0, spk_cz]) color("khaki") spk_bracket();
     translate([mic_cx, 0, layer_top(4)]) {
         color("khaki") mic_holder();

@@ -118,6 +118,9 @@ layer_l    = 128;     // 앞뒤: 몸체 64mm x 2장 [도면 근사]
 layer_w    = 123;     // 좌우: 귀 구멍 간격 128 - 귀 반쪽 [도면 근사]
 layer_out  = 137.6;   // 귀 포함 바깥 크기 (그림용) [도면]
 layer_t    = waffle_thick;
+plate_tab_out    = 4.75;      // 층 앞뒤 끝 판 귀가 몸체 밖으로 나온 길이 [도면 근사]
+plate_tab_ys     = [12, 24];  // 앞뒤 끝 판 귀 |y| [도면 근사]
+plate_tab_hole_x = 2.4;       // 판 몸체 끝 → 귀 M3 구멍 중심 [가정] 실물 확인
 layer_gaps = [45, 35, 45, 35]; // 아래층 윗면 → 이 층 바닥 간격 = 플레이트 서포트 길이 (TB3 키트: M3x35, M3x45). 첫 값은 와플 파이 윗판에서 [가정: 서포트 길이 = 판 사이 틈]
 support_d  = 7;       // TB3 플레이트 서포트 굵기 [가정]
 support_inset = 6;    // 층 앞뒤 끝에서 서포트 중심까지 [가정]
@@ -171,7 +174,7 @@ m_mt65 = 335;  m_lb012 = 106;  m_orin = 250;  m_hub = 110;  m_adapter = 15;  // 
 m_nucleo = 45; m_mpr121 = 5;   m_speaker = 60; m_xvf = 120;  m_screen = 70;  // 스피커·XVF·화면 [가정]
 m_d435 = 72;   m_sts = 55;     m_wires = 150;  m_power_misc = 40;           // 서보 55g [확정], 배선 [가정]
 m_head_frame = 80; m_neck_bracket = 40; m_shoulder_bracket = 40; m_arm = 30; // 출력 부품 [가정]
-m_orin_spacer = 30; m_shoulder_cradle = 20; m_spk_bracket = 20; m_mic_holder = 20;
+m_orin_spacer = 30; m_shoulder_cradle = 20; m_spk_bracket = 20; m_mic_holder = 20; m_hub_holder = 25;
 
 // 판정 기준 (계획 페이지)
 tip_min_deg       = 15;   // 넘어가는 각도 최소

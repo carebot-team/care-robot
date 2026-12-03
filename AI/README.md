@@ -146,11 +146,12 @@ export TYPECAST_API_KEY
 
 ### 2. 서버 실행 순서
 
-아래 명령은 각 장비에 있는 저장소의 최상위 폴더에서 실행합니다.
+각 터미널에서 먼저 `cd`로 저장소의 최상위 폴더에 들어갑니다. 설치 위치나 폴더 이름이 아래 예시와 다르면 `cd` 뒤의 경로를 실제 위치로 바꿉니다.
 
 1. **Windows PowerShell**에서 카나나, 외부 Whisper STT, SSH 터널을 한 번에 시작합니다. SSH 비밀번호를 입력한 뒤 터널 창을 열어 둡니다.
 
    ```powershell
+   cd "$HOME\Documents\GitHub\care-robot"
    .\AI\start-mobi-pc.cmd
    ```
 
@@ -159,12 +160,14 @@ export TYPECAST_API_KEY
 2. **Orin SSH 창 1**에서 Qwen을 시작합니다. 최초 설치 확인이 필요하면 같은 명령 뒤에 `--check`를 붙입니다.
 
    ```bash
+   cd ~/care-robot-ai-readme
    bash AI/start-qwen.sh
    ```
 
 3. **Orin SSH 창 2**에서 ROS 2를 시작합니다. 아래는 로봇 움직임을 끄고 카메라와 대화를 확인하는 실행 방법입니다.
 
    ```bash
+   cd ~/care-robot-ai-readme
    bash ros2_ws/start-mobi-ros.sh enable_motion:=false conversation:=true
    ```
 

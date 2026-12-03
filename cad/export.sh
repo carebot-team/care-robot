@@ -6,7 +6,7 @@ cd "$(dirname "$0")"
 OPENSCAD="${OPENSCAD:-openscad}"
 command -v "$OPENSCAD" >/dev/null 2>&1 || OPENSCAD="/c/Program Files/OpenSCAD/openscad.com"
 mkdir -p stl
-for f in parts/*.scad test/*.scad; do
+for f in $(ls parts/*.scad test/*.scad | grep -v 12_head_sheet); do   # 12는 2D 전개도라 아래에서 DXF로
   name="$(basename "$f" .scad)"
   for c in ${CLEARS:-0.3}; do
     suffix=""; [ -n "${CLEARS:-}" ] && suffix="_c${c/./}"
@@ -17,3 +17,5 @@ done
 # 시트 전개도 (2D): 칼로 자를 때 1:1로 출력하거나 레이저 업체에 보냄
 "$OPENSCAD" -q -D 'part="sheet"' -o stl/11_body_sheet_flat.dxf parts/11_body_sheet.scad
 "$OPENSCAD" -q -D 'part="sheet"' -o stl/11_body_sheet_flat.svg parts/11_body_sheet.scad
+"$OPENSCAD" -q -o stl/12_head_sheet_flat.dxf parts/12_head_sheet.scad
+"$OPENSCAD" -q -o stl/12_head_sheet_flat.svg parts/12_head_sheet.scad

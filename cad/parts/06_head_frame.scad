@@ -2,7 +2,7 @@
 // 끄덕임 서보의 출력 혼과 보조 혼 양쪽에 팔(arm)로 붙고, 앞판에 화면(ESP32-S3 4.3")과 D435를 단다.
 // - 화면: 앞판 창 뒤에 유리를 대고, 뒤에서 누름 막대 2개(06b)로 누른다. 막대 돌기는 PCB 고정 구멍 자리(모서리, 부품 없음)를 누른다.
 // - D435: 02 D435 마운트의 바닥 날개를 선반 위에 M3 2개(50mm 간격)로 고정. 렌즈 앞은 앞판 창.
-// - 겉은 포맥스·PP 시트로 덮는다 (앞판 양옆 리브에 붙임). 옆은 열려 있어 화면 USB-C, D435 케이블이 옆으로 나간다.
+// - 겉은 PP 시트(12)로 덮는다 (앞판 양옆 리브에 M2 2개씩). 화면 USB-C, D435 케이블은 리브 홈을 지나 뒤로 돌아 시트 아래 트인 곳으로 나간다.
 // 좌표: 끄덕임 축 = 원점, x 앞, y 왼쪽, z 위 (고개를 들지도 숙이지도 않은 상태).
 // 출력: 앞판을 바닥에 눕혀서 (앞면 표면이 깨끗하게). 팔의 혼 구멍은 눈물방울.
 include <../params.scad>
@@ -46,6 +46,7 @@ z_bot     = glass_z0 - 5;
 z_top     = cam_z0 + d435_h + 5;
 horn_y    = sts_horn_z1;                              // 혼 바깥면 |y|
 
+rib_holes = [[x_f - rib_d / 2 - 1.5, z_bot + 4], [x_f - rib_d / 2 - 1.5, z_top - 5]];   // 머리 뒤 시트(12) M2 구멍 [x, z], 양 리브
 usb_hi = 12.93 - 6;  usb_lo = 32.90 + 7;                // 화면 USB-C 홈: 유리 위 끝에서 아래로 (포트 12.93, 32.90)
 
 // 앞에서 봐서 오른쪽 = -y. 표시 영역 창
@@ -59,6 +60,7 @@ function head_screen_box() = [[glass_x - screen_size[2], -glass_w / 2, glass_z0]
 function head_cam_box() = [[cam_x - d435_d, -d435_l / 2, cam_z0], [d435_d, d435_l, d435_h]];
 function head_x_back() = min(shelf_x0, -arm_r);
 function head_half_w() = half_w;
+function head_rib_holes() = rib_holes;
 // 고개를 움직일 때 확인할 바깥 점들 [x, z, |y| 최소]: 아래쪽 모서리·누름 막대·선반 뒤는 가운데(0)까지, 팔은 혼 바깥(|y| ≥ horn_y)에만
 function head_low_pts() = concat([for (p = [[x_f, z_bot], [x_f - rib_d, z_bot], [bar_x - bar_t, hole_rows[0] - bar_h / 2], [bar_x, hole_rows[0] - bar_h / 2],
                                               [shelf_x0, shelf_z1 - shelf_t], [shelf_x0, shelf_z1]]) [p[0], p[1], 0]],
@@ -102,6 +104,8 @@ module head_frame() {
         // 리브 홈: D435 USB-C (양쪽 다, 커넥터 방향 실측 전), 화면 USB-C 2개 (앞에서 봐서 오른쪽 = -y)
         for (s = [-1, 1]) translate([x_f - rib_d - 1, s * half_w - 3, cam_z0 + d435_h / 2 - 8]) cube([rib_d - plate_t + 1, 6, 16]);
         translate([x_f - rib_d - 1, -half_w - 3, glass_top - usb_lo]) cube([rib_d - plate_t + 1, 6, usb_lo - usb_hi]);
+        // 머리 뒤 시트(12) M2 구멍 (리브 관통, 안쪽에 너트)
+        for (h = rib_holes, s = [-1, 1]) translate([h[0], s * (half_w - 1), h[1]]) td_y(m2_hole, 6);   // 리브만 (안쪽 누름 막대 기둥은 피함)
         // 화면 창 (표시 영역 + 0.3)
         translate([x_f - plate_t - 1, win_y0 - 0.3, win_z0 - 0.3]) cube([plate_t + 2, screen_active[0] + 0.6, screen_active[1] + 0.6]);
         // D435 창 (렌즈 줄, 둥근 긴 구멍)

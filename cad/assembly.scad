@@ -16,6 +16,7 @@ use <parts/08_mic_speaker.scad>
 use <parts/09_hub_holder.scad>
 use <parts/10_front_cover.scad>
 use <parts/11_body_sheet.scad>
+use <parts/12_head_sheet.scad>
 
 show_items = true;   // 장비 상자
 show_tb    = true;   // 와플 파이
@@ -124,6 +125,7 @@ items = concat(plates, supports, [
     head_item("06 머리 프레임", [[head_x_back(), -head_half_w(), head_zr[0]], [head_x_front() - head_x_back(), 2 * head_half_w(), head_zr[1] - head_zr[0]]],
               m_head_frame, [1, 1, 1, 0.25], true),
     head_item("화면", head_screen_box(), m_screen, "navy"),
+    for (b = head_sheet_boxes()) head_item("12 머리 뒤 시트", b, m_head_sheet / len(head_sheet_boxes()), [1, 1, 1, 0.3], true),
     head_item("D435", head_cam_box(), m_d435, "dimgray"),
     // 10 앞면 커버 (판 근사 상자들, 그림은 show_parts) + 10b 받침 + 나사 기둥
     for (b = cover_boxes()) BX("10 앞면 커버", [[xf + b[0][0], b[0][1], b[0][2]], b[1]], m_front_cover * b[2], "khaki", 0, "커버", true),
@@ -139,7 +141,7 @@ items = concat(plates, supports, [
 // ---------- 그리기 ----------
 if (show_tb) dummy_waffle_pi();
 if (show_items)
-    for (it = items) if (it[5] != "virtual" && it[5] != "tb" && !(show_parts && (it[5] == "neck" || search("어깨", it[5]) != [] || search("08", it[0]) != [] || it[0] == "09 USB 허브 거치대" || it[5] == "커버" || it[5] == "시트" || it[0] == "마이크 XVF3800" || (it[5] == "head" && (search("목", it[0]) != [] || it[0] == "06 머리 프레임" || it[0] == "화면" || it[0] == "D435")))))
+    for (it = items) if (it[5] != "virtual" && it[5] != "tb" && !(show_parts && (it[5] == "neck" || search("어깨", it[5]) != [] || search("08", it[0]) != [] || it[0] == "09 USB 허브 거치대" || it[5] == "커버" || it[5] == "시트" || it[0] == "마이크 XVF3800" || (it[5] == "head" && (search("목", it[0]) != [] || it[0] == "06 머리 프레임" || it[0] == "12 머리 뒤 시트" || it[0] == "화면" || it[0] == "D435")))))
         color(it[4], it[6] ? 0.25 : undef) translate(it[1]) cube(it[2]);
 if (show_parts) {
     if (show_sheet) color("white", 0.35) sheet_3d();
@@ -173,6 +175,7 @@ if (show_parts) {
     }
     translate(head_o) rotate([0, nod, 0]) {
         color("khaki") head_frame_assembled();
+        if (show_sheet) color("white", 0.35) head_sheet_3d();
         color("navy") translate(head_screen_box()[0]) cube(head_screen_box()[1]);
         color("dimgray") translate(head_cam_box()[0]) cube(head_cam_box()[1]);
     }
@@ -247,7 +250,7 @@ nod_obst = [
     [mic_cx - mic_r - head_o[0], mic_cx + mic_r - head_o[0], -1000, neck_z0 + mic_retainer_top() - tilt_ax_z, mic_r],
     [xf + cover_top()[0] - head_o[0], xf + cover_top()[1] - head_o[0], -1000, cover_top()[2] - tilt_ax_z, cover_top()[3]]];
 function rot_xz(p, a) = [p[0] * cos(a) + p[1] * sin(a), -p[0] * sin(a) + p[1] * cos(a)];   // 아래로 숙이면 +a
-function hit(a) = len([for (p = head_low_pts(), o = nod_obst) let(q = rot_xz(p, a))
+function hit(a) = len([for (p = concat(head_low_pts(), head_sheet_pts()), o = nod_obst) let(q = rot_xz(p, a))
     if (q[0] > o[0] && q[0] < o[1] && q[1] > o[2] && q[1] < o[3] && p[2] < o[4]) 1]) > 0;
 function free_to(a, step, lim) = (abs(a + step) > lim || hit(a + step)) ? a : free_to(a + step, step, lim);
 nod_free_down = free_to(0, 1, 60);

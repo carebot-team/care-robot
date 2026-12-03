@@ -1,0 +1,321 @@
+#!/usr/bin/env python3
+"""Run the existing Orin robot with Whisper and spoken command clarification."""
+
+import argparse
+import importlib
+import re
+import time
+import unicodedata
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Optional
+
+from stt_command_preview import (
+    CLOCK_TIME,
+    CONTACT_HINT,
+    MEDICATION_HINT,
+    MEDICATION_TERM,
+    REMINDER_BLOCK,
+    classify,
+    compact,
+    medication_time,
+)
+
+TV_HINT = "전원 켜기, 전원 끄기. TV 켜 줘, TV 꺼 줘."
+MEDICATION_REMINDER_HINT = MEDICATION_HINT + " 약 먹으라고, 복약 알림."
+TV = r"(?<![a-z0-9])(?:tv(?![a-z0-9])|티브이|텔레비전|테레비|티비)"
+TV_POWER = re.compile(
+    TV + r"(?:를|을|는|은|가|이)?(?:좀|바로|지금|그만)*"
+    r"(?:(?P<off>꺼)(?:줘|주세요|줘요|줄래|주실래요|주시겠어요|봐|놔)|"
+    r"(?P<on>켜)(?:줘|주세요|줘요|줄래|주실래요|주시겠어요|봐|놔))$"
+)
+TV_UNCERTAIN = re.compile(TV + r"(?:를|을|는|은|가|이|에)?(?:좀|바로|지금|그만)*(?:넣어줘|놓고줘)$")
+PHONE = re.compile(
+    r"(?:전화|통화)(?:를|을|는)?(?:좀|지금|바로)*"
+    r"(?:(?:걸어|넣어|해)(?:줘|주세요|줘요|줄래|주실래요|주시겠어요|주시오|봐)?|부탁해|하자)$"
+)
+FAMILY_TERMS = r"(아드님|따님|아들|딸|아내|남편|어머니|아버지|엄마|아빠|손주)"
+FAMILY = re.compile(FAMILY_TERMS + r"(?:에게|한테|께)")
+FAMILY_ANSWER = re.compile(FAMILY_TERMS + r"(?:에게|한테|께)?(?:이?요)?")
+FAMILY_NAME = {"아들": "아드님", "딸": "따님", "엄마": "어머님", "아빠": "아버님"}
+NEGATIVE = re.compile(r"지(?:는|도)?마|지말아|하지않|말라고|취소|안할래")
+MEDICINE_REQUEST = re.compile(r"알림|알람|알려(?:줘|주세요|줘요|줄래|주렴|주시오|다오)")
+MEDICINE_UNCLEAR = re.compile(r"양(?:을|은|이)?먹|약목")
+MEDICINE_QUESTION = re.compile(
+    r"(?:이(?:아들|야들|안을|여덩|어금)|양)(?:은|이|을)?(?:먹으면|먹어도)"
+    r".*(?:어디가좋|어디에좋|효과)"
+)
+TIME_ANSWER = re.compile(
+    r"(?:그럼)?(?:(?:" + CLOCK_TIME.pattern + r")|정오|자정)"
+    r"(?:에|으로|로)?(?:요|해줘|해주세요)?"
+)
+YES = {"네", "예", "응", "맞아", "맞아요", "그래", "그래요", "해주세요", "해줘"}
+NO = {"아니", "아니요", "그만", "취소", "하지마", "됐어", "됐어요"}
+UNCONNECTED = {
+    "tv": "TV 전원 제어는 아직 연결되지 않았어요.",
+    "contact": "전화 연결 기능은 아직 준비 중이에요.",
+    "reminder": "약 알림을 예약하는 기능은 아직 준비 중이에요.",
+}
+
+
+def normalize(text):
+    return compact(unicodedata.normalize("NFKC", text).strip().casefold())
+
+
+@dataclass(frozen=True)
+class Reply:
+    text: str
+    next_step: Optional[str] = None
+    recurrence: str = ""
+
+
+def television_request(line):
+    match = TV_POWER.search(line)
+    if match:
+        return "끔" if match["off"] else "켬"
+    return None
+
+
+def family_recipient(line):
+    match = FAMILY.search(line)
+    if not match:
+        return None
+    person = match[1]
+    return FAMILY_NAME.get(person, person)
+
+
+def medicine_mentioned(line):
+    return bool(MEDICATION_TERM.search(line))
+
+
+def reminder_reply(line, recurrence):
+    when, question = medication_time(line)
+    if question:
+        return Reply(question, "reminder_time", recurrence)
+    return Reply(f"{recurrence}{when}에 약 알림을 원하세요?", "reminder")
+
+
+def follow_up(line, previous):
+    if line in NO:
+        return Reply("네, 요청은 취소할게요.")
+    step = previous.next_step
+    if step in UNCONNECTED and line in YES:
+        return Reply(UNCONNECTED[step])
+    if step == "reminder_time" and TIME_ANSWER.fullmatch(line):
+        return reminder_reply(line, previous.recurrence)
+    if step == "contact_recipient":
+        person = FAMILY_ANSWER.fullmatch(line)
+        if person:
+            name = FAMILY_NAME.get(person[1], person[1])
+            return Reply(f"{name}께 전화할까요?", "contact")
+    return None
+
+
+def choose_reply(text, retry):
+    """Use a hint only for a recognizable request with a missing or unclear part."""
+    line = normalize(text)
+    decision, message = classify(text)
+
+    # Opposite actions in one turn must not be inferred from its last clause.
+    if NEGATIVE.search(line):
+        if re.search(TV, line) and re.search(r"끄|꺼|켜", line):
+            return Reply("네, TV 전원은 그대로 둘게요.")
+        if PHONE.search(line) or re.search(r"(?:전화|통화).{0,5}(?:지마|취소)", line):
+            return Reply("네, 전화를 걸지 않을게요.")
+        if medicine_mentioned(line) and MEDICINE_REQUEST.search(line):
+            return Reply("네, 새 약 알림을 설정하지 않을게요.")
+        return None
+
+    power = television_request(line)
+    if power or decision in ("tv_off_request", "tv_on_request"):
+        return Reply(UNCONNECTED["tv"])
+    if decision == "confirm" and message.startswith("TV를"):
+        return Reply(message, "tv")
+    if TV_UNCERTAIN.search(line):
+        power = television_request(normalize(retry(TV_HINT)))
+        if power:
+            return Reply("TV를 끌까요?" if power == "끔" else "TV를 켤까요?", "tv")
+        return Reply("TV를 켜거나 끄는 요청인지 한 번 더 말씀해 주세요.")
+
+    if PHONE.search(line):
+        recipient = family_recipient(line)
+        if not recipient:
+            candidate = normalize(retry(CONTACT_HINT))
+            if PHONE.search(candidate) and not NEGATIVE.search(candidate):
+                recipient = family_recipient(candidate)
+        if recipient:
+            return Reply(f"{recipient}께 전화할까요?", "contact")
+        return Reply("누구에게 전화할까요?", "contact_recipient")
+
+    if MEDICINE_REQUEST.search(line) and (medicine_mentioned(line) or MEDICINE_UNCLEAR.search(line)):
+        if REMINDER_BLOCK.search(line):
+            return Reply("네, 새 약 알림을 설정하지 않을게요.")
+        candidate = line
+        if not medicine_mentioned(line):
+            candidate = normalize(retry(MEDICATION_REMINDER_HINT))
+            if not (medicine_mentioned(candidate) and MEDICINE_REQUEST.search(candidate)):
+                return Reply("어떤 알림을 말씀하시는지 다시 알려 주세요.")
+            if REMINDER_BLOCK.search(candidate) or NEGATIVE.search(candidate):
+                return Reply("약 알림을 원하시면 내용을 한 번 더 말씀해 주세요.")
+        day = "매일 " if "매일" in candidate else ("내일 " if "내일" in candidate else "")
+        return reminder_reply(candidate, day)
+
+    if not medicine_mentioned(line) and MEDICINE_QUESTION.search(line):
+        candidate = normalize(retry(MEDICATION_HINT))
+        if medicine_mentioned(candidate):
+            return Reply("어떤 약을 말씀하시는지 약 이름을 다시 알려 주세요.")
+    return None
+
+
+class WhisperEngine:
+    def __init__(self, model):
+        try:
+            from faster_whisper import WhisperModel
+        except ImportError as error:
+            raise SystemExit("Orin pyvenv에 faster-whisper가 필요합니다.") from error
+        self.model = WhisperModel(model, device="cpu", compute_type="int8")
+
+    def transcribe(self, audio, hint=None):
+        started = time.monotonic()
+        segments, _ = self.model.transcribe(
+            audio, language="ko", task="transcribe", beam_size=1,
+            temperature=0.0, condition_on_previous_text=False,
+            without_timestamps=True, vad_filter=False, initial_prompt=hint,
+        )
+        text = " ".join(segment.text.strip() for segment in segments).strip()
+        stage = "문맥 재인식" if hint else "기본 인식"
+        print(f"  [Whisper {stage} {time.monotonic() - started:.2f}s] {text}", flush=True)
+        return text
+
+
+def install_whisper(runtime, engine, audio_only=False):
+    """Connect to the existing recorder and reply hook in the current robot app."""
+    recorder = runtime.Listener
+    original_make_line = runtime.make_line
+    if not all(callable(getattr(recorder, method, None)) for method in (
+        "_start_recorder", "_record_utterance", "_stop_recorder",
+    )):
+        raise RuntimeError("현재 로봇 Listener의 녹음 API가 Whisper 실행본과 맞지 않습니다.")
+    handled_turn = None
+    pending = None
+
+    def emergency_text(text):
+        past = getattr(runtime, "EMERG_PAST", None)
+        return not (past and past.search(text)) and any(
+            rule[2].search(text) for rule in getattr(runtime, "EMERGENCY", ())
+        )
+
+    def transcribe_turn(audio):
+        nonlocal handled_turn
+        handled_turn = None
+        if audio is None:
+            return ""
+        text = engine.transcribe(audio)
+        if text and not emergency_text(text):
+            handled_turn = (text, choose_reply(text, lambda hint: engine.transcribe(audio, hint)))
+        return text
+
+    def default_line(kind, st, text, image, history, opener):
+        line = original_make_line(kind, st, text, image, history, opener=opener)
+        if audio_only and kind == "reply" and runtime.REPLY_MODE == "slm":
+            # The original entry point selects a template when a camera frame is absent.
+            return runtime.slm_line(kind, st, text, history, line)
+        return line
+
+    class WhisperListener(recorder):
+        def __init__(self, mode):
+            if mode not in ("mic", "keyboard"):
+                raise ValueError(f"LISTEN_MODE 값 확인: {mode}")
+            super().__init__("keyboard")
+            self.mode = mode
+
+        def listen(self):
+            nonlocal handled_turn
+            handled_turn = None
+            if self.mode == "keyboard":
+                text = super().listen()
+                if text and not emergency_text(text):
+                    handled_turn = (text, choose_reply(text, lambda _: ""))
+                return text
+
+            self._start_recorder()
+            try:
+                audio = self._record_utterance()
+            finally:
+                self._stop_recorder()
+            return transcribe_turn(audio)
+
+    def make_line(kind, st, text, image, history, opener=None):
+        nonlocal handled_turn, pending
+        if kind != "reply":
+            return default_line(kind, st, text, image, history, opener)
+        turn, handled_turn = handled_turn, None
+        if emergency_text(text):
+            pending = None
+            return default_line(kind, st, text, image, history, opener)
+
+        owner = getattr(runtime, "current_user_id", lambda _: None)(st)
+        previous, pending = pending, None
+        reply = None
+        if previous and previous[0] == owner and time.monotonic() <= previous[1]:
+            reply = follow_up(normalize(text), previous[2])
+
+        if reply is None and turn and turn[0] == text:
+            reply = turn[1]
+        if reply:
+            if reply.next_step:
+                pending = (owner, time.monotonic() + 20, reply)
+            return reply.text
+        return default_line(kind, st, text, image, history, opener)
+
+    runtime.Listener = WhisperListener
+    runtime.make_line = make_line
+    return transcribe_turn
+
+
+def run_wav(runtime, transcribe_turn, wav):
+    from faster_whisper.audio import decode_audio
+
+    if runtime.TTS_MODE == "print":
+        raise SystemExit("스피커를 시험하려면 기존 로봇의 TTS_MODE에 음성 출력 방식이 필요합니다.")
+    audio = decode_audio(str(wav), sampling_rate=16000)
+    if not audio.size:
+        raise SystemExit("WAV에 읽을 음성이 없습니다.")
+
+    speaker = runtime.Speaker(runtime.TTS_MODE)
+    print(f"[WAV 시험] {wav.name}", flush=True)
+    text = transcribe_turn(audio)
+    if not text:
+        raise SystemExit("말을 인식하지 못했습니다.")
+    reply = runtime.make_line("reply", None, text, None, [])
+    speaker.say(reply)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Whisper로 감정 돌봄 로봇을 실행합니다.")
+    parser.add_argument("--model", default="small", help="Whisper 모델 이름 또는 로컬 모델 폴더")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true", help="카메라 없이 Whisper와 로봇 파일 읽기 확인")
+    mode.add_argument("--wav", type=Path, help="WAV 한 개를 받아쓰고 스피커로 한 번 대답")
+    args = parser.parse_args()
+    if args.wav and (args.wav.suffix.lower() != ".wav" or not args.wav.is_file()):
+        parser.error(f"WAV 파일을 확인해 주세요: {args.wav}")
+    runtime = importlib.import_module("robot_runtime")
+    print(f"[Whisper] {args.model} 모델 로딩 중...", flush=True)
+    load_started = time.monotonic()
+    engine = WhisperEngine(args.model)
+    print(f"[Whisper] 모델 로딩 완료 ({time.monotonic() - load_started:.2f}s)", flush=True)
+    transcribe_turn = install_whisper(runtime, engine, audio_only=args.wav is not None)
+    if args.check:
+        print(f"Whisper {args.model} / CPU INT8 준비 완료")
+        return
+    if args.wav:
+        run_wav(runtime, transcribe_turn, args.wav)
+        return
+    print(f"STT: Whisper {args.model} / CPU INT8")
+    runtime.main()
+
+
+if __name__ == "__main__":
+    main()
+

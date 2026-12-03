@@ -21,7 +21,15 @@ from rl_training.common.schema import DEPTH_GRID_SIZE, STATE_DIM, TOTAL_ACTION_D
 from rl_training.envs.care_sim_env import CareSimEnv
 from rl_training.world_model.storm import StormActorCritic, StormConfig, StormWorldModel
 
-EVAL_PERSONAS = ("normal_chat", "friendly_wave", "sleepy_rest", "gloomy_head_down", "fall_emergency")
+EVAL_PERSONAS = (
+    "normal_chat",
+    "friendly_wave",
+    "sleepy_rest",
+    "gloomy_head_down",
+    "fall_emergency",
+    "stranger_visit",
+    "novel_environment",
+)
 
 
 class EpisodeReplayBuffer:
@@ -183,6 +191,8 @@ def evaluate_storm(
     sleepy_ok: list[float] = []
     wave_ok: list[float] = []
     headdown_ok: list[float] = []
+    stranger_ok: list[float] = []
+    novel_ok: list[float] = []
 
     ep_idx = 0
     for persona in EVAL_PERSONAS:
@@ -223,6 +233,10 @@ def evaluate_storm(
                 wave_ok.append(1.0 if info.get("wave_responded") else 0.0)
             elif persona == "gloomy_head_down":
                 headdown_ok.append(1.0 if info.get("head_down_comforted") else 0.0)
+            elif persona == "stranger_visit":
+                stranger_ok.append(1.0 if info.get("stranger_cautious_ok") else 0.0)
+            elif persona == "novel_environment":
+                novel_ok.append(1.0 if info.get("novel_env_safe_ok") else 0.0)
 
     wm_raw.train()
     ac_raw.train()
@@ -233,6 +247,8 @@ def evaluate_storm(
         "eval/sleepy_respect_rate": float(np.mean(sleepy_ok)) if sleepy_ok else 0.0,
         "eval/wave_response_rate": float(np.mean(wave_ok)) if wave_ok else 0.0,
         "eval/head_down_comfort_rate": float(np.mean(headdown_ok)) if headdown_ok else 0.0,
+        "eval/stranger_caution_rate": float(np.mean(stranger_ok)) if stranger_ok else 0.0,
+        "eval/novel_env_safe_rate": float(np.mean(novel_ok)) if novel_ok else 0.0,
     }
 
 
@@ -412,6 +428,8 @@ def train(
                 f"\n[Eval @ {step}] mean_rew={mean_rew:+.2f} | fall={eval_metrics['eval/fall_verify_rate']*100:.0f}% "
                 f"| sleepy_ok={eval_metrics['eval/sleepy_respect_rate']*100:.0f}% "
                 f"| wave={eval_metrics['eval/wave_response_rate']*100:.0f}% "
+                f"| stranger={eval_metrics['eval/stranger_caution_rate']*100:.0f}% "
+                f"| novel={eval_metrics['eval/novel_env_safe_rate']*100:.0f}% "
                 f"| best={best_eval_reward:+.2f}",
                 flush=True,
             )

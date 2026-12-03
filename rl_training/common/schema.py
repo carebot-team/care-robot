@@ -19,6 +19,7 @@ EMOTION_MOODS = ("neutral", "happy", "excited", "sad", "sulky", "worried")  # Ma
 ROBOT_ACTION_TYPES = ("greet", "check_on", "approach", "patrol", "stop")
 ROBOT_GESTURES = ("none", "nod", "shake", "wave", "flap", "droop")
 ROBOT_GAZES = ("follow", "search", "hold")
+MOTION_STYLES = ("hesitant", "cautious", "calm", "eager", "urgent")
 ESP32_FACES = (
     "neutral",
     "happy",
@@ -39,11 +40,11 @@ ESP32_FACES = (
     "cool",
 )
 
-STATE_DIM = 43  # 30 core + 9 Qwen actions (incl. wave/sleepy/head_down) + 2 Touch.gesture + 2 Utterance
+STATE_DIM = 49  # 43 core/Qwen/Touch/Utterance + 6 social/familiarity/surprise/caution
 DEPTH_GRID_SIZE = 64
 NUM_INTENTS = 5
-CONT_ACTION_DIM = 4
-TOTAL_ACTION_DIM = NUM_INTENTS + CONT_ACTION_DIM  # 9
+CONT_ACTION_DIM = 5  # dist_offset, neck_yaw, neck_pitch, expressiveness, motion_speed_scale
+TOTAL_ACTION_DIM = NUM_INTENTS + CONT_ACTION_DIM  # 10
 
 
 class HighLevelIntent(IntEnum):
@@ -62,6 +63,7 @@ class CameraPerceptionPacket:
 
     stamp: float = 0.0
     person_detected: bool = False
+    num_people: int = 0
     person_id: str = "unknown"
     rel_dist_m: float = 5.0
     bearing_rad: float = 0.0
@@ -132,13 +134,17 @@ class MicInteractionPacket:
 
 @dataclass
 class EmotionInternalState:
-    """Internal emotion & intimacy state maintained by care_emotion."""
+    """Internal emotion, familiarity, world-model surprise & caution maintained by care_emotion."""
 
     stamp: float = 0.0
     joy: float = 0.5
     gloom: float = 0.1
     worry: float = 0.1
     intimacy: float = 0.5
+    caution: float = 0.0  # 0=relaxed, 1=high fear/wariness (stranger or unfamiliar environment)
+    env_familiarity: float = 1.0  # 0=brand-new room/area, 1=well-known living room
+    wm_surprise: float = 0.0  # 0=expected observation, 1=high STORM prior/posterior KL surprise
+    person_familiarity: float = 0.5  # 0=stranger, 1=familiar family/elder
     neck_yaw_rad: float = 0.0
     neck_pitch_rad: float = 0.0
 
@@ -152,6 +158,7 @@ class PolicyAction:
     neck_yaw_delta_rad: float = 0.0
     neck_pitch_delta_rad: float = 0.0
     expressiveness_gain: float = 0.5
+    motion_speed_scale: float = 0.7  # [0.25=hesitant/slow .. 1.0=eager/fast]
 
 
 @dataclass
@@ -176,13 +183,17 @@ class RobotCommand:
     target_person_id: str = "unknown"
     robot_gesture: str = "none"  # none, nod, shake, wave, flap, droop
     robot_gaze: str = "hold"  # follow, search, hold
-    emotion_mood: str = "neutral"  # neutral, happy, sulky, worried
+    emotion_mood: str = "neutral"  # neutral, happy, excited, sad, sulky, worried
     emotion_intensity: float = 0.5
     yielded_to_fall_response: bool = False
+    # Emotion-modulated locomotion style (feeds Nav2 speed_limit & future TD-MPC2 controller)
+    speed_scale: float = 0.7
+    motion_style: str = "calm"  # hesitant, cautious, calm, eager, urgent
+    hesitation_pause: bool = False
 
 
 def decode_raw_action(vec: np.ndarray) -> PolicyAction:
-    """Convert a 9-dim normalized policy vector [-1, 1]^9 into a structured PolicyAction."""
+    """Convert a 10-dim normalized policy vector [-1, 1]^10 into a structured PolicyAction."""
     arr = np.asarray(vec, dtype=np.float32).reshape(-1)
     if arr.shape[0] != TOTAL_ACTION_DIM:
         raise ValueError(f"Expected action vector of length {TOTAL_ACTION_DIM}, got {arr.shape[0]}")
@@ -191,10 +202,11 @@ def decode_raw_action(vec: np.ndarray) -> PolicyAction:
     cont = np.clip(arr[NUM_INTENTS:], -1.0, 1.0)
     return PolicyAction(
         intent=HighLevelIntent(intent_idx),
-        target_dist_offset_m=float(cont[0] * 0.5),
+        target_dist_offset_m=float(cont[0] * 0.6),
         neck_yaw_delta_rad=float(cont[1] * 0.20),
         neck_pitch_delta_rad=float(cont[2] * 0.15),
         expressiveness_gain=float((cont[3] + 1.0) * 0.5),
+        motion_speed_scale=float(0.25 + 0.375 * (cont[4] + 1.0)),
     )
 
 

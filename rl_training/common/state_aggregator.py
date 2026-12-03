@@ -1,4 +1,4 @@
-"""Non-blocking Fixed-Tick Whiteboard state aggregator (40D care_interfaces v1 aligned)."""
+"""Non-blocking Fixed-Tick Whiteboard state aggregator (49D care_interfaces v1 aligned)."""
 
 from __future__ import annotations
 
@@ -20,14 +20,16 @@ from rl_training.common.schema import (
 
 
 class StateAggregator:
-    """Collects asynchronous multi-rate updates and builds fixed 10 Hz 40D tensors.
+    """Collects asynchronous multi-rate updates and builds fixed 10 Hz 49D tensors.
 
-    Directly ingests Qwen Person.action, HSEmotion valence, YOLO fall level,
-    STM32/ESP32 Touch.gesture & BodyEvent, and Whisper/Kanana InteractionState &
-    Utterance without blocking on any sensor stream.
+    Directly ingests Qwen Person.action & /perception/scene_context, HSEmotion valence,
+    YOLO fall level, STM32/ESP32 Touch.gesture & BodyEvent, Whisper/Kanana state,
+    per-person intimacy/familiarity memory, spatial room familiarity, and online
+    STORM world-model prediction surprise (KL).
     """
 
     UTTERANCE_DECAY_SEC = 15.0
+    SPATIAL_CELL_M = 0.50
 
     def __init__(self) -> None:
         self.camera = CameraPerceptionPacket()
@@ -37,8 +39,10 @@ class StateAggregator:
         self.mic = MicInteractionPacket()
         self.emotion = EmotionInternalState()
         self._has_camera = False
+        self.person_memory: dict[str, dict[str, float]] = {}
+        self.spatial_visits: dict[tuple[int, int], float] = {}
 
-    def reset(self, now_sec: float = 0.0) -> None:
+    def reset(self, now_sec: float = 0.0, clear_memory: bool = True) -> None:
         """Reset all whiteboard slots to safe defaults."""
         self.camera = CameraPerceptionPacket(stamp=now_sec)
         self.stm32 = Stm32BodyPacket(stamp=now_sec)
@@ -47,6 +51,62 @@ class StateAggregator:
         self.mic = MicInteractionPacket(stamp=now_sec)
         self.emotion = EmotionInternalState(stamp=now_sec)
         self._has_camera = False
+        if clear_memory:
+            self.person_memory.clear()
+            self.spatial_visits.clear()
+
+    def seed_familiar_room(self, half_extent: float = 3.0, visit_sec: float = 10.0) -> None:
+        """Mark a known home living-room footprint as familiar (env_familiarity ~ 1.0)."""
+        n = int(math.ceil(half_extent / self.SPATIAL_CELL_M))
+        for ix in range(-n, n + 1):
+            for iy in range(-n, n + 1):
+                self.spatial_visits[(ix, iy)] = visit_sec
+        self.emotion.env_familiarity = 1.0
+
+    def record_spatial_pose(self, x: float, y: float, dt: float = 0.1) -> float:
+        """Accumulate residence time at 0.5m cell and return local env_familiarity in [0, 1]."""
+        cell = (int(round(x / self.SPATIAL_CELL_M)), int(round(y / self.SPATIAL_CELL_M)))
+        visits = self.spatial_visits.get(cell, 0.0) + max(0.0, dt)
+        self.spatial_visits[cell] = visits
+        # Also softly read immediate 4-neighbors so moving within a visited room feels continuous
+        nbr_vals = [
+            self.spatial_visits.get((cell[0] + dx, cell[1] + dy), 0.0)
+            for dx, dy in ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1))
+        ]
+        fam = float(np.clip((visits * 0.6 + float(np.mean(nbr_vals)) * 0.4) / 4.0, 0.0, 1.0))
+        self.emotion.env_familiarity = fam
+        return fam
+
+    def get_person_memory(self, person_id: str, face_match_conf: float = 1.0) -> tuple[float, float]:
+        """Return (intimacy, familiarity) for `person_id`; strangers stay low until learned."""
+        if not person_id or person_id == "unknown" or face_match_conf < 0.45:
+            return 0.15, 0.0
+        entry = self.person_memory.get(person_id)
+        if entry is None:
+            entry = {"intimacy": 0.55, "familiarity": 0.70}
+            self.person_memory[person_id] = entry
+        return entry["intimacy"], entry["familiarity"]
+
+    def update_person_memory(
+        self,
+        person_id: str,
+        intimacy_delta: float = 0.0,
+        familiarity_delta: float = 0.0,
+    ) -> tuple[float, float]:
+        """Update and return per-person (intimacy, familiarity) memory."""
+        if not person_id or person_id == "unknown":
+            return 0.15, 0.0
+        intimacy, familiarity = self.get_person_memory(person_id)
+        intimacy = float(np.clip(intimacy + intimacy_delta, 0.0, 1.0))
+        familiarity = float(np.clip(familiarity + familiarity_delta, 0.0, 1.0))
+        self.person_memory[person_id] = {"intimacy": intimacy, "familiarity": familiarity}
+        return intimacy, familiarity
+
+    def update_wm_surprise(self, raw_surprise: float, alpha: float = 0.30) -> float:
+        """Exponentially smooth online STORM world-model KL surprise into [0, 1]."""
+        clipped = float(np.clip(raw_surprise, 0.0, 1.0))
+        self.emotion.wm_surprise = float(np.clip((1.0 - alpha) * self.emotion.wm_surprise + alpha * clipped, 0.0, 1.0))
+        return self.emotion.wm_surprise
 
     def update_camera(self, pkt: CameraPerceptionPacket) -> None:
         grid = np.asarray(pkt.depth_grid, dtype=np.float32)
@@ -86,7 +146,7 @@ class StateAggregator:
         self.emotion = pkt
 
     def build_observation(self, now_sec: float) -> tuple[np.ndarray, np.ndarray]:
-        """Snapshot the whiteboard at `now_sec` into (state_vec[40], depth_grid[1,64,64])."""
+        """Snapshot the whiteboard at `now_sec` into (state_vec[49], depth_grid[1,64,64])."""
         cam_age = max(0.0, now_sec - self.camera.stamp) if self._has_camera else 10.0
         cam_age_norm = float(np.clip(cam_age / 10.0, 0.0, 1.0))
 
@@ -120,6 +180,22 @@ class StateAggregator:
         is_busy_listen = (
             1.0
             if (self.mic.is_listening or self.mic.interaction_state in ("listening", "thinking"))
+            else 0.0
+        )
+
+        # Social context, stranger status, environmental familiarity & caution
+        num_people = (
+            self.camera.num_people
+            if self.camera.num_people > 0
+            else (1 if self.camera.person_detected else 0)
+        )
+        num_people_norm = float(np.clip(num_people / 4.0, 0.0, 1.0))
+        is_stranger = (
+            1.0
+            if (
+                self.camera.person_detected
+                and (self.camera.person_id == "unknown" or self.camera.face_match_conf < 0.45)
+            )
             else 0.0
         )
 
@@ -160,14 +236,21 @@ class StateAggregator:
                 float(np.clip(self.emotion.gloom, 0.0, 1.0)),
                 float(np.clip(self.emotion.worry, 0.0, 1.0)),
                 float(np.clip(self.emotion.intimacy, 0.0, 1.0)),
-                # [30..35] Qwen Person.action one-hot (smile, cover_face, hug, clap, none, other)
+                # [30..38] Qwen Person.action + /perception/scene_context 9-dim one-hot
                 *qwen_onehot,
-                # [36..37] Touch.gesture features
+                # [39..40] Touch.gesture features
                 is_stroke,
                 is_tap_or_hold,
-                # [38..39] /interaction/heard utterance context
+                # [41..42] /interaction/heard utterance context
                 utt_pos,
                 utt_neg,
+                # [43..48] Social context, environmental familiarity, WM surprise & caution
+                num_people_norm,
+                is_stranger,
+                float(np.clip(self.emotion.env_familiarity, 0.0, 1.0)),
+                float(np.clip(self.emotion.wm_surprise, 0.0, 1.0)),
+                float(np.clip(self.emotion.caution, 0.0, 1.0)),
+                float(np.clip(self.emotion.person_familiarity, 0.0, 1.0)),
             ],
             dtype=np.float32,
         )

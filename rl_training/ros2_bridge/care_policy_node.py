@@ -62,13 +62,25 @@ try:  # Guard ROS 2 & care_interfaces imports so Windows unit tests run cleanly
         Utterance,
     )
     from geometry_msgs.msg import PointStamped
+    from nav_msgs.msg import Odometry
     from rclpy.node import Node
     from rclpy.qos import DurabilityPolicy, QoSProfile
     from std_msgs.msg import String
 
+    try:
+        from nav2_msgs.msg import SpeedLimit
+
+        HAS_NAV2_SPEED_LIMIT = True
+    except ImportError:
+        SpeedLimit = None  # type: ignore[assignment]
+        HAS_NAV2_SPEED_LIMIT = False
+
     HAS_ROS2 = True
 except ImportError:  # pragma: no cover - Windows host without rclpy
     HAS_ROS2 = False
+    HAS_NAV2_SPEED_LIMIT = False
+    Odometry = None  # type: ignore[assignment]
+    SpeedLimit = None  # type: ignore[assignment]
     Node = object  # type: ignore[misc, assignment]
 
 
@@ -100,9 +112,17 @@ class PolicyRuntimeAdapter:
         self.context_len = int(hist_shape[1])
         self.d_model = int(hist_shape[2])
         self.use_depth_cnn = "depth_grid" in self.input_names
+        self.has_prior_input = "prev_prior_logits" in self.input_names
+        if self.has_prior_input:
+            p_shape = self.input_names["prev_prior_logits"]
+            self.prev_prior_logits = np.zeros((1, int(p_shape[1]), int(p_shape[2])), dtype=np.float32)
+        else:
+            self.prev_prior_logits = np.zeros((1, 16, 16), dtype=np.float32)
 
         self.prev_action = np.zeros((TOTAL_ACTION_DIM,), dtype=np.float32)
         self.token_history = np.zeros((1, self.context_len, self.d_model), dtype=np.float32)
+        self._tick_count: int = 0
+        self._last_odom_sec: float | None = None
 
         self._prev_obs: np.ndarray | None = None
         self._prev_raw_action: np.ndarray | None = None
@@ -128,6 +148,7 @@ class PolicyRuntimeAdapter:
                 CameraPerceptionPacket(
                     stamp=now_sec,
                     person_detected=False,
+                    num_people=0,
                     person_id="unknown",
                     frame_id=frame_id or prev.frame_id,
                     fall_prob=prev.fall_prob,
@@ -147,6 +168,7 @@ class PolicyRuntimeAdapter:
         px, py, pz = float(primary.get("x", 0.0)), float(primary.get("y", 0.0)), float(primary.get("z", 5.0))
         dist_m, bearing_rad = camera_optical_to_polar(px, py, pz)
         pid = str(primary.get("person_id", "unknown"))
+        conf = float(primary.get("id_confidence", 0.0))
         emo_name = str(primary.get("face_emotion", "unknown"))
         act_name = str(primary.get("action", "none"))
         # Merge recent /perception/scene_context action (wave/sleepy/head_down) if person matches
@@ -165,16 +187,26 @@ class PolicyRuntimeAdapter:
                 else (0.55 if emo_name == "happy" or act_name in ("smile", "hug") else 0.25)
             )
         )
+        # Update per-person intimacy & familiarity memory
+        intimacy, p_fam = self.aggregator.get_person_memory(pid, face_match_conf=conf)
+        if pid != "unknown" and conf >= 0.45:
+            intimacy, p_fam = self.aggregator.update_person_memory(
+                pid, intimacy_delta=0.0, familiarity_delta=0.005
+            )
+        self.aggregator.emotion.intimacy = intimacy
+        self.aggregator.emotion.person_familiarity = p_fam
+
         self.aggregator.update_camera(
             CameraPerceptionPacket(
                 stamp=now_sec,
                 person_detected=True,
+                num_people=len(people),
                 person_id=pid,
                 rel_dist_m=dist_m,
                 bearing_rad=bearing_rad,
                 position_xyz=(px, py, pz),
                 frame_id=frame_id or prev.frame_id,
-                face_match_conf=float(primary.get("id_confidence", 0.0)),
+                face_match_conf=conf,
                 face_emotion=emo_name,
                 qwen_action=act_name,
                 valence=valence,
@@ -228,11 +260,21 @@ class PolicyRuntimeAdapter:
                     is_lifted=prev.is_lifted,
                 )
             )
-        # Gently boost internal joy & intimacy on affectionate touch
+        # Gently boost internal joy & per-person intimacy on affectionate touch; soothe caution
         emo = self.aggregator.emotion
         emo.joy = min(1.0, emo.joy + (0.15 if gesture == "stroke" else 0.08))
-        emo.intimacy = min(1.0, emo.intimacy + (0.04 if gesture == "stroke" else 0.02))
+        delta_int = 0.04 if gesture == "stroke" else 0.02
+        pid = self.aggregator.camera.person_id
+        if pid != "unknown":
+            intimacy, p_fam = self.aggregator.update_person_memory(
+                pid, intimacy_delta=delta_int, familiarity_delta=0.03
+            )
+            emo.intimacy = intimacy
+            emo.person_familiarity = p_fam
+        else:
+            emo.intimacy = min(1.0, emo.intimacy + delta_int)
         emo.gloom = max(0.0, emo.gloom - 0.10)
+        emo.caution = max(0.0, emo.caution - 0.12)
 
     def ingest_body_event(self, now_sec: float, kind: str) -> None:
         prev = self.aggregator.stm32
@@ -297,10 +339,43 @@ class PolicyRuntimeAdapter:
         prev.stamp = now_sec
         prev.nav_state = code
 
+    def ingest_odom_pose(self, now_sec: float, x: float, y: float, lin_vel: float = 0.0, ang_vel: float = 0.0) -> None:
+        """Track robot pose to measure spatial room familiarity (familiar home vs novel place)."""
+        dt = 0.1 if self._last_odom_sec is None else float(np.clip(now_sec - self._last_odom_sec, 0.0, 1.0))
+        self._last_odom_sec = now_sec
+        self.aggregator.record_spatial_pose(x, y, dt=dt)
+        rpi = self.aggregator.rpi
+        rpi.stamp = now_sec
+        rpi.lin_vel_mps = lin_vel
+        rpi.ang_vel_rps = ang_vel
+
+    def _update_caution_dynamics(self, now_sec: float) -> None:
+        """Update internal fear/caution axis from strangers, crowds, novel rooms & WM surprise."""
+        cam = self.aggregator.camera
+        emo = self.aggregator.emotion
+        emo.stamp = now_sec
+        is_stranger = cam.person_detected and (cam.person_id == "unknown" or cam.face_match_conf < 0.45)
+        novelty_drive = 0.55 * (1.0 - emo.env_familiarity) + 0.45 * emo.wm_surprise
+        social_drive = 0.0
+        if is_stranger:
+            social_drive = 0.65 + (0.15 if cam.num_people >= 2 else 0.0)
+            if cam.face_emotion == "angry" or cam.valence < -0.3:
+                social_drive += 0.20
+            elif cam.qwen_action in ("smile", "wave") and cam.valence > 0.2:
+                social_drive -= 0.20
+        elif cam.person_detected and cam.face_emotion == "angry":
+            social_drive = 0.45
+
+        target_caution = float(np.clip(max(novelty_drive, social_drive), 0.0, 1.0))
+        rate = 0.22 if target_caution > emo.caution else 0.06
+        emo.caution = float(np.clip((1.0 - rate) * emo.caution + rate * target_caution, 0.0, 1.0))
+
     def step(self, now_sec: float) -> RobotCommand:
         """Run one 10 Hz whiteboard snapshot -> ONNX inference -> SafetyShield cycle."""
-        # Keep since_last_chat_min fresh continuously
+        self._tick_count += 1
+        # Keep since_last_chat_min & caution dynamics fresh continuously
         self.aggregator.mic.since_last_chat_min = max(0.0, (now_sec - self._last_chat_time_sec) / 60.0)
+        self._update_caution_dynamics(now_sec)
         state_vec, depth_grid = self.aggregator.build_observation(now_sec)
 
         feed: dict[str, np.ndarray] = {
@@ -308,12 +383,19 @@ class PolicyRuntimeAdapter:
             "prev_action": self.prev_action[None, :],
             "token_history": self.token_history,
         }
+        if self.has_prior_input:
+            feed["prev_prior_logits"] = self.prev_prior_logits
         if self.use_depth_cnn:
             feed["depth_grid"] = depth_grid[None, :, :, :]
 
-        raw_action_batch, next_hist = self.session.run(None, feed)
-        raw_action = np.asarray(raw_action_batch[0], dtype=np.float32)
-        self.token_history = np.asarray(next_hist, dtype=np.float32)
+        outputs = self.session.run(None, feed)
+        raw_action = np.asarray(outputs[0][0], dtype=np.float32)
+        self.token_history = np.asarray(outputs[1], dtype=np.float32)
+        if len(outputs) >= 4:
+            self.prev_prior_logits = np.asarray(outputs[2], dtype=np.float32)
+            raw_surprise = float(np.asarray(outputs[3]).reshape(-1)[0])
+            if self._tick_count >= 2:
+                self.aggregator.update_wm_surprise(raw_surprise)
         self.prev_action = raw_action
 
         policy_action = decode_raw_action(raw_action)
@@ -401,6 +483,7 @@ class CarePolicyNode(Node):  # pragma: no cover - requires ROS 2 Jazzy + care_in
         self.create_subscription(Touch, "/hardware/touch", self._on_touch, 10)
         self.create_subscription(BodyEvent, "/hardware/body", self._on_body, 10)
         self.create_subscription(NavigationResult, "/navigation/result", self._on_nav_result, 10)
+        self.create_subscription(Odometry, "/odom", self._on_odom, 10)
         self.create_subscription(InteractionState, "/interaction/state", self._on_interaction, state_qos)
         self.create_subscription(Utterance, "/interaction/heard", self._on_heard, 10)
 
@@ -408,9 +491,13 @@ class CarePolicyNode(Node):  # pragma: no cover - requires ROS 2 Jazzy + care_in
         self.pub_expression = self.create_publisher(Expression, "/robot/expression", state_qos)
         self.pub_action = self.create_publisher(RobotAction, "/emotion/action", 10)
         self.pub_shadow = self.create_publisher(String, "/rl/shadow_decision", 10)
+        self.pub_speed_limit = (
+            self.create_publisher(SpeedLimit, "/speed_limit", 10) if HAS_NAV2_SPEED_LIMIT else None
+        )
 
         self._last_expr_key: tuple[str, str, str, str] | None = None
         self._last_action_type: str = ""
+        self._last_speed_pct: int = -1
         self._last_emotion_pub_sec: float = -10.0
         self._last_emotion_key: tuple[str, str] | None = None
 
@@ -471,10 +558,22 @@ class CarePolicyNode(Node):  # pragma: no cover - requires ROS 2 Jazzy + care_in
     def _on_nav_result(self, msg: Any) -> None:
         self.adapter.ingest_navigation_result(self._now_sec(), result=msg.result)
 
+    def _on_odom(self, msg: Any) -> None:
+        pos = msg.pose.pose.position
+        tw = msg.twist.twist
+        self.adapter.ingest_odom_pose(
+            self._now_sec(),
+            x=float(pos.x),
+            y=float(pos.y),
+            lin_vel=float(tw.linear.x),
+            ang_vel=float(tw.angular.z),
+        )
+
     def _on_tick(self) -> None:
         now_sec = self._now_sec()
         stamp = self.get_clock().now().to_msg()
         cmd = self.adapter.step(now_sec)
+        emo = self.adapter.aggregator.emotion
 
         shadow = String()
         shadow.data = json.dumps(
@@ -487,6 +586,12 @@ class CarePolicyNode(Node):  # pragma: no cover - requires ROS 2 Jazzy + care_in
                 "face": cmd.esp32_expression,
                 "gesture": cmd.robot_gesture,
                 "gaze": cmd.robot_gaze,
+                "motion_style": cmd.motion_style,
+                "speed_scale": round(cmd.speed_scale, 2),
+                "hesitation_pause": cmd.hesitation_pause,
+                "caution": round(emo.caution, 3),
+                "env_familiarity": round(emo.env_familiarity, 3),
+                "wm_surprise": round(emo.wm_surprise, 3),
                 "yielded_to_fall_response": cmd.yielded_to_fall_response,
                 "override_reason": cmd.override_reason,
             },
@@ -496,6 +601,17 @@ class CarePolicyNode(Node):  # pragma: no cover - requires ROS 2 Jazzy + care_in
 
         if self.adapter.shadow_mode or cmd.yielded_to_fall_response:
             return
+
+        # 0) Optional Nav2 /speed_limit modulation (percentage of max speed for cautious/eager style)
+        if self.pub_speed_limit is not None:
+            pct = int(round(np.clip(cmd.speed_scale * 100.0, 20.0, 100.0)))
+            if abs(pct - self._last_speed_pct) >= 10:
+                sl = SpeedLimit()
+                sl.header.stamp = stamp
+                sl.percentage = True
+                sl.speed_limit = float(pct)
+                self.pub_speed_limit.publish(sl)
+                self._last_speed_pct = pct
 
         # 1) /emotion/state: publish on change or at 1 Hz (architecture.md 4.2)
         emo_key = (cmd.emotion_mood, cmd.target_person_id)

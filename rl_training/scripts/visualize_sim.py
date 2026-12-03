@@ -109,11 +109,13 @@ class SimSession:
             dist_off = 0.0
             yaw_delta = float(np.clip((bearing - neck_yaw) * 3.0, -1.0, 1.0))
 
+        caution = float(obs[47]) if obs.shape[0] > 47 else 0.0
         act[int(intent)] = 1.0
-        act[NUM_INTENTS + 0] = dist_off
+        act[NUM_INTENTS + 0] = 0.8 if caution >= 0.55 else dist_off
         act[NUM_INTENTS + 1] = yaw_delta
         act[NUM_INTENTS + 2] = 0.0
         act[NUM_INTENTS + 3] = 0.5
+        act[NUM_INTENTS + 4] = -0.75 if caution >= 0.55 else 0.5
         return act
 
     def _select_action(self) -> np.ndarray:

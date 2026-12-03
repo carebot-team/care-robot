@@ -382,8 +382,10 @@ class GazeboCareEnv(gym.Env):
         self.neck_pitch = cmd.neck_pitch_rad
         self.backend.send_neck_yaw(self.neck_yaw)
 
-        # Translate high-level verified intent into differential-drive /cmd_vel
-        if cmd.stop_wheels:
+        # Translate high-level verified intent into differential-drive /cmd_vel (emotion-modulated speed)
+        max_v = self.MAX_LIN_VEL * float(np.clip(cmd.speed_scale, 0.25, 1.0))
+        max_w = self.MAX_ANG_VEL * float(np.clip(0.5 + 0.5 * cmd.speed_scale, 0.4, 1.0))
+        if cmd.stop_wheels or cmd.hesitation_pause:
             lin_x, ang_z = 0.0, 0.0
         elif cmd.intent in (HighLevelIntent.APPROACH_FRONT, HighLevelIntent.CHECK_FALL_AROUND):
             dx = self.elder_x - telem.robot_x
@@ -391,14 +393,14 @@ class GazeboCareEnv(gym.Env):
             dist = math.hypot(dx, dy)
             heading_err = self._wrap_angle(math.atan2(dy, dx) - telem.robot_yaw)
             desired_dist = 1.0 if cmd.intent == HighLevelIntent.CHECK_FALL_AROUND else cmd.target_dist_m
-            lin_x = float(np.clip(0.5 * (dist - desired_dist), -0.05, self.MAX_LIN_VEL)) if abs(heading_err) < 0.7 else 0.0
-            ang_z = float(np.clip(1.6 * heading_err, -self.MAX_ANG_VEL, self.MAX_ANG_VEL))
+            lin_x = float(np.clip(0.5 * (dist - desired_dist), -0.05, max_v)) if abs(heading_err) < 0.7 else 0.0
+            ang_z = float(np.clip(1.6 * heading_err, -max_w, max_w))
         else:
             dx = self.elder_x - telem.robot_x
             dy = self.elder_y - telem.robot_y
             heading_err = self._wrap_angle(math.atan2(dy, dx) - telem.robot_yaw)
             lin_x = 0.0
-            ang_z = float(np.clip(0.8 * heading_err, -0.8, 0.8))
+            ang_z = float(np.clip(0.8 * heading_err, -0.8 * cmd.speed_scale, 0.8 * cmd.speed_scale))
 
         self.backend.send_cmd_vel(lin_x, ang_z)
 

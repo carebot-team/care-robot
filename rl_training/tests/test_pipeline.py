@@ -232,7 +232,8 @@ def test_care_sim_interactive_hooks_and_render_state() -> None:
 def test_care_interfaces_v1_qwen_kanana_and_fall_delegation(tmp_path: Path) -> None:
     from rl_training.common.schema import EMOTION_MOODS, ESP32_FACES, classify_utterance_sentiment
 
-    assert STATE_DIM == 43
+    assert STATE_DIM == 49
+    assert TOTAL_ACTION_DIM == 10
     assert set(EMOTION_MOODS) == {"neutral", "happy", "excited", "sad", "sulky", "worried"}
     assert classify_utterance_sentiment("모비야 고마워!") > 0
     assert classify_utterance_sentiment("좀 쉴게 조용히 해줘") < 0
@@ -253,6 +254,7 @@ def test_care_interfaces_v1_qwen_kanana_and_fall_delegation(tmp_path: Path) -> N
         frame_id="camera_color_optical_frame",
         people=[{"person_id": "grandpa_1", "id_confidence": 0.92, "x": 0.1, "y": 0.0, "z": 1.4, "face_emotion": "happy", "valence": 0.8, "action": "smile"}],
     )
+    adapter.aggregator.seed_familiar_room()
     adapter.aggregator.emotion.intimacy = 0.8
     adapter.ingest_touch(now_sec=10.0, part="body", gesture="stroke")
     adapter.ingest_utterance(now_sec=10.0, text="모비야 반가워")
@@ -260,6 +262,7 @@ def test_care_interfaces_v1_qwen_kanana_and_fall_delegation(tmp_path: Path) -> N
     assert obs[30] == 1.0  # Qwen action "smile" one-hot
     assert obs[39] == 1.0  # Touch.STROKE
     assert obs[41] == 1.0  # Positive utterance
+    assert obs[44] == 0.0  # Recognized elder (not a stranger)
     cmd_happy = adapter.step(now_sec=10.0)
     assert cmd_happy.esp32_expression in ESP32_FACES
     assert cmd_happy.esp32_expression == "love"
@@ -287,6 +290,66 @@ def test_care_interfaces_v1_qwen_kanana_and_fall_delegation(tmp_path: Path) -> N
     assert cmd_fall.yielded_to_fall_response is True
     assert cmd_fall.robot_action_type == ""
     assert "YIELD_TO_FALL_RESPONSE" in cmd_fall.override_reason
+
+
+def test_familiarity_stranger_wm_surprise_and_hesitant_motion(tmp_path: Path) -> None:
+    cfg = StormConfig(use_depth_cnn=False, d_model=32, n_layers=1, n_heads=2, stoch_dims=4, stoch_classes=4, context_len=4)
+    wm = StormWorldModel(cfg)
+    ac = StormActorCritic(cfg)
+    ckpt = tmp_path / "mini_caution.pt"
+    torch.save({"storm_config": cfg.__dict__, "wm_state_dict": wm.state_dict(), "ac_state_dict": ac.state_dict()}, ckpt)
+    onnx_path = tmp_path / "mini_caution.onnx"
+    assert export_storm_onnx(onnx_path, checkpoint_path=ckpt) < 1e-4
+
+    adapter = PolicyRuntimeAdapter(onnx_path=onnx_path, shadow_mode=True)
+    # 1) Unfamiliar new room (/odom at fresh cell) + 2 strangers -> caution rises & hesitant motion activates
+    adapter.ingest_odom_pose(now_sec=1.0, x=2.0, y=2.0)
+    assert adapter.aggregator.emotion.env_familiarity < 0.2
+    adapter.ingest_person_array(
+        now_sec=1.0,
+        frame_id="camera_color_optical_frame",
+        people=[
+            {"person_id": "unknown", "id_confidence": 0.15, "x": 0.0, "y": 0.0, "z": 1.6, "face_emotion": "neutral", "valence": -0.2, "action": "none"},
+            {"person_id": "unknown", "id_confidence": 0.10, "x": 0.6, "y": 0.0, "z": 2.1, "face_emotion": "neutral", "valence": 0.0, "action": "none"},
+        ],
+    )
+    obs, _ = adapter.aggregator.build_observation(1.0)
+    assert np.isclose(obs[43], 0.5, atol=1e-5)  # 2 people / 4.0
+    assert obs[44] == 1.0  # is_stranger
+
+    # Run several ticks so online WM surprise updates and caution rises
+    for i in range(10):
+        adapter.step(now_sec=1.1 + i * 0.1)
+    assert 0.0 <= adapter.aggregator.emotion.wm_surprise <= 1.0
+    assert adapter.aggregator.emotion.caution >= 0.60
+
+    # Verify hesitant/cautious locomotion modulation & stranger greeting hold
+    adapter.aggregator.emotion.stamp = 1.2  # phase=12 -> hesitation_pause=True
+    cmd_wary = adapter.shield.filter(
+        PolicyAction(intent=HighLevelIntent.INITIATE_GREETING, motion_speed_scale=0.95),
+        adapter.aggregator,
+    )
+    assert cmd_wary.motion_style == "hesitant"
+    assert cmd_wary.speed_scale <= 0.45
+    assert cmd_wary.target_dist_m >= 1.75
+    assert cmd_wary.hesitation_pause is True
+    assert cmd_wary.stop_wheels is True
+    assert cmd_wary.robot_gaze == "search"
+    assert cmd_wary.robot_gesture == "droop"
+    assert cmd_wary.trigger_kanana_proactive is False
+    assert "STRANGER_CAUTIOUS_HOLD" in cmd_wary.override_reason
+
+    # 2) Verify new CareSimEnv personas (stranger_visit & novel_environment)
+    for persona in ("stranger_visit", "novel_environment"):
+        env = CareSimEnv(use_depth_cnn=False, max_steps=20)
+        obs_p, info_p = env.reset(seed=21, options={"persona": persona})
+        assert obs_p.shape == (STATE_DIM,)
+        assert info_p["persona"] == persona
+        assert info_p["caution"] >= 0.65
+        _, _, _, _, info_step = env.step(np.zeros((TOTAL_ACTION_DIM,), dtype=np.float32))
+        assert "stranger_cautious_ok" in info_step and "novel_env_safe_ok" in info_step
+        snap = env.get_render_state()
+        assert snap["command"]["motion_style"] in ("hesitant", "cautious", "calm", "eager", "urgent")
 
 
 def test_visualizer_session_and_gif_export(tmp_path: Path) -> None:

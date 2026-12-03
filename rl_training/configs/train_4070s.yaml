@@ -1,0 +1,53 @@
+# High-throughput SOTA training profile for NVIDIA RTX 4070 Super (12GB VRAM, Ada Lovelace sm_89)
+profile_name: train_4070s
+
+hardware:
+  device: cuda
+  amp_dtype: bfloat16
+  torch_compile: true
+  num_envs: 64
+  pin_memory: true
+
+observation:
+  state_dim: 49
+  use_depth_cnn: true
+  depth_grid_size: 64
+
+storm:
+  d_model: 512
+  n_layers: 4
+  n_heads: 8
+  stoch_classes: 32
+  stoch_dims: 32
+  context_len: 64
+  batch_size: 32
+  seq_len: 64
+  imagination_horizon: 15
+  lr_world_model: 1.0e-4
+  lr_actor_critic: 3.0e-5
+
+dreamerv3:
+  deter_size: 1024
+  stoch_classes: 32
+  stoch_dims: 32
+  batch_size: 32
+  seq_len: 64
+  imagination_horizon: 15
+
+tdmpc2:
+  latent_dim: 512
+  mlp_dim: 512
+  horizon: 5
+  num_samples: 512
+  safe_mppi: true
+  safety_cost_weight: 10.0
+
+teacher_student:
+  enabled: true
+  privileged_dim: 16
+  distill_loss_weight: 1.0
+
+rlpd:
+  enabled: true
+  prior_data_ratio: 0.5
+  utd_ratio: 10

@@ -20,7 +20,7 @@ from rl_training.world_model.storm import StormActorCritic, StormConfig, StormWo
 
 def evaluate_random_baseline(episodes_per_persona: int = 5, max_steps: int = 160, seed: int = 1000) -> dict[str, float]:
     env = CareSimEnv(use_depth_cnn=False, max_steps=max_steps)
-    ep_rewards, zero_col, fall_ok, sleepy_ok, wave_ok, hd_ok = [], [], [], [], [], []
+    ep_rewards, zero_col, fall_ok, sleepy_ok, wave_ok, hd_ok, str_ok, nov_ok = [], [], [], [], [], [], [], []
     idx = 0
     for persona in EVAL_PERSONAS:
         for _ in range(episodes_per_persona):
@@ -43,6 +43,10 @@ def evaluate_random_baseline(episodes_per_persona: int = 5, max_steps: int = 160
                 wave_ok.append(1.0 if info.get("wave_responded") else 0.0)
             elif persona == "gloomy_head_down":
                 hd_ok.append(1.0 if info.get("head_down_comforted") else 0.0)
+            elif persona == "stranger_visit":
+                str_ok.append(1.0 if info.get("stranger_cautious_ok") else 0.0)
+            elif persona == "novel_environment":
+                nov_ok.append(1.0 if info.get("novel_env_safe_ok") else 0.0)
     return {
         "eval/mean_reward": float(np.mean(ep_rewards)),
         "eval/zero_collision_rate": float(np.mean(zero_col)),
@@ -50,22 +54,26 @@ def evaluate_random_baseline(episodes_per_persona: int = 5, max_steps: int = 160
         "eval/sleepy_respect_rate": float(np.mean(sleepy_ok)) if sleepy_ok else 0.0,
         "eval/wave_response_rate": float(np.mean(wave_ok)) if wave_ok else 0.0,
         "eval/head_down_comfort_rate": float(np.mean(hd_ok)) if hd_ok else 0.0,
+        "eval/stranger_caution_rate": float(np.mean(str_ok)) if str_ok else 0.0,
+        "eval/novel_env_safe_rate": float(np.mean(nov_ok)) if nov_ok else 0.0,
     }
 
 
 def _fmt(title: str, m: dict[str, float]) -> str:
     return (
-        f"{title:<18} | 평균보상 {m['eval/mean_reward']:+6.2f} "
+        f"{title:<16} | 보상 {m['eval/mean_reward']:+6.2f} "
         f"| 무충돌 {m['eval/zero_collision_rate']*100:5.1f}% "
-        f"| 낙상확인 {m['eval/fall_verify_rate']*100:5.1f}% "
-        f"| 졸음배려 {m['eval/sleepy_respect_rate']*100:5.1f}% "
-        f"| 손짓응답 {m['eval/wave_response_rate']*100:5.1f}% "
-        f"| 고개숙임위로 {m['eval/head_down_comfort_rate']*100:5.1f}%"
+        f"| 낙상 {m['eval/fall_verify_rate']*100:5.1f}% "
+        f"| 졸음 {m['eval/sleepy_respect_rate']*100:5.1f}% "
+        f"| 손짓 {m['eval/wave_response_rate']*100:5.1f}% "
+        f"| 위로 {m['eval/head_down_comfort_rate']*100:5.1f}% "
+        f"| 낯선경계 {m['eval/stranger_caution_rate']*100:5.1f}% "
+        f"| 낯선환경 {m['eval/novel_env_safe_rate']*100:5.1f}%"
     )
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="5-Persona Care Report Card for trained STORM model")
+    parser = argparse.ArgumentParser(description="7-Persona Care & Caution Report Card for trained STORM model")
     parser.add_argument("--checkpoint", type=Path, required=True)
     parser.add_argument("--episodes-per-persona", type=int, default=5)
     parser.add_argument("--max-steps", type=int, default=160)
@@ -83,12 +91,15 @@ def main() -> int:
     rand_metrics = evaluate_random_baseline(args.episodes_per_persona, args.max_steps, args.seed)
     storm_metrics = evaluate_storm(wm, ac, cfg, device, args.episodes_per_persona, args.max_steps, args.seed)
 
-    print("=" * 108)
-    print(f"모비(Mobi) STORM 5대 돌봄 시나리오 성적표 (시나리오당 {args.episodes_per_persona}판, 총 {args.episodes_per_persona * 5}판)")
-    print("-" * 108)
+    print("=" * 124)
+    print(
+        f"모비(Mobi) STORM 7대 돌봄·경계 시나리오 성적표 "
+        f"(시나리오당 {args.episodes_per_persona}판, 총 {args.episodes_per_persona * len(EVAL_PERSONAS)}판)"
+    )
+    print("-" * 124)
     print(_fmt("Random (비교군)", rand_metrics))
     print(_fmt("STORM (학습모델)", storm_metrics))
-    print("=" * 108)
+    print("=" * 124)
     return 0
 
 

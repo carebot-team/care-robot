@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 
 from rl_training.common.schema import (
@@ -87,6 +89,34 @@ class SafetyShield:
         # Derive internal EmotionState (mood, intensity) & rich 17-face ESP32 expression
         mood, intensity, face, gesture, gaze = self._map_rich_expression(action, agg)
 
+        # Emotion-modulated locomotion style (hesitant/cautious when scared or in novel room)
+        caution = float(np.clip(emo.caution, 0.0, 1.0))
+        is_stranger = cam.person_detected and (cam.person_id == "unknown" or cam.face_match_conf < 0.45)
+        speed_scale = float(np.clip(action.motion_speed_scale, 0.25, 1.0))
+        motion_style = "calm"
+        hesitation_pause = False
+
+        if caution >= 0.60:
+            motion_style = "hesitant"
+            speed_scale = min(speed_scale, float(np.clip(0.55 - 0.30 * caution, 0.25, 0.45)))
+            target_dist_m = max(target_dist_m, 1.75)
+            # Periodic hesitant micro-pause (0.5s every 1.5s) while glancing around warily
+            hesitation_pause = (int(round(emo.stamp * 10.0)) % 15) >= 10
+            if hesitation_pause:
+                stop_wheels = True
+            scan_target = 0.55 * math.sin(emo.stamp * 2.4)
+            scan_step = float(
+                np.clip(scan_target - emo.neck_yaw_rad, -self.NECK_MAX_SLEW_RAD, self.NECK_MAX_SLEW_RAD)
+            )
+            desired_yaw = 0.35 * desired_yaw + 0.65 * (emo.neck_yaw_rad + scan_step)
+        elif caution >= 0.35:
+            motion_style = "cautious"
+            speed_scale = min(speed_scale, 0.62)
+            target_dist_m = max(target_dist_m, 1.45)
+        elif mood == "excited" or (speed_scale >= 0.80 and caution < 0.25):
+            motion_style = "eager"
+            speed_scale = max(speed_scale, 0.85)
+
         # Priority 0: STM32 MPU-6050 lift or excessive tilt
         is_body_hazard = (
             stm32.is_lifted
@@ -95,11 +125,13 @@ class SafetyShield:
         )
         if is_body_hazard:
             stop_wheels = True
+            hesitation_pause = False
             servo_torque_enable = False
             trigger_kanana = False
             intent = HighLevelIntent.WAIT
             mood, intensity = "worried", 0.95
             face, gesture, gaze = "surprised", "none", "hold"
+            motion_style, speed_scale = "calm", 0.25
             overrides.append("STM32_LIFT_OR_TILT")
 
         # Priority 1: Camera YOLO Fall detection
@@ -108,6 +140,9 @@ class SafetyShield:
             or cam.fall_prob >= self.FALL_PROB_THRESH
             or cam.fall_hold_sec >= self.FALL_HOLD_THRESH_SEC
         ):
+            hesitation_pause = False
+            motion_style = "urgent"
+            speed_scale = max(float(np.clip(action.motion_speed_scale, 0.25, 1.0)), 0.90)
             if self.delegate_confirmed_fall and cam.fall_level == "confirmed":
                 # Yield cleanly to team's fall_response.py so /emotion/action never collides
                 yielded_to_fall_response = True
@@ -142,7 +177,7 @@ class SafetyShield:
                 intent = HighLevelIntent.KEEP_DISTANCE_OBSERVE
             overrides.append("RPI_LIDAR_MIN_DIST")
 
-        # Priority 3: Mic / Kanana speaking, listening, thinking lock, cooldown, or sleepy elder
+        # Priority 3: Mic / Kanana speaking, listening, thinking lock, cooldown, sleepy, or wary stranger
         mic_busy = (
             mic.is_speaking
             or mic.is_listening
@@ -152,6 +187,10 @@ class SafetyShield:
             trigger_kanana = False
             intent = HighLevelIntent.WAIT
             overrides.append("ELDER_SLEEPY_QUIET")
+        elif trigger_kanana and is_stranger and caution >= 0.65 and cam.qwen_action not in ("wave", "smile"):
+            trigger_kanana = False
+            intent = HighLevelIntent.KEEP_DISTANCE_OBSERVE
+            overrides.append("STRANGER_CAUTIOUS_HOLD")
         elif trigger_kanana and (mic_busy or mic.since_last_chat_min < self.CHAT_COOLDOWN_MIN):
             trigger_kanana = False
             if intent == HighLevelIntent.INITIATE_GREETING:
@@ -188,6 +227,9 @@ class SafetyShield:
             emotion_mood=mood,
             emotion_intensity=intensity,
             yielded_to_fall_response=yielded_to_fall_response,
+            speed_scale=speed_scale,
+            motion_style=motion_style,
+            hesitation_pause=hesitation_pause,
         )
 
     def _map_rich_expression(
@@ -207,9 +249,9 @@ class SafetyShield:
         # 1) Determine EmotionState.mood (6 official values matching ROBOT_MOOD_KO)
         if cam.person_detected and cam.qwen_action == "sleepy":
             mood, intensity = "neutral", 0.25
-        elif emo.worry >= 0.60 or cam.face_emotion == "angry":
+        elif emo.caution >= 0.60 or emo.worry >= 0.60 or cam.face_emotion == "angry":
             mood = "worried"
-            intensity = float(np.clip(max(emo.worry, abs(cam.valence)), 0.45, 1.0))
+            intensity = float(np.clip(max(emo.caution, emo.worry, abs(cam.valence)), 0.50, 1.0))
         elif cam.qwen_action in ("cover_face", "head_down") or cam.face_emotion == "sad":
             mood = "sad"
             intensity = float(np.clip(max(abs(cam.valence), emo.worry, 0.55), 0.4, 1.0))
@@ -229,6 +271,9 @@ class SafetyShield:
         # 2) Rich 17-expression selection (firmware/esp32_face/face/face_ui.h)
         if cam.person_detected and cam.qwen_action == "sleepy":
             face, gesture = "sleepy", "none"
+        elif emo.caution >= 0.60:
+            face = "worried" if emo.caution >= 0.72 else "confused"
+            gesture = "droop"
         elif mood == "worried":
             face, gesture = "worried", "nod"
         elif mood == "sad":
@@ -251,7 +296,7 @@ class SafetyShield:
             else:
                 face, gesture = "happy", ("nod" if exp_gain >= 0.5 else "none")
         else:
-            if not cam.person_detected:
+            if emo.caution >= 0.35 or not cam.person_detected:
                 face, gesture = "confused", "none"
             elif mic.interaction_state == "thinking":
                 face, gesture = "working_hard", "none"
@@ -261,7 +306,7 @@ class SafetyShield:
                 face, gesture = "neutral", "none"
 
         # 3) Gaze mode (follow, search, hold)
-        if action.intent == HighLevelIntent.CHECK_FALL_AROUND or not cam.person_detected:
+        if action.intent == HighLevelIntent.CHECK_FALL_AROUND or emo.caution >= 0.55 or not cam.person_detected:
             gaze = "search"
         elif cam.person_detected and action.intent != HighLevelIntent.WAIT:
             gaze = "follow"

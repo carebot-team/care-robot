@@ -414,7 +414,11 @@ class StormActorCritic(nn.Module):
 
 
 class StormDeployPolicy(nn.Module):
-    """Decoder-free inference wrapper for ONNX / TensorRT FP16 deployment on Jetson Orin."""
+    """Decoder-free inference wrapper for ONNX / TensorRT FP16 deployment on Jetson Orin.
+
+    Also retains `prior_head` (tiny 2-layer MLP) to compute real-time online world-model
+    surprise KL(posterior || prior) on every 10 Hz tick so Mobi detects novel environments.
+    """
 
     def __init__(self, wm: StormWorldModel, ac: StormActorCritic) -> None:
         super().__init__()
@@ -422,6 +426,7 @@ class StormDeployPolicy(nn.Module):
         self.state_enc = wm.state_enc
         self.depth_enc = wm.depth_enc
         self.post_head = wm.post_head
+        self.prior_head = wm.prior_head
         self.token_proj = wm.token_proj
         self.pos_emb = wm.pos_emb
         self.blocks = wm.blocks
@@ -435,9 +440,10 @@ class StormDeployPolicy(nn.Module):
         state: torch.Tensor,
         prev_action: torch.Tensor,
         token_history: torch.Tensor,
+        prev_prior_logits: torch.Tensor,
         depth_grid: torch.Tensor | None = None,
-    ) -> tuple[torch.Tensor, torch.Tensor]:
-        """Static-shape single-tick inference returning (raw_action[B,9], next_history[B,K,D])."""
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Static-shape 10 Hz tick returning (raw_action, next_history, next_prior_logits, wm_surprise)."""
         feat = self.state_enc(state)
         if self.depth_enc is not None:
             if depth_grid is None:
@@ -447,6 +453,12 @@ class StormDeployPolicy(nn.Module):
 
         logits = self.post_head(feat).view(-1, self.cfg.stoch_dims, self.cfg.stoch_classes)
         probs = F.softmax(logits, dim=-1)
+        unimix = 0.01 / float(self.cfg.stoch_classes)
+        post_u = 0.99 * probs + unimix
+        prior_u = 0.99 * F.softmax(prev_prior_logits, dim=-1) + unimix
+        kl = (post_u * (torch.log(post_u) - torch.log(prior_u))).sum(dim=-1).mean(dim=-1, keepdim=True)
+        wm_surprise = torch.tanh(kl.clamp_min(0.0) / 1.5)
+
         max_vals = probs.max(dim=-1, keepdim=True).values
         one_hot = (probs >= max_vals).to(probs.dtype)
         one_hot = one_hot / one_hot.sum(dim=-1, keepdim=True).clamp_min(1.0)
@@ -468,4 +480,8 @@ class StormDeployPolicy(nn.Module):
         intent_scores = torch.tanh(intent_logits)
         cont_mean = torch.tanh(self.cont_mean_head(ac_feat))
         raw_action = torch.cat([intent_scores, cont_mean], dim=-1)
-        return raw_action, next_history
+
+        # Predict next latent prior for next tick's novelty/surprise measurement
+        trans_in = torch.cat([h_t, z_flat, raw_action], dim=-1)
+        next_prior_logits = self.prior_head(trans_in).view(-1, self.cfg.stoch_dims, self.cfg.stoch_classes)
+        return raw_action, next_history, next_prior_logits, wm_surprise

@@ -28,6 +28,7 @@ from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import CameraInfo, Image
+from std_msgs.msg import String
 
 from care_interfaces.msg import Person, PersonArray
 from care_interfaces.action import RegisterFace
@@ -110,6 +111,7 @@ class PeopleTracker(Node):
         self.last_summary = None
 
         self.publisher = self.create_publisher(PersonArray, "/perception/people", 10)
+        self.face_display = self.create_publisher(String, "/perception/face_display", 1)
         self.create_subscription(
             CameraInfo, self.get_parameter("info_topic").value, self.on_info, qos_profile_sensor_data
         )
@@ -172,6 +174,7 @@ class PeopleTracker(Node):
             person = {"person_id": stable["user_id"], "id_confidence": id_confidence(stable["score"])}
 
         emotion = self.face_emotion.analyze(jpeg)
+        person["display_emotion"] = (emotion.get("emotion") or "") if emotion else ""
         person["raw_valence"] = emotion["valence"] if emotion else None
         person["valence"] = clip_valence(person["raw_valence"])
 
@@ -321,6 +324,7 @@ class PeopleTracker(Node):
                 self.last_face_error = now
             return
         self.latest = (future.header, people, jpeg, now)
+        self.face_display.publish(String(data=people[0]["display_emotion"] if people else ""))
         valence = people[0]["raw_valence"] if people else None
         self.baseline.update(now, bool(people), valence)
 

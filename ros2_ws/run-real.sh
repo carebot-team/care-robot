@@ -21,6 +21,12 @@ fi
 
 # AI 코드가 쓰는 파이썬 패키지(OpenCV, faster-whisper 등)가 pyvenv에만 있으면 자동으로 지정
 args=("$@")
+runtime=$(cd -- "$root/../AI/orin" && pwd)
+for name in runtime_dir talk_runtime_dir; do
+    if [[ " $* " != *" $name:="* ]]; then
+        args+=("$name:=$runtime")
+    fi
+done
 venv_site="${ROBOT_VENV:-$HOME/pyvenv}/lib/python3.12/site-packages"
 if [[ " $* " != *" python_site_packages:="* && -d "$venv_site" ]]; then
     args+=("python_site_packages:=$venv_site")

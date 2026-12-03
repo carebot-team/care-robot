@@ -58,7 +58,7 @@ ros2 topic echo /navigation/result
 
 ## 부품이 오면 Orin에서
 
-1. Orin에 저장소를 받습니다. 모델과 기존 AI 코드(`pose_fall_runtime.py`, `pose_tensorrt_test.py`, `face_identity.py`, `face_emotion.py`)는 Orin의 `~/brain`에 있는 파일을 사용합니다. `AI` 브랜치의 `AI/orin` 폴더를 쓰려면 실행할 때 `runtime_dir:=<저장소>/AI/orin`을 지정합니다.
+1. Orin에 저장소를 받습니다. 모델과 기존 AI 코드(`pose_fall_runtime.py`, `pose_tensorrt_test.py`, `face_identity.py`, `face_emotion.py`)는 같은 저장소의 `AI/orin`에 있는 파일을 사용합니다. `AI` 브랜치의 `AI/orin` 폴더를 쓰려면 실행할 때 `runtime_dir:=<저장소>/AI/orin`을 지정합니다.
 2. Orin에서 ROS 2 Jazzy, `realsense2_camera`와 TensorRT 환경을 준비합니다. RealSense를 이미 사용 중인 로봇 앱이나 카메라 테스트를 종료한 뒤 아래 명령으로 센서부터 확인합니다.
 
    ```bash
@@ -83,9 +83,9 @@ ros2 topic echo /navigation/result
 
 | 필드 | 어디서 오나 | 비고 |
 | --- | --- | --- |
-| `person_id`, `id_confidence` | `~/brain/face_identity.py` (등록 얼굴) | 등록 기준 0.45 미만이면 `unknown`, 신뢰도 0 |
-| `face_emotion` | Qwen 표정 5회 다수결 + `~/brain/face_emotion.py` 평소 대비 상태 | 기존 대화 코드와 같은 규칙. Qwen의 슬픔·화남을 표정 모델이 뒷받침하지 않으면 `unknown`. Qwen이 판단 못 하면 `unknown` |
-| `valence` | `~/brain/face_emotion.py` | 표정 모델 점수 그대로 (-1~+1) |
+| `person_id`, `id_confidence` | `AI/orin/face_identity.py` (등록 얼굴) | 등록 기준 0.45 미만이면 `unknown`, 신뢰도 0 |
+| `face_emotion` | Qwen 표정 5회 다수결 + `AI/orin/face_emotion.py` 평소 대비 상태 | 기존 대화 코드와 같은 규칙. Qwen의 슬픔·화남을 표정 모델이 뒷받침하지 않으면 `unknown`. Qwen이 판단 못 하면 `unknown` |
+| `valence` | `AI/orin/face_emotion.py` | 표정 모델 점수 그대로 (-1~+1) |
 | `position` | 얼굴 중심의 정렬된 Depth | 카메라 광학 좌표(m). Depth가 없으면 NaN |
 | `action` | Qwen(8080), 사람이 보인 최근 3회 다수결 | 기존 대화 코드와 같은 프롬프트. Qwen이 꺼졌거나 20초 넘게 판단이 없으면 `other` |
 
@@ -116,10 +116,10 @@ ros2 topic echo /perception/people
 | 먼저 말 걸기 | 기존 규칙 그대로 (사람 등장·웃음·얼굴 가림·표정 흐름, 간격 설정 포함) |
 
 - 기존 대화 앱(`robot-start.sh`)과 동시에 켜지 않습니다. 마이크와 스피커를 같이 쓰기 때문입니다.
-- `memory.db`, `chat_log.csv`는 `talk_runtime_dir`(기본 `~/brain`)에 그대로 씁니다.
+- `memory.db`, `chat_log.csv`는 `talk_runtime_dir`(`run-real.sh`에서 기본 `AI/orin`)에 그대로 씁니다.
 - 대화 노드를 켜면 낙상 안부는 대화 노드가 말하고(`fall_check_in` 꺼짐), 대답은 `care_emotion`이 판단합니다.
 - 대화 노드 없이 시험하려면 `conversation:=false`를 지정합니다. 이때는 예전처럼 `fall_check_in`이 안부를 말합니다.
-- 레포의 AI 코드를 쓰려면 `runtime_dir:=<저장소>/AI/orin talk_runtime_dir:=<저장소>/AI/orin`을 지정합니다.
+- `run-real.sh`는 같은 저장소의 `AI/orin`을 인식과 대화에 연결합니다. 별도 경로를 사용할 때는 `runtime_dir:=`와 `talk_runtime_dir:=`로 지정합니다.
 
 ```bash
 bash run-real.sh python_site_packages:="$HOME/pyvenv/lib/python3.12/site-packages"

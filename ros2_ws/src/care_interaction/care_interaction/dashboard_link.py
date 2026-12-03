@@ -2,7 +2,8 @@
 
 대시보드 서버는 대화 노드 안에서 켜고, 화면 값은 토픽에서 받는다.
 - 카메라 영상: D435 컬러 토픽 → JPEG (DASHBOARD_FPS만큼)
-- 얼굴·표정·관찰: /perception/people
+- 얼굴 ID·관찰: /perception/people
+- 현재 표정 표시: /perception/face_display
 - 얼굴 등록: /perception/register_face 액션 (카메라를 가진 people_tracker가 처리, 피드백으로 진행률)
 - 대화·마이크·기억·목소리 설정: 대화 노드 안에서 직접
 """
@@ -13,7 +14,9 @@ import threading
 import time
 import urllib.request
 
-FACE_KO = {"happy": "기쁨", "sad": "슬픔", "angry": "화남", "surprised": "놀람", "neutral": "평온"}
+from std_msgs.msg import String
+
+FACE_DISPLAY_TIMEOUT_S = 3.0
 # RegisterFace.Result.reason → 대시보드 안내 (message가 비어 있을 때)
 REASON_KO = {
     "ok": "등록 완료",
@@ -79,6 +82,11 @@ class DashboardLink:
         spec.loader.exec_module(module)
         self.server = module.DashboardServer(rt.DASHBOARD_HOST, rt.DASHBOARD_PORT)
         self.state = self.server.state
+        self.face_display_at = time.monotonic()
+        self.face_display_sub = node.create_subscription(
+            String, "/perception/face_display", self.on_face_display, 1
+        )
+        self.face_display_timer = node.create_timer(0.5, self.expire_face_display)
         self.state.memory_reader = lambda user_id: rt.memory_store.summary_line(user_id=user_id)
         self.state.update_services(typecast=(rt.TTS_MODE == "typecast"))
         self.state.update_mic("대기 중")
@@ -165,18 +173,28 @@ class DashboardLink:
             time.sleep(30)
 
     # ---------- 토픽 → 화면 ----------
+    def on_face_display(self, message):
+        self.face_display_at = time.monotonic()
+        label = "화남" if message.data == "분노" else message.data
+        self.state.update_face_emotion(label or None)
+
+    def expire_face_display(self):
+        if self.face_display_at and time.monotonic() - self.face_display_at >= FACE_DISPLAY_TIMEOUT_S:
+            self.face_display_at = 0.0
+            self.state.update_face_emotion(None)
+
     def update_people(self, people, baseline):
         first = people[0] if people else None
         if first is None:
-            self.state.update_face(None, None)
+            self.state.update_face(None, None, update_emotion=False)
         else:
             pid = first["person_id"]
             matched = pid != "unknown"
             identity = {"matched": matched, "user_id": pid if matched else None,
                         "name": self.names.get(pid, pid) if matched else None, "score": first["id_confidence"]}
-            face = {"emotion": FACE_KO.get(first["face_emotion"]), "state": baseline.state,
+            face = {"state": baseline.state,
                     "valence": first["valence"], "base": baseline.base, "avg": baseline.avg, "delta": baseline.delta}
-            self.state.update_face(identity, face)
+            self.state.update_face(identity, face, update_emotion=False)
         self.state.update_observation({
             "person": len(people),
             "emotion": first["face_emotion"] if first else "unknown",

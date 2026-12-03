@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -e
 
-cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/orin"
 venv="${ROBOT_VENV:-$HOME/pyvenv}"
 if [[ ! -r "$venv/bin/activate" ]]; then
     printf 'Python virtual environment not found: %s\n' "$venv" >&2
@@ -14,4 +14,4 @@ if [[ -r "$config" ]]; then
     source "$config"
 fi
 
-exec python orin/voice_vision_chat_whisper.py "$@"
+exec python voice_vision_chat_whisper.py "$@"

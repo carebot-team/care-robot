@@ -21,6 +21,7 @@ use <parts/13_battery_clip.scad>
 use <parts/14_board_stand.scad>
 use <parts/15_nucleo_tray.scad>
 use <parts/16_adapter_mount.scad>
+use <parts/17_power_holder.scad>
 
 show_items = true;   // 장비 상자
 show_tb    = true;   // 와플 파이
@@ -96,7 +97,11 @@ items = concat(plates, supports, [
     // 13 배터리 클립 (판 옆 끝에 C자로 끼움, 벨크로 끈). 상자 3개로 근사
     for (i = [0, 1], s = [-1, 1], b = bclip_boxes(bclip_yin()[i]))
         BX(str("13 배터리 클립 ", i == 0 ? "MT" : "LB", s > 0 ? " L" : " R"), place(b, [bclip_x(xb)[i], 0, layer_top(1)], s), m_battery_clip / 3, "khaki", 0, "배터리클립"),
-    B("퓨즈·WAGO·스위치", [xb + 3 * gap + mt65_size[0] + lb012_size[1] + 7, 0], layer_top(1), [14, 40, 15], m_power_misc, "red", 1),
+    // 퓨즈·WAGO: 17 홀더 (1층 앞 끝, 앞 판 귀 |y| 12에 M3). 스위치는 11 시트 뒤쪽
+    BX("WAGO 221-413 x2", place(wago_box(), [xf, 0, layer_top(1)], 1), 25, "orange", 1, "전원"),
+    BX("인라인 퓨즈 홀더", place(fuse_box(), [xf, 0, layer_top(1)], 1), m_power_misc - 25, "red", 1, "전원"),
+    BX("17 전원 분기 홀더", place(power_holder_box(), [xf, 0, layer_top(1)], 1), m_power_holder, "khaki", 1, "전원", true),
+    BX("17 홀더 날개", place(power_flange_box(), [xf, 0, layer_top(1)], 1), 0, "khaki", 0, "전원"),
     // 허브: 층에 자리가 없어 1층 뒤 끝 바깥에 세워 매닮 (09 거치대, 판 귀 M3)
     BX("USB 허브 HUB-4U", place(hub_box(), hub_o, 1), m_hub, "silver", 0, "허브"),
     BX("09 USB 허브 거치대", place(hub_holder_box(), hub_o, 1), m_hub_holder, "khaki", 0, "허브", true),
@@ -150,10 +155,14 @@ items = concat(plates, supports, [
     B("배선", [layer_cx, 0], layer_top(1), [1, 1, layer_bot(3) - layer_top(1)], m_wires, "red", 0, "virtual"),
 ]);
 
+// 문자열 s에 p가 들어 있나 (search()는 글자 하나씩 찾아서 "08"이면 0이나 8만 있어도 참이 됨)
+function has_at(s, p, i) = len([for (j = [0 : len(p) - 1]) if (s[i + j] == p[j]) 1]) == len(p);
+function contains(s, p) = len(s) >= len(p) && len([for (i = [0 : len(s) - len(p)]) if (has_at(s, p, i)) i]) > 0;
+
 // ---------- 그리기 ----------
 if (show_tb) dummy_waffle_pi();
 if (show_items)
-    for (it = items) if (it[5] != "virtual" && it[5] != "tb" && !(show_parts && (it[5] == "neck" || search("어깨", it[5]) != [] || search("08", it[0]) != [] || it[0] == "09 USB 허브 거치대" || it[5] == "배터리클립" || it[0] == "14 MPR121 세움 받침" || it[0] == "16 서보 어댑터 거치판" || it[0] == "15 Nucleo 받침" || it[5] == "커버" || it[5] == "시트" || it[0] == "마이크 XVF3800" || (it[5] == "head" && (search("목", it[0]) != [] || it[0] == "06 머리 프레임" || it[0] == "12 머리 뒤 시트" || it[0] == "화면" || it[0] == "D435")))))
+    for (it = items) if (it[5] != "virtual" && it[5] != "tb" && !(show_parts && (it[5] == "neck" || contains(it[5], "어깨") || contains(it[0], "08") || it[0] == "09 USB 허브 거치대" || it[5] == "배터리클립" || it[0] == "14 MPR121 세움 받침" || it[0] == "16 서보 어댑터 거치판" || contains(it[0], "17 ") || it[0] == "15 Nucleo 받침" || it[5] == "커버" || it[5] == "시트" || it[0] == "마이크 XVF3800" || (it[5] == "head" && (contains(it[0], "목") || it[0] == "06 머리 프레임" || it[0] == "12 머리 뒤 시트" || it[0] == "화면" || it[0] == "D435")))))
         color(it[4], it[6] ? 0.25 : undef) translate(it[1]) cube(it[2]);
 if (show_parts) {
     if (show_sheet) color("white", 0.35) sheet_3d();
@@ -162,6 +171,7 @@ if (show_parts) {
     translate([xf, 0, layer_top(2)]) color("khaki") board_stand();
     translate([xb, 0, layer_top(3)]) color("khaki") nucleo_tray();
     translate([xb, 0, layer_top(3)]) color("khaki") adapter_mount();
+    translate([xf, 0, layer_top(1)]) color("khaki") power_holder();
     translate([xf, 0, 0]) { color("khaki", 0.5) front_cover(); color("khaki") cover_anchors_assembled(); }
     translate(hub_o) color("khaki") hub_holder();
     translate([spk_front, 0, spk_cz]) color("khaki") spk_bracket();

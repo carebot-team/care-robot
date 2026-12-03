@@ -1,7 +1,6 @@
 # 감정 돌봄 로봇 실행 안내
 
-Windows PC에서 카나나 대화 서버를 실행하고, Jetson Orin에서 Qwen 비전 서버와 Whisper 로봇 앱을 실행합니다.
-아래 실행 명령은 저장소의 `AI/` 폴더에서 시작합니다.
+Windows PC에서 카나나 대화 서버와 Whisper 음성 인식 서버를 실행합니다. Jetson Orin은 Qwen 비전 서버와 ROS 2를 실행하며, 마이크로 녹음한 음성을 SSH 터널을 통해 Windows의 Whisper로 보냅니다.
 
 - [Windows 카나나 서버](#windows-카나나-서버)
 - [Jetson Orin 앱](#jetson-orin-앱)
@@ -68,14 +67,34 @@ curl.exe --max-time 5 http://127.0.0.1:8081/health
 
 Orin에서는 `127.0.0.1` 대신 서버를 실행한 Windows PC의 **LAN IP**로 접속합니다. 벤치마크의 `config.json`에도 같은 PC 주소와 포트 `8081`을 지정합니다.
 
+### 4. 외부 Whisper와 통합 실행 파일 준비
+
+Windows에 Python 3.12가 준비되어 있다면 PowerShell에서 다음 명령으로 외부 STT용 가상환경을 한 번 만듭니다.
+
+```powershell
+py -3.12 -m venv "$env:LOCALAPPDATA\MobiStt\venv"
+& "$env:LOCALAPPDATA\MobiStt\venv\Scripts\python.exe" -m pip install faster-whisper numpy
+```
+
+`AI/start-mobi-pc.cmd` 위쪽의 한글 주석을 보고 다음 값을 설정합니다.
+
+| 항목 | 설정할 값 |
+| --- | --- |
+| `MOBI_ORIN_HOST` | SSH로 접속할 Orin의 IP 주소 |
+| `MOBI_KANANA` | 사용할 `start-kanana.cmd`의 전체 경로. 위 절차로 저장소에 설치했다면 저장소 안의 `AI/start-kanana.cmd` 경로를 사용합니다. |
+| `MOBI_STT_PYTHON` | 외부 Whisper를 실행할 Python 경로. 위 명령으로 설치했다면 기본값을 사용합니다. |
+
+Windows와 Orin을 같은 네트워크에 연결합니다. 처음 Whisper를 켤 때는 `small` 모델 다운로드로 시간이 걸릴 수 있습니다.
+
 ## Jetson Orin 앱
 
-Jetson Orin에서 마이크와 RealSense 카메라를 읽고, **Whisper로 받아쓰기 → PC의 카나나로 대화 응답 생성 → Typecast로 음성 재생**을 수행합니다. Orin의 Qwen3-VL은 카메라 장면을 해석하고, 같은 Orin에서 웹 대시보드를 제공합니다.
+Jetson Orin의 ROS 2가 마이크와 RealSense 카메라를 읽습니다. **Windows의 Whisper로 받아쓰기 → Windows의 카나나로 답변 생성 → Orin에서 Typecast로 음성 재생** 순서로 대화합니다. Orin의 Qwen3-VL은 카메라 장면을 해석하고, ROS 2 대화 노드가 웹 대시보드를 제공합니다.
 
 ### 1. 설치 전에 준비할 것
 
 | 준비할 항목 | 어디에 두는지 또는 어떻게 연결하는지 |
 | --- | --- |
+| ROS 2 Jazzy | Orin에 설치. `colcon`으로 이 저장소의 ROS 2 워크스페이스를 빌드합니다. |
 | Orin용 `llama-server` | `~/llama.cpp/build/bin/llama-server` |
 | Qwen3-VL 모델과 이미지 프로젝터 | `~/models/qwen3vl-4b.gguf`, `~/models/qwen3vl-4b-mmproj.gguf` |
 | 카나나 1.5 8B Instruct + v6 LoRA | **Windows 서버 PC**에 설치. 별도로 전달받은 v6를 적용한 카나나 서버의 LAN 주소와 포트 `8081`을 확인 |
@@ -123,48 +142,68 @@ echo
 export TYPECAST_API_KEY
 ```
 
-항상 불러오게 하려면 GitHub 폴더 바깥의 `~/.config/care-robot/env`에 값을 `export TYPECAST_API_KEY=...` 형식으로 저장합니다. `robot-start.sh`가 해당 파일을 읽습니다. 관리자 PIN은 대시보드의 관리자 화면에서 설정할 수 있고, 저장 파일도 GitHub 폴더 바깥에 생성됩니다.
+항상 불러오게 하려면 GitHub 폴더 바깥의 `~/.config/care-robot/env`에 값을 `export TYPECAST_API_KEY=...` 형식으로 저장합니다. `start-mobi-ros.sh`가 실행하는 `run-real.sh`에서 해당 파일을 읽습니다. 관리자 PIN은 대시보드의 관리자 화면에서 설정할 수 있고, 저장 파일도 GitHub 폴더 바깥에 생성됩니다.
 
 ### 2. 서버 실행 순서
 
-1. **Windows 서버 PC**에서 v6 LoRA가 적용된 카나나 서버를 시작합니다. 이 서버는 `8081`을 사용합니다.
-2. **Orin의 첫 번째 터미널**에서 Qwen 모델 경로를 확인하고 서버를 시작합니다. 이 서버는 Orin 내부의 `127.0.0.1:8080`에서 대기합니다.
+아래 명령은 각 장비에 있는 저장소의 최상위 폴더에서 실행합니다.
 
-   ```bash
-   bash start-qwen.sh --check
-   bash start-qwen.sh
+1. **Windows PowerShell**에서 카나나, 외부 Whisper STT, SSH 터널을 한 번에 시작합니다. SSH 비밀번호를 입력한 뒤 터널 창을 열어 둡니다.
+
+   ```powershell
+   .\AI\start-mobi-pc.cmd
    ```
 
-3. **Orin의 두 번째 터미널**에서 Whisper 시작 파일과 가상환경을 확인하고 로봇 앱을 시작합니다. 두 터미널 모두 저장소의 `AI/` 폴더에서 실행합니다.
+   Windows에서 카나나는 `8081`, Whisper는 `8082`를 사용합니다. Orin은 SSH 터널을 통해 `127.0.0.1:18083`에서 Windows의 Whisper에 연결합니다.
+
+2. **Orin SSH 창 1**에서 Qwen을 시작합니다. 최초 설치 확인이 필요하면 같은 명령 뒤에 `--check`를 붙입니다.
 
    ```bash
-   bash robot-start.sh --check
-   bash robot-start.sh
+   bash AI/start-qwen.sh
    ```
 
-   `--check`는 카메라를 열기 전에 Whisper 모델을 로드합니다. 첫 실행에서는 Whisper `small` 모델을 받는 시간이 추가될 수 있습니다. Orin에 이미 받아 둔 로컬 모델은 `bash robot-start.sh --model /경로/whisper-small`처럼 지정할 수 있습니다.
+3. **Orin SSH 창 2**에서 ROS 2를 시작합니다. 아래는 로봇 움직임을 끄고 카메라와 대화를 확인하는 실행 방법입니다.
 
-4. 같은 네트워크의 브라우저에서 `http://<Orin-IP>:8090`을 엽니다. Orin IP는 Orin 터미널에서 `hostname -I`로 확인합니다. `8080`은 Qwen 서버, `8081`은 카나나 서버, `8090`은 대시보드입니다.
+   ```bash
+   bash ros2_ws/start-mobi-ros.sh enable_motion:=false conversation:=true
+   ```
 
-평소 `./robot-start.sh`로 실행하려면 설치한 Orin에서 한 번만 `chmod +x robot-start.sh start-qwen.sh`를 실행합니다. `+x`는 두 스크립트에 실행 권한을 줍니다.
+   처음 실행하면 필요한 ROS 2 패키지를 빌드합니다. 코드 업데이트 후 직접 다시 빌드할 때는 Orin에서 `MOBI_ROS_STATE_DIR="$HOME/mobi_ai_readme_build" bash ros2_ws/build.sh`를 실행한 뒤 ROS 2를 다시 시작합니다.
+
+4. **Windows 브라우저**에서 [모비 대시보드](http://127.0.0.1:18090/)를 엽니다. SSH 터널이 Windows의 `18090`을 Orin의 대시보드 `8090`으로 연결합니다.
+
+연결을 확인할 때는 새 터미널에서 아래 명령을 실행합니다. 각 서버가 준비되면 `status`가 `ok`인 응답을 반환합니다.
+
+```powershell
+# Windows PowerShell에서 카나나와 Whisper 확인
+curl.exe -fsS --max-time 5 http://127.0.0.1:8081/health
+curl.exe -fsS --max-time 5 http://127.0.0.1:8082/health
+```
+
+```bash
+# Orin SSH에서 Qwen과 외부 Whisper 터널 확인
+curl -fsS --max-time 5 http://127.0.0.1:8080/health
+curl -fsS --max-time 5 http://127.0.0.1:18083/health
+```
+
+같은 네트워크의 다른 로봇 영상이 섞일 때는 3번 명령 앞에 `ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_STATIC_PEERS=`를 붙여 해당 Orin의 ROS 2 노드로만 카메라와 대화를 확인할 수 있습니다.
 
 ### 3. 코드별 역할
 
 Python 코드, 설치 목록, 대시보드 웹 파일은 `orin/` 폴더에 있습니다.
 
-일반 대화는 **`./robot-start.sh` 한 번**으로 시작합니다. 각 파일이 연결되는 순서는 다음과 같습니다.
-
-1. **`robot-start.sh`**가 Python 가상환경을 활성화하고 로컬 설정을 읽은 뒤 Whisper 실행 파일을 시작합니다.
-2. **`orin/voice_vision_chat_whisper.py`**가 Whisper `small`을 불러오고, 로봇이 녹음한 소리를 글자로 바꾸도록 연결합니다.
-3. **`orin/robot_runtime.py`**가 로봇 전체 흐름을 실행합니다. 마이크로 녹음한 음성을 Whisper에 전달하고, 인식된 글을 바탕으로 카나나에서 답변을 받아 Typecast와 스피커로 읽어줍니다. 카메라 관찰과 웹 대시보드도 이 파일이 관리합니다.
+일반 실행에서는 Windows의 `start-mobi-pc.cmd`가 카나나, Whisper, SSH 터널을 켜고, Orin의 `start-mobi-ros.sh`가 외부 Whisper 주소를 설정한 뒤 ROS 2를 실행합니다.
 
 | 파일 | 역할과 연결 관계 |
 | --- | --- |
-| `robot-start.sh` | 앱 폴더로 이동해 `~/pyvenv`를 활성화합니다. 로컬 환경 설정을 읽고 `orin/voice_vision_chat_whisper.py`를 실행합니다. `--check`, `--model`, `--wav` 인자를 그대로 전달합니다. |
+| `start-mobi-pc.cmd` | Windows에서 카나나와 Whisper 서버를 켜고 Orin과 SSH 터널을 연결합니다. |
+| `stt_server.py` | Windows에서 Whisper `small`을 CPU INT8로 실행하고 `127.0.0.1:8082`에서 음성 인식 요청을 받습니다. |
+| `../ros2_ws/start-mobi-ros.sh` | Orin에서 외부 STT 주소로 `http://127.0.0.1:18083`을 설정하고 ROS 2를 시작합니다. |
+| `robot-start.sh` | 단독 앱의 점검과 WAV 시험에 사용합니다. `~/pyvenv`와 로컬 설정을 불러오고 `--check`, `--model`, `--wav` 인자를 Whisper 실행 코드에 전달합니다. |
 | `start-kanana.cmd` | Windows에서 카나나 기본 모델과 v6 LoRA를 확인하고 `8081`에서 대화 서버를 실행합니다. `--check`로 모델 경로와 서버 실행 파일 버전을 확인합니다. |
 | `start-qwen.sh` | Orin의 `llama-server`, Qwen GGUF, 이미지 프로젝터 경로를 확인하고 `8080`에서 비전 서버를 실행합니다. 이미 포트를 쓰는 서버가 있으면 중복 실행을 막습니다. |
 | `orin/requirements.txt` | 공유 코드에서 직접 사용하는 Whisper, OpenCV, HSEmotion, ONNX Runtime 등 Python 패키지 목록입니다. RealSense와 TensorRT는 Orin 환경에서 준비합니다. |
-| `orin/voice_vision_chat_whisper.py` | Whisper `small`을 CPU INT8로 로드해 받은 음성을 한국어로 전사합니다. 마이크 녹음은 공통 앱에서 가져오고, 복약이나 가족 연락처럼 문맥이 중요한 경우에는 필요에 따라 다시 인식하거나 확인 질문으로 연결합니다. |
+| `orin/voice_vision_chat_whisper.py` | `STT_URL`이 설정되면 녹음한 음성을 외부 Whisper에 보내고 전사 결과를 받습니다. 복약이나 가족 연락처럼 문맥이 중요한 경우에는 필요에 따라 다시 인식하거나 확인 질문으로 연결합니다. |
 | `orin/robot_runtime.py` | 마이크 녹음의 시작·종료, 카메라 관찰, Qwen·카나나 호출, 대화 이력과 사용자별 기억, Typecast 음성 생성, 스피커 재생, 대시보드를 관리합니다. 마이크 장치와 서버 주소는 이 파일에서 설정합니다. |
 | `orin/stt_command_preview.py` | Whisper가 읽은 텍스트에서 복약·가족 연락·기기 조작과 관련된 표현을 정리하고, 인식 보완 또는 확인 질문이 필요한지 판단하는 규칙을 제공합니다. |
 | `orin/dashboard_server.py` | 포트 `8090`에서 웹 화면, 영상, 상태 응답을 제공합니다. `/api/state`에서 현재 상태를 제공하고 `/api/control`에서 관리자 화면의 동작을 처리합니다. 관리자 PIN은 Orin의 로컬 설정에 저장합니다. |
@@ -182,9 +221,9 @@ Python 코드, 설치 목록, 대시보드 웹 파일은 `orin/` 폴더에 있�
 
 - **얼굴 등록**은 대시보드 관리자 화면에서 시작합니다. 얼굴 모델이 처음 필요한 경우 Orin에서 다운로드할 수 있어야 합니다.
 - **낙상 표시**는 선택 기능입니다. Orin에서 TensorRT Python 바인딩과 `yolo11n-pose-320-mixed-fp16.engine`을 준비합니다. 엔진 위치는 `orin/pose_tensorrt_test.py`의 `DEFAULT_ENGINE`에서 확인하며, 계정 이름이나 설치 위치가 다르면 그 경로를 바꿉니다. 대시보드 연결은 RGB 관절 판단을 사용합니다.
-- **Whisper WAV 시험**은 `bash robot-start.sh --wav /경로/테스트.wav`로 진행합니다. 한 개의 녹음을 인식해 스피커로 답하는 시험이며 Typecast를 사용합니다.
+- **단독 앱의 Whisper WAV 시험**은 `AI/` 폴더에서 `bash robot-start.sh --wav /경로/테스트.wav`로 진행합니다. 한 개의 녹음을 인식해 스피커로 답하는 시험이며 Typecast를 사용합니다.
 - **카메라가 사용 중**이라는 오류가 나면 이미 실행된 로봇 앱이나 별도 카메라 테스트가 RealSense를 사용 중인지 확인합니다.
-- **대화가 늦으면** Whisper 로딩 시간, `[Whisper 기본 인식 …s]`, `AI:`가 표시되는 시점, 스피커 첫 소리 시점을 차례로 비교합니다.
+- **대화가 늦으면** Windows의 Whisper 준비 상태, Orin의 `[외부 STT 기본 인식 …s]` 로그, `AI:` 응답과 스피커 첫 소리 시점을 차례로 확인합니다.
 
 ## 별도로 관리하는 파일
 

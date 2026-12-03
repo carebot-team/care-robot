@@ -1,0 +1,158 @@
+# 모비 낙상 대응 ROS 2 워크스페이스
+
+[팀 아키텍처 v0.4](../../../docs/architecture.md) 4장의 시연을 ROS 2 Jazzy 패키지로 구성했습니다. 공용 메시지는 `main`의 `care_interfaces`(토픽 약속 v1)를 그대로 씁니다. 빌드·실행 스크립트는 `ros2_ws/`에 있습니다.
+
+## WSL에서 Gazebo로 실행
+
+기존 Gazebo를 실행한 터미널에서 Ctrl+C로 종료한 후 아래를 실행합니다. 첫 실행은 빌드까지 합니다. 의존성이 없으면 설치 항목을 표시합니다.
+
+```bash
+cd <care-robot 저장소>/ros2_ws
+bash run-sim.sh
+```
+
+준비가 끝나면 와플 카메라가 사람 모형을 2초 관찰합니다. 사람이 쓰러지고 LED가 켜지면 와플이 상자를 피해 사람 앞 약 0.9m까지 이동하는 흐름을 확인합니다. 도착이 확인되면 터미널에 `모비: 괜찮으세요?`가 표시되고, 음성 재생이 끝나고 2초 뒤에 LED가 꺼집니다. 한국어 음성은 `espeak-ng` 또는 Windows에 설치된 한국어 음성을 사용합니다. 직접 준비한 음성은 `wav_file:=/경로/안부.wav`로 지정할 수 있습니다.
+
+```bash
+bash run-sim.sh scenario:=blocked
+```
+
+이 경우에는 집 전체를 가로지르는 벽이 추가됩니다. 접근에 실패하면 LED가 켜진 채로 남고, 도착 후 대사 없이 `[모의] 가족 알림 발생`이 표시됩니다. 실행 설정은 `gui:=false`와 `rviz:=false`도 지원합니다.
+
+### 가족 알림 모의 테스트
+
+가제보를 실행할 때 대상자의 응답을 고릅니다. 가족 알림은 터미널 로그로만 시험합니다.
+
+| 실행 옵션 | 모의 응답 | 예상 로그 |
+| --- | --- | --- |
+| `reply:=ok` | 괜찮아요 | `[모의] 대상자: 괜찮아요 · 가족 알림 없음` |
+| `reply:=help` (기본값) | 도와주세요 | `[모의] 가족 알림 발생` |
+| `reply:=silent` | 무응답 | `[모의] 가족 알림 발생` |
+
+예를 들어 `bash run-sim.sh reply:=silent`로 실행합니다. 도착하면 안부 음성이 끝나고 2초 뒤 결과가 표시됩니다. 통로 차단에서는 선택한 응답과 관계없이 사람에게 질문할 수 없었던 경우로 처리합니다.
+
+### ROS 2 메시지를 확인하려면
+
+시뮬레이션을 실행한 상태에서 WSL의 두 번째 터미널에 아래를 붙여넣습니다. `topic echo`는 메시지가 전달될 때마다 내용을 보여줍니다. 시뮬레이션은 기본 ROS 도메인 번호 63을 사용합니다.
+
+```bash
+source /opt/ros/jazzy/setup.bash
+source ~/mobi_fall_ros2_build/install/local_setup.bash
+export ROS_DOMAIN_ID=63 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
+ros2 topic echo /navigation/result
+```
+
+## 코드 역할
+
+| ROS 2 패키지 | 연결과 역할 |
+| --- | --- |
+| `care_interfaces` | 팀 공용 메시지. `RobotAction`과 `NavigationResult`는 `uint32 action_id`로 짝을 맞추고, 위치의 시각과 좌표계는 `target_point.header`를 사용합니다. |
+| `care_perception` | `people_tracker`는 D435 영상에서 등록 얼굴·표정·위치를 읽고 Qwen으로 동작을 판단해 `/perception/people`(5Hz)에 보냅니다. Gazebo는 모형에 맞춰 모의 `FallEvent`를 보냅니다. Orin은 D435 컬러와 정렬된 Depth를 기존 `FallPoseProcessor`에 연결하고, 낙상 의심 상태에서 시간상 가까운 3D 하강 근거가 있으면 `confirmed`를 보냅니다. |
+| `care_emotion` | `/perception/fall`의 `confirmed`에서 걱정 표정과 `approach`를 보냅니다. 같은 번호의 `/navigation/result`가 `succeeded`면 `check_on`을 보냅니다. 실물에서는 안부 뒤 `/interaction/heard`를 보고 괜찮음이면 표정을 되돌리고, 도움 요청·무응답이면 걱정 표정을 유지하며 `[모의] 가족 알림 발생`을 남깁니다(실제 발송 없음). |
+| `care_navigation` | TF로 사람 위치를 `map`으로 변환해 Nav2 `NavigateToPose`에 요청하고, 도착 거리를 확인합니다. 주행 속도 토픽 `/cmd_vel`은 Nav2가 보냅니다. |
+| `care_interaction` | `conversation`: 기존 AI 대화 앱(`robot_runtime.py` + Whisper 실행본)을 ROS에 연결한 대화 노드. `/perception/people`을 보고 먼저 말 걸기·대답하고, `check_on`이면 "괜찮으세요?"(Typecast)를 말합니다. `/interaction/state`, `/interaction/heard`를 보냅니다. `fall_check_in`: Gazebo 시험용 안부 음성과 모의 응답입니다. |
+| `care_hardware` | `/robot/expression`에 따라 Gazebo LED를 켜고 끕니다. |
+| `care_bringup` | 시뮬레이션과 실물의 실행 설정입니다. Gazebo는 기존 집 구조에서 만든 지도와 초기 위치를 사용합니다. |
+
+`FallEvent.confidence`의 실물 값은 규칙 근거 수준으로 `suspect` 0.5, `confirmed` 1.0입니다. 모델 확률로 해석할 수 없어요. 실물 연결은 인식 ID가 없는 한 사람의 위치를 `unknown`으로 보냅니다.
+
+## 부품이 오면 Orin에서
+
+1. Orin에 저장소를 받습니다. 모델과 기존 AI 코드(`pose_fall_runtime.py`, `pose_tensorrt_test.py`, `face_identity.py`, `face_emotion.py`)는 같은 저장소의 `AI/orin`에 있는 파일을 사용합니다. `AI` 브랜치의 `AI/orin` 폴더를 쓰려면 실행할 때 `runtime_dir:=<저장소>/AI/orin`을 지정합니다.
+2. Orin에서 ROS 2 Jazzy, `realsense2_camera`와 TensorRT 환경을 준비합니다. RealSense를 이미 사용 중인 로봇 앱이나 카메라 테스트를 종료한 뒤 아래 명령으로 센서부터 확인합니다.
+
+   ```bash
+   cd <care-robot 저장소>/ros2_ws
+   bash run-real.sh
+   ```
+
+   기존 TensorRT·OpenCV 패키지가 `~/pyvenv`에만 있다면 아래처럼 경로를 지정합니다. ROS 2 Jazzy와 같은 Python 3.12 환경이어야 합니다.
+
+   ```bash
+   bash run-real.sh python_site_packages:="$HOME/pyvenv/lib/python3.12/site-packages"
+   ```
+
+3. Waffle Pi에서는 표준 TurtleBot3 bringup을 사용합니다. Orin과 Pi가 같은 ROS 도메인에서 `/scan`, `/odom`을 주고받는지 확인합니다. Orin에서는 실제 방의 지도와 Nav2를 준비하고, `map → odom → base_footprint`와 `base_footprint → D435 컬러 광학 프레임`이 연결됐는지 확인합니다. D435 장착 위치와 각도는 실측값으로 설정합니다. Nav2는 장애물 감지에 `/scan`을 사용하도록 설정합니다.
+4. `run-real.sh`는 기본적으로 주행이 꺼져 있습니다. 지도와 장비 연결을 확인한 후 실물 주행을 별도로 시험할 때 `enable_motion:=true`를 지정합니다. LED·LCD·서보는 팀 시리얼 명령표에 맞춰 `care_hardware`에 연결할 부분입니다. 전체 대화, 얼굴 식별과 기억, 하드웨어 응답 확인은 별도 통합 대상입니다.
+
+카메라가 이미 ROS 2 드라이버에서 실행 중이면 `start_camera:=false`를 사용합니다. 다른 모델 경로나 기존 낙상 코드 폴더는 `engine:=`과 `runtime_dir:=`로 지정합니다. 코드를 바꾼 뒤에는 `bash build.sh`로 다시 빌드합니다.
+
+## 사람 인식 `/perception/people` (Orin 전용)
+
+`run-real.sh`를 실행하면 `people_tracker`가 함께 켜집니다. Gazebo에는 실제 얼굴이 없어서 Orin과 D435에서만 확인할 수 있습니다.
+
+| 필드 | 어디서 오나 | 비고 |
+| --- | --- | --- |
+| `person_id`, `id_confidence` | `AI/orin/face_identity.py` (등록 얼굴) | 등록 기준 0.45 미만이면 `unknown`, 신뢰도 0 |
+| `face_emotion` | Qwen 표정 5회 다수결 + `AI/orin/face_emotion.py` 평소 대비 상태 | 기존 대화 코드와 같은 규칙. Qwen의 슬픔·화남을 표정 모델이 뒷받침하지 않으면 `unknown`. Qwen이 판단 못 하면 `unknown` |
+| `valence` | `AI/orin/face_emotion.py` | 표정 모델 점수 그대로 (-1~+1) |
+| `position` | 얼굴 중심의 정렬된 Depth | 카메라 광학 좌표(m). Depth가 없으면 NaN |
+| `action` | Qwen(8080), 사람이 보인 최근 3회 다수결 | 기존 대화 코드와 같은 프롬프트. Qwen이 꺼졌거나 20초 넘게 판단이 없으면 `other` |
+
+- 가장 큰 얼굴 한 명만 보냅니다. 얼굴이 없으면 빈 목록을 보냅니다.
+- 얼굴은 안 보이지만 Qwen이 사람을 봤으면(예: 손으로 얼굴 가림) `person_id`가 `unknown`인 한 명을 보냅니다. 동작(`cover_face` 등)은 그대로 들어갑니다.
+- 카메라 영상이 1초 넘게 분석되지 않으면 보내지 않습니다. 받는 쪽은 이를 인식 노드 멈춤으로 봅니다.
+- Qwen은 이 노드만 부릅니다. 기존 `voice_vision_chat_moonshine.py`는 카메라를 직접 열기 때문에 동시에 켜지 않습니다.
+- 끄려면 `people:=false`, Qwen 없이 시험하려면 `use_vlm:=false`를 지정합니다.
+
+```bash
+bash run-real.sh python_site_packages:="$HOME/pyvenv/lib/python3.12/site-packages"
+# 다른 터미널에서
+source /opt/ros/jazzy/setup.bash && source ~/mobi_fall_ros2_build/install/local_setup.bash
+ros2 topic hz /perception/people     # 약 5Hz
+ros2 topic echo /perception/people
+```
+
+## 대화 노드 `conversation` (Orin 전용)
+
+`run-real.sh`를 실행하면 기본으로 함께 켜집니다. 기존 AI 대화 앱을 고치지 않고 불러서 씁니다.
+
+| 하는 일 | 쓰는 코드 |
+| --- | --- |
+| 듣기 | `voice_vision_chat_whisper.py`의 Whisper (마이크·녹음 설정은 `robot_runtime.py` 그대로) |
+| 대사 | `robot_runtime.make_line` (PC의 Kanana, 기억·약·응급·날씨·시간 대답) |
+| 말하기 | `robot_runtime.Speaker` (Typecast 은경) |
+| 관찰 | 카메라 대신 `/perception/people` 구독. Qwen은 `people_tracker`만 부릅니다 |
+| 먼저 말 걸기 | 기존 규칙 그대로 (사람 등장·웃음·얼굴 가림·표정 흐름, 간격 설정 포함) |
+
+- 기존 대화 앱(`robot-start.sh`)과 동시에 켜지 않습니다. 마이크와 스피커를 같이 쓰기 때문입니다.
+- `memory.db`, `chat_log.csv`는 `talk_runtime_dir`(`run-real.sh`에서 기본 `AI/orin`)에 그대로 씁니다.
+- 대화 노드를 켜면 낙상 안부는 대화 노드가 말하고(`fall_check_in` 꺼짐), 대답은 `care_emotion`이 판단합니다.
+- 대화 노드 없이 시험하려면 `conversation:=false`를 지정합니다. 이때는 예전처럼 `fall_check_in`이 안부를 말합니다.
+- `run-real.sh`는 같은 저장소의 `AI/orin`을 인식과 대화에 연결합니다. 별도 경로를 사용할 때는 `runtime_dir:=`와 `talk_runtime_dir:=`로 지정합니다.
+
+```bash
+bash run-real.sh python_site_packages:="$HOME/pyvenv/lib/python3.12/site-packages"
+# 다른 터미널
+ros2 topic echo /interaction/state
+ros2 topic echo /interaction/heard
+```
+
+| 대답 해석 (`care_emotion/reply_rules.py`) | 예 |
+| --- | --- |
+| 괜찮음 | 괜찮아요, 일어났어, 안 아파, 네 |
+| 도움 필요 | 도와주세요, 아파, 못 일어나겠어, 괜찮지 않아, 119, 어지러워 |
+| 판단 못 함 | 그 밖의 말 → 계속 기다림, 12초 지나면 무응답 |
+
+## 대시보드 (Orin 전용)
+
+기존 웹 대시보드(`dashboard_server.py`)를 대화 노드 안에서 켭니다. 주소는 `http://<Orin-IP>:8090`입니다. 관리자 PIN 설정 방법은 기존과 같습니다.
+
+| 화면 | 어디서 받나 |
+| --- | --- |
+| 카메라 영상 | D435 컬러 토픽 (`color_topic`) |
+| 사용자·표정·동작 | `/perception/people` |
+| 대화 내용·마이크 상태·대화 일시정지 | 대화 노드 |
+| 기억 보기·삭제, 목소리 설정 | 대화 노드 (`memory_store`, Typecast) |
+| 얼굴 등록 | `/perception/register_face` 액션 → `people_tracker`가 카메라로 등록 (피드백으로 진행률, 실패 이유는 `reason`) |
+| 사용자 목록·이름 바꾸기 | `runtime_dir`의 얼굴 특징값 파일 |
+
+- 얼굴 등록 중에는 기존처럼 대화가 멈춥니다. 등록이 끝나면 대시보드에서 대화를 다시 켭니다.
+- 얼굴 ID는 기존 규칙대로 최근 7번 중 5번 이상 같아야 확정합니다.
+- 낙상 자세 그래프(`pose`)는 아직 토픽이 없어 표시하지 않습니다.
+- 끄려면 `dashboard:=false`를 지정합니다.
+
+## 실행 설정 (`run-real.sh`)
+
+- `~/.config/care-robot/env`(Typecast 키, 대시보드 PIN)를 `AI/robot-start.sh`처럼 자동으로 읽습니다.
+- `python_site_packages:=`를 적지 않으면 `~/pyvenv/lib/python3.12/site-packages`를 자동으로 씁니다(`ROBOT_VENV`로 바꿀 수 있음).

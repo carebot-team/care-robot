@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>감정 돌봄 로봇</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header>
+    <div>
+      <p class="eyebrow">마음을 살피는 로컬 케어 시스템</p>
+      <h1>감정 돌봄 로봇</h1>
+    </div>
+    <div class="header-actions">
+      <span id="overallStatus" class="status-pill">시스템 확인 중</span>
+      <span id="clock">--:--:--</span>
+      <button id="fullscreenBtn" class="ghost">전체화면</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="camera-card panel">
+      <div class="panel-title">
+        <div><span class="live-dot"></span>실시간 돌봄 화면</div>
+        <div class="camera-actions">
+          <span id="poseState" class="pose-state disabled">Pose 준비 중</span>
+          <button id="mirrorBtn" class="small active" aria-pressed="true">거울 모드</button>
+          <button id="zoomOutBtn" class="small" aria-label="카메라 화면 축소">−</button>
+          <button id="zoomLabel" class="small" title="100%로 초기화">100%</button>
+          <button id="zoomInBtn" class="small" aria-label="카메라 화면 확대">＋</button>
+          <button id="videoBtn" class="small">영상 숨기기</button>
+        </div>
+      </div>
+      <div id="videoWrap" class="video-wrap">
+        <img id="cameraFeed" alt="RealSense 실시간 영상">
+        <div class="video-overlay">
+          <strong id="overlayUser">사용자 확인 중</strong>
+          <span id="overlayEmotion">감정 확인 중</span>
+          <span id="overlayPose">낙상 감지 준비 중</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="status-grid">
+      <article class="panel identity-card">
+        <div class="panel-title">사용자</div>
+        <div id="userAvatar" class="avatar">?</div>
+        <h2 id="userName">확인 중</h2>
+        <p id="userId" class="muted">ID 없음</p>
+        <div class="meter"><span id="similarityBar"></span></div>
+        <p id="similarity">유사도 --</p>
+        <button id="memoryBtn" class="secondary">사용자 기억 보기</button>
+      </article>
+
+      <article class="panel emotion-card">
+        <div class="panel-title">현재 표정</div>
+        <div id="emotionValue" class="emotion-value">--</div>
+        <p id="emotionState">변화 확인 중</p>
+        <div class="metric-grid">
+          <div><span>현재</span><strong id="valence">--</strong></div>
+          <div><span>평소</span><strong id="base">--</strong></div>
+          <div><span>평균</span><strong id="avg">--</strong></div>
+          <div><span>변화</span><strong id="delta">--</strong></div>
+        </div>
+      </article>
+
+      <article class="panel service-card">
+        <div class="panel-title">시스템 상태</div>
+        <ul class="service-list">
+          <li><span id="qwenDot" class="status-dot"></span>Qwen 비전 서버</li>
+          <li><span id="kananaDot" class="status-dot"></span>Kanana 대화 서버</li>
+          <li><span id="typecastDot" class="status-dot"></span>Typecast 음성</li>
+          <li><span id="micDot" class="status-dot"></span><span id="micStatus">마이크 준비 중</span></li>
+        </ul>
+        <button id="conversationBtn" class="primary">대화 일시정지</button>
+      </article>
+    </section>
+
+    <section id="graphPanel" class="panel graph-card">
+      <div class="panel-title">
+        <div>최근 감정 변화 <span class="muted">실행 중 메모리 기록</span></div>
+        <div class="graph-actions">
+          <div class="range-buttons" aria-label="감정 그래프 시간 범위">
+            <button class="small range active" data-seconds="60">1분</button>
+            <button class="small range" data-seconds="180">3분</button>
+            <button class="small range" data-seconds="300">5분</button>
+          </div>
+          <button id="graphBtn" class="small">그래프 숨기기</button>
+        </div>
+      </div>
+      <canvas id="emotionGraph" width="1200" height="280"></canvas>
+      <div class="legend"><span class="legend-valence">현재 감정</span><span class="legend-average">최근 평균</span><span id="rangeLabel">최근 1분</span></div>
+    </section>
+
+    <section class="panel dialogue-card">
+      <div class="panel-title">최근 대화</div>
+      <div class="speech user"><span>사용자</span><p id="userText">아직 인식된 문장이 없습니다.</p></div>
+      <div class="speech ai"><span>AI</span><p id="aiText">아직 생성된 답변이 없습니다.</p></div>
+    </section>
+
+    <section class="panel admin-card">
+      <div class="panel-title">관리자 기능</div>
+      <div id="adminStatus" class="admin-status hidden">
+        <strong id="adminStatusText"></strong>
+        <div class="progress"><span id="adminProgress"></span></div>
+      </div>
+      <div class="admin-grid">
+        <button id="registerFaceBtn">얼굴 신규 등록 <small>새 사용자 추가</small></button>
+        <button id="renameUserBtn">사용자 이름 변경 <small>얼굴 특징 유지</small></button>
+        <button id="deleteMemoryBtn">잘못된 기억 삭제 <small>휴지통 보관</small></button>
+        <button id="soundSettingsBtn">음량·말하기 속도 <small>즉시 적용</small></button>
+      </div>
+    </section>
+  </main>
+
+  <div id="memoryModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="memoryTitle">
+    <section class="modal-card">
+      <div class="modal-header">
+        <div>
+          <p class="eyebrow">사용자별 개인 기억</p>
+          <h2 id="memoryTitle">사용자 기억</h2>
+        </div>
+        <button id="memoryCloseBtn" class="modal-close" aria-label="기억 창 닫기">×</button>
+      </div>
+      <div id="memoryContent" class="memory-box">기억을 불러오는 중입니다.</div>
+      <p class="privacy-note">얼굴 사진은 저장하지 않으며, 현재 확인된 사용자의 기억만 표시합니다.</p>
+      <button id="memoryDoneBtn" class="primary">확인</button>
+    </section>
+  </div>
+
+  <div id="adminModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="adminModalTitle">
+    <section class="modal-card">
+      <div class="modal-header">
+        <div>
+          <p class="eyebrow">관리자 설정</p>
+          <h2 id="adminModalTitle">설정</h2>
+        </div>
+        <button id="adminModalClose" class="modal-close" aria-label="관리 창 닫기">×</button>
+      </div>
+      <div id="adminModalContent"></div>
+      <p id="adminModalError" class="form-error hidden"></p>
+      <div class="modal-actions">
+        <button id="adminModalCancel">취소</button>
+        <button id="adminModalSubmit" class="primary">적용</button>
+      </div>
+    </section>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

@@ -14,6 +14,7 @@ use <parts/06_head_frame.scad>
 use <parts/07_arm.scad>
 use <parts/08_mic_speaker.scad>
 use <parts/09_hub_holder.scad>
+use <parts/10_front_cover.scad>
 
 show_items = true;   // 장비 상자
 show_tb    = true;   // 와플 파이
@@ -121,6 +122,10 @@ items = concat(plates, supports, [
               m_head_frame, [1, 1, 1, 0.25], true),
     head_item("화면", head_screen_box(), m_screen, "navy"),
     head_item("D435", head_cam_box(), m_d435, "dimgray"),
+    // 10 앞면 커버 (판 근사 상자들, 그림은 show_parts) + 10b 받침 + 나사 기둥
+    for (b = cover_boxes()) BX("10 앞면 커버", [[xf + b[0][0], b[0][1], b[0][2]], b[1]], m_front_cover * b[2], "khaki", 0, "커버", true),
+    for (b = cover_boss_boxes()) BX("10 커버 나사 기둥", [[xf + b[0][0], b[0][1], b[0][2]], b[1]], 0, "khaki", 0, "커버"),
+    for (b = cover_anchor_boxes()) BX("10b 커버 받침", [[xf + b[0][0], b[0][1], b[0][2]], b[1]], m_cover_anchor, "khaki", 0, "커버"),
     // 배선 (무게만)
     B("배선", [layer_cx, 0], layer_top(1), [1, 1, layer_bot(3) - layer_top(1)], m_wires, "red", 0, "virtual"),
 ]);
@@ -128,9 +133,10 @@ items = concat(plates, supports, [
 // ---------- 그리기 ----------
 if (show_tb) dummy_waffle_pi();
 if (show_items)
-    for (it = items) if (it[5] != "virtual" && it[5] != "tb" && !(show_parts && (it[5] == "neck" || search("어깨", it[5]) != [] || search("08", it[0]) != [] || it[0] == "09 USB 허브 거치대" || it[0] == "마이크 XVF3800" || (it[5] == "head" && (search("목", it[0]) != [] || it[0] == "06 머리 프레임" || it[0] == "화면" || it[0] == "D435")))))
+    for (it = items) if (it[5] != "virtual" && it[5] != "tb" && !(show_parts && (it[5] == "neck" || search("어깨", it[5]) != [] || search("08", it[0]) != [] || it[0] == "09 USB 허브 거치대" || it[5] == "커버" || it[0] == "마이크 XVF3800" || (it[5] == "head" && (search("목", it[0]) != [] || it[0] == "06 머리 프레임" || it[0] == "화면" || it[0] == "D435")))))
         color(it[4], it[6] ? 0.25 : undef) translate(it[1]) cube(it[2]);
 if (show_parts) {
+    translate([xf, 0, 0]) { color("khaki", 0.5) front_cover(); color("khaki") cover_anchors_assembled(); }
     translate(hub_o) color("khaki") hub_holder();
     translate([spk_front, 0, spk_cz]) color("khaki") spk_bracket();
     translate([mic_cx, 0, layer_top(4)]) {
@@ -217,6 +223,7 @@ arm_free_in = -arm_free_to(0, -1, 90);
 d = find("D435");
 d435_eye = [d[1][0] + d[2][0], d[1][2] + d[2][2] / 2];
 edge_angle = atan((d435_eye[1] - tb_top_z) / (tb_body_cx + tb_body_l / 2 - d435_eye[0]));
+cover_angle = atan((d435_eye[1] - cover_top()[2]) / (xf + cover_top()[1] - d435_eye[0]));
 height = max([for (it = items) top(it)]);
 
 // 끄덕임 범위: 머리 바깥 점들을 축 둘레로 돌려 목 아래쪽 장애물(옆에서 본 사각형, y는 겹친다고 봄)에 닿는지
@@ -228,7 +235,8 @@ nod_obst = [
     [-pan_box[1][1] / 2, pan_box[1][1] / 2, neck_z0 - tilt_ax_z, neck_z0 + pan_box[1][2] - tilt_ax_z, max(abs(pan_box[0][0]), abs(pan_box[0][0] + pan_box[1][0]))],
     [tilt_box[0][0], tilt_box[0][0] + tilt_box[1][0], -neck_tilt_axis_z(), tilt_box[1][2] - neck_tilt_axis_z(), tilt_box[1][1] / 2],
     [xb - head_o[0], xf - head_o[0], -1000, neck_z0 - tilt_ax_z, 1000],
-    [mic_cx - mic_r - head_o[0], mic_cx + mic_r - head_o[0], -1000, neck_z0 + mic_case_z0() + xvf_case_h - tilt_ax_z, mic_r]];
+    [mic_cx - mic_r - head_o[0], mic_cx + mic_r - head_o[0], -1000, neck_z0 + mic_case_z0() + xvf_case_h - tilt_ax_z, mic_r],
+    [xf + cover_top()[0] - head_o[0], xf + cover_top()[1] - head_o[0], -1000, cover_top()[2] - tilt_ax_z, cover_top()[3]]];
 function rot_xz(p, a) = [p[0] * cos(a) + p[1] * sin(a), -p[0] * sin(a) + p[1] * cos(a)];   // 아래로 숙이면 +a
 function hit(a) = len([for (p = head_low_pts(), o = nod_obst) let(q = rot_xz(p, a))
     if (q[0] > o[0] && q[0] < o[1] && q[1] > o[2] && q[1] < o[3] && p[2] < o[4]) 1]) > 0;
@@ -251,7 +259,7 @@ echo(str("마이크-스피커 거리 ", fmt(mic_spk), "mm", mic_spk < mic_speake
 echo(str("팔 끝-와플 파이 윗판 틈 ", fmt(arm_clear), "mm", arm_clear < arm_plate_min ? "  ← 기준 미달" : ""));
 echo(str("팔 안으로 접기 (2축): ", arm_free_in, "°까지 안 닿음 (층 판 귀 +1mm, 와플 파이 차체). 바깥으로는 90°까지 막는 것 없음 (가로대가 05b 볼에 닿는 건 120° 넘어서)"));
 echo(str("라이다를 가리는 첫 층 서포트 각도 합 ", fmt(lidar_block), "°"));
-echo(str("D435: 하체 앞 모서리는 아래 ", fmt(edge_angle), "° → 고개를 ", fmt(edge_angle - 29), "° 넘게 숙이면 화면 아래에 보임"));
+echo(str("D435: 하체 앞 모서리는 아래 ", fmt(edge_angle), "° → 고개를 ", fmt(edge_angle - 29), "° 넘게 숙이면 화면 아래에 보임 / 앞면 커버 위 모서리는 아래 ", fmt(cover_angle), "° → ", fmt(cover_angle - 29), "° 넘게 숙이면 보임"));
 echo(str("어깨 1축이 돌 때: 05b 관(반지름 ", tube[0], ")과 3층 판 ", fmt(sh_gap_lo), "mm, 4층 판 ", fmt(sh_gap_hi), "mm, 층 서포트 ", fmt(sh_gap_sup), "mm",
          min(sh_gap_lo, sh_gap_hi, sh_gap_sup) < 1 ? "  ← 1mm 미만" : "", " / 관 밖 부분은 |y| ", fmt(tube[2]), " (판 귀 ", layer_out / 2, ")"));
 echo(str("끄덕임: 아래로 ", nod_free_down, "°, 위로 ", nod_free_up, "°까지 안 닿음 (목표 아래 ", head_nod()[1], "°, 위 ", head_nod()[0], "°, 60° 넘으면 60)",

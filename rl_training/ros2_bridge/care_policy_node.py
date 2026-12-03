@@ -31,6 +31,7 @@ import onnxruntime as ort
 
 from rl_training.common.safety_shield import SafetyShield
 from rl_training.common.schema import (
+    QWEN_SCENE_ACTIONS,
     TOTAL_ACTION_DIM,
     CameraPerceptionPacket,
     EmotionInternalState,
@@ -106,6 +107,7 @@ class PolicyRuntimeAdapter:
         self._prev_obs: np.ndarray | None = None
         self._prev_raw_action: np.ndarray | None = None
         self._last_chat_time_sec: float = -3600.0
+        self._scene_context: tuple[float, str, str] | None = None  # (stamp, person_id, action)
         self._transitions: dict[str, list[np.ndarray | float]] = {
             "obs": [],
             "action": [],
@@ -144,18 +146,30 @@ class PolicyRuntimeAdapter:
         primary = min(people, key=_rank)
         px, py, pz = float(primary.get("x", 0.0)), float(primary.get("y", 0.0)), float(primary.get("z", 5.0))
         dist_m, bearing_rad = camera_optical_to_polar(px, py, pz)
+        pid = str(primary.get("person_id", "unknown"))
         emo_name = str(primary.get("face_emotion", "unknown"))
         act_name = str(primary.get("action", "none"))
+        # Merge recent /perception/scene_context action (wave/sleepy/head_down) if person matches
+        if self._scene_context is not None:
+            sc_stamp, sc_pid, sc_act = self._scene_context
+            if (now_sec - sc_stamp) <= 10.0 and sc_pid == pid and sc_act in QWEN_SCENE_ACTIONS:
+                act_name = sc_act
         valence = float(primary.get("valence", 0.0))
         # Estimate arousal proxy from discrete emotion & action until Person.msg adds arousal
-        arousal = 0.75 if emo_name in ("surprised", "angry") or act_name in ("clap", "cover_face") else (
-            0.55 if emo_name == "happy" or act_name in ("smile", "hug") else 0.25
+        arousal = (
+            0.08
+            if act_name == "sleepy"
+            else (
+                0.78
+                if emo_name in ("surprised", "angry") or act_name in ("clap", "wave", "cover_face")
+                else (0.55 if emo_name == "happy" or act_name in ("smile", "hug") else 0.25)
+            )
         )
         self.aggregator.update_camera(
             CameraPerceptionPacket(
                 stamp=now_sec,
                 person_detected=True,
-                person_id=str(primary.get("person_id", "unknown")),
+                person_id=pid,
                 rel_dist_m=dist_m,
                 bearing_rad=bearing_rad,
                 position_xyz=(px, py, pz),
@@ -171,6 +185,21 @@ class PolicyRuntimeAdapter:
                 depth_grid=prev.depth_grid,
             )
         )
+
+    def ingest_scene_context(self, now_sec: float, payload: dict[str, Any]) -> None:
+        """Ingest /perception/scene_context JSON ({person_id, action, event}) from people_tracker."""
+        pid = payload.get("person_id")
+        act = payload.get("action")
+        if not isinstance(pid, str) or act not in QWEN_SCENE_ACTIONS:
+            return
+        self._scene_context = (now_sec, pid, act)
+        cam = self.aggregator.camera
+        if cam.person_detected and cam.person_id == pid:
+            cam.qwen_action = act
+            if act == "sleepy":
+                cam.arousal = 0.08
+            elif act == "wave":
+                cam.arousal = 0.78
 
     def ingest_fall_event(
         self, now_sec: float, level: str, confidence: float, person_id: str, xyz: tuple[float, float, float]
@@ -367,6 +396,7 @@ class CarePolicyNode(Node):  # pragma: no cover - requires ROS 2 Jazzy + care_in
         state_qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
 
         self.create_subscription(PersonArray, "/perception/people", self._on_people, 10)
+        self.create_subscription(String, "/perception/scene_context", self._on_scene_context, 1)
         self.create_subscription(FallEvent, "/perception/fall", self._on_fall, 10)
         self.create_subscription(Touch, "/hardware/touch", self._on_touch, 10)
         self.create_subscription(BodyEvent, "/hardware/body", self._on_body, 10)
@@ -408,6 +438,14 @@ class CarePolicyNode(Node):  # pragma: no cover - requires ROS 2 Jazzy + care_in
             for p in msg.people
         ]
         self.adapter.ingest_person_array(self._now_sec(), msg.header.frame_id, people)
+
+    def _on_scene_context(self, msg: Any) -> None:
+        try:
+            payload = json.loads(msg.data)
+        except json.JSONDecodeError:
+            return
+        if isinstance(payload, dict):
+            self.adapter.ingest_scene_context(self._now_sec(), payload)
 
     def _on_fall(self, msg: Any) -> None:
         self.adapter.ingest_fall_event(

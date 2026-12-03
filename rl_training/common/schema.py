@@ -7,13 +7,15 @@ from enum import IntEnum
 
 import numpy as np
 
-# Official care_interfaces v1 & firmware/esp32_face/face/face_ui.h vocabularies
+# Official care_interfaces v1, care_perception/people_utils.py, robot_runtime.py & esp32_face vocabularies
 QWEN_EMOTIONS = ("happy", "sad", "angry", "surprised", "neutral", "unknown")
 QWEN_ACTIONS = ("smile", "cover_face", "hug", "clap", "none", "other")
+QWEN_SCENE_ACTIONS = ("wave", "sleepy", "head_down")  # /perception/scene_context
+ALL_QWEN_ACTIONS = QWEN_ACTIONS + QWEN_SCENE_ACTIONS  # 9 total actions
 TOUCH_GESTURES = ("none", "tap", "stroke", "hold")
 BODY_EVENT_KINDS = ("none", "lifted", "put_down", "tilted")
 INTERACTION_STATES = ("idle", "listening", "thinking", "speaking")
-EMOTION_MOODS = ("neutral", "happy", "sulky", "worried")
+EMOTION_MOODS = ("neutral", "happy", "excited", "sad", "sulky", "worried")  # Matches ROBOT_MOOD_KO
 ROBOT_ACTION_TYPES = ("greet", "check_on", "approach", "patrol", "stop")
 ROBOT_GESTURES = ("none", "nod", "shake", "wave", "flap", "droop")
 ROBOT_GAZES = ("follow", "search", "hold")
@@ -37,7 +39,7 @@ ESP32_FACES = (
     "cool",
 )
 
-STATE_DIM = 40  # 30 core + 6 Qwen Person.action + 2 Touch.gesture + 2 Utterance context
+STATE_DIM = 43  # 30 core + 9 Qwen actions (incl. wave/sleepy/head_down) + 2 Touch.gesture + 2 Utterance
 DEPTH_GRID_SIZE = 64
 NUM_INTENTS = 5
 CONT_ACTION_DIM = 4

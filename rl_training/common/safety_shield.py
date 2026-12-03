@@ -142,13 +142,17 @@ class SafetyShield:
                 intent = HighLevelIntent.KEEP_DISTANCE_OBSERVE
             overrides.append("RPI_LIDAR_MIN_DIST")
 
-        # Priority 3: Mic / Kanana speaking, listening, thinking lock & cooldown
+        # Priority 3: Mic / Kanana speaking, listening, thinking lock, cooldown, or sleepy elder
         mic_busy = (
             mic.is_speaking
             or mic.is_listening
             or mic.interaction_state in ("speaking", "listening", "thinking")
         )
-        if trigger_kanana and (mic_busy or mic.since_last_chat_min < self.CHAT_COOLDOWN_MIN):
+        if trigger_kanana and cam.person_detected and cam.qwen_action == "sleepy":
+            trigger_kanana = False
+            intent = HighLevelIntent.WAIT
+            overrides.append("ELDER_SLEEPY_QUIET")
+        elif trigger_kanana and (mic_busy or mic.since_last_chat_min < self.CHAT_COOLDOWN_MIN):
             trigger_kanana = False
             if intent == HighLevelIntent.INITIATE_GREETING:
                 intent = HighLevelIntent.KEEP_DISTANCE_OBSERVE
@@ -200,14 +204,22 @@ class SafetyShield:
         touched = stm.body_touch or esp.head_touch
         is_stroke = stm.touch_gesture == "stroke" or esp.touch_gesture == "stroke"
 
-        # 1) Determine EmotionState.mood (4 official values: neutral, happy, sulky, worried)
-        if emo.worry >= 0.55 or cam.qwen_action == "cover_face" or cam.face_emotion in ("sad", "angry"):
+        # 1) Determine EmotionState.mood (6 official values matching ROBOT_MOOD_KO)
+        if cam.person_detected and cam.qwen_action == "sleepy":
+            mood, intensity = "neutral", 0.25
+        elif emo.worry >= 0.60 or cam.face_emotion == "angry":
             mood = "worried"
-            intensity = float(np.clip(max(emo.worry, abs(cam.valence)), 0.4, 1.0))
+            intensity = float(np.clip(max(emo.worry, abs(cam.valence)), 0.45, 1.0))
+        elif cam.qwen_action in ("cover_face", "head_down") or cam.face_emotion == "sad":
+            mood = "sad"
+            intensity = float(np.clip(max(abs(cam.valence), emo.worry, 0.55), 0.4, 1.0))
         elif emo.gloom >= 0.55 or mic.utterance_sentiment < -0.5:
             mood = "sulky"
             intensity = float(np.clip(max(emo.gloom, 0.5), 0.3, 1.0))
-        elif emo.joy >= 0.55 or touched or cam.qwen_action in ("smile", "clap", "hug"):
+        elif cam.qwen_action in ("clap", "hug", "wave") or (emo.joy >= 0.78 and exp_gain >= 0.7):
+            mood = "excited"
+            intensity = float(np.clip(max(emo.joy, exp_gain, 0.75), 0.5, 1.0))
+        elif emo.joy >= 0.55 or touched or cam.qwen_action == "smile":
             mood = "happy"
             intensity = float(np.clip(max(emo.joy, exp_gain), 0.4, 1.0))
         else:
@@ -215,19 +227,23 @@ class SafetyShield:
             intensity = 0.35
 
         # 2) Rich 17-expression selection (firmware/esp32_face/face/face_ui.h)
-        if mood == "worried":
-            if cam.qwen_action == "cover_face" or cam.face_emotion == "sad":
-                face, gesture = ("cry" if intensity > 0.85 else "sad"), "droop"
-            else:
-                face, gesture = "worried", "nod"
+        if cam.person_detected and cam.qwen_action == "sleepy":
+            face, gesture = "sleepy", "none"
+        elif mood == "worried":
+            face, gesture = "worried", "nod"
+        elif mood == "sad":
+            face, gesture = ("cry" if intensity > 0.85 else "sad"), "droop"
         elif mood == "sulky":
             face = "sad" if intensity >= 0.65 else "confused"
             gesture = "droop"
+        elif mood == "excited":
+            if (touched or is_stroke) and emo.intimacy >= 0.55:
+                face, gesture = "love", "flap"
+            else:
+                face, gesture = "excited", ("wave" if cam.qwen_action == "wave" else "flap")
         elif mood == "happy":
             if (touched or is_stroke) and emo.intimacy >= 0.55:
                 face, gesture = "love", "flap"
-            elif cam.qwen_action in ("clap", "hug") or (intensity >= 0.78 and exp_gain >= 0.7):
-                face, gesture = "excited", "flap"
             elif touched and exp_gain >= 0.5:
                 face, gesture = "wink", "wave"
             elif action.intent == HighLevelIntent.INITIATE_GREETING:

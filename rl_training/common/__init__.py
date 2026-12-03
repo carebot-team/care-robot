@@ -2,6 +2,7 @@
 
 from rl_training.common.safety_shield import SafetyShield
 from rl_training.common.schema import (
+    ALL_QWEN_ACTIONS,
     BODY_EVENT_KINDS,
     CONT_ACTION_DIM,
     DEPTH_GRID_SIZE,
@@ -11,6 +12,7 @@ from rl_training.common.schema import (
     NUM_INTENTS,
     QWEN_ACTIONS,
     QWEN_EMOTIONS,
+    QWEN_SCENE_ACTIONS,
     ROBOT_ACTION_TYPES,
     ROBOT_GAZES,
     ROBOT_GESTURES,
@@ -33,6 +35,7 @@ from rl_training.common.schema import (
 from rl_training.common.state_aggregator import StateAggregator
 
 __all__ = [
+    "ALL_QWEN_ACTIONS",
     "BODY_EVENT_KINDS",
     "CONT_ACTION_DIM",
     "DEPTH_GRID_SIZE",
@@ -42,6 +45,7 @@ __all__ = [
     "NUM_INTENTS",
     "QWEN_ACTIONS",
     "QWEN_EMOTIONS",
+    "QWEN_SCENE_ACTIONS",
     "ROBOT_ACTION_TYPES",
     "ROBOT_GAZES",
     "ROBOT_GESTURES",

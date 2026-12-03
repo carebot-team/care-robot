@@ -230,13 +230,14 @@ def test_care_sim_interactive_hooks_and_render_state() -> None:
 
 
 def test_care_interfaces_v1_qwen_kanana_and_fall_delegation(tmp_path: Path) -> None:
-    from rl_training.common.schema import ESP32_FACES, classify_utterance_sentiment
+    from rl_training.common.schema import EMOTION_MOODS, ESP32_FACES, classify_utterance_sentiment
 
-    assert STATE_DIM == 40
+    assert STATE_DIM == 43
+    assert set(EMOTION_MOODS) == {"neutral", "happy", "excited", "sad", "sulky", "worried"}
     assert classify_utterance_sentiment("모비야 고마워!") > 0
     assert classify_utterance_sentiment("좀 쉴게 조용히 해줘") < 0
 
-    # Export minimal ONNX policy and verify native care_interfaces ingestion
+    # Export minimal ONNX policy and verify native care_interfaces + scene_context ingestion
     cfg = StormConfig(use_depth_cnn=False, d_model=32, n_layers=1, n_heads=2, stoch_dims=4, stoch_classes=4, context_len=4)
     wm = StormWorldModel(cfg)
     ac = StormActorCritic(cfg)
@@ -257,14 +258,30 @@ def test_care_interfaces_v1_qwen_kanana_and_fall_delegation(tmp_path: Path) -> N
     adapter.ingest_utterance(now_sec=10.0, text="모비야 반가워")
     obs, _ = adapter.aggregator.build_observation(10.0)
     assert obs[30] == 1.0  # Qwen action "smile" one-hot
-    assert obs[36] == 1.0  # Touch.STROKE
-    assert obs[38] == 1.0  # Positive utterance
+    assert obs[39] == 1.0  # Touch.STROKE
+    assert obs[41] == 1.0  # Positive utterance
     cmd_happy = adapter.step(now_sec=10.0)
     assert cmd_happy.esp32_expression in ESP32_FACES
     assert cmd_happy.esp32_expression == "love"
     assert cmd_happy.robot_gesture == "flap"
 
-    # 2) FallEvent.CONFIRMED -> yields cleanly to team's fall_response.py (no competing action)
+    # 2) /perception/scene_context (sleepy) -> suppresses proactive greeting & shows sleepy face
+    adapter.ingest_scene_context(now_sec=10.5, payload={"person_id": "grandpa_1", "action": "sleepy", "event": "sleeping on sofa"})
+    obs_sleep, _ = adapter.aggregator.build_observation(10.5)
+    assert obs_sleep[37] == 1.0  # "sleepy" one-hot
+    cmd_sleep = adapter.shield.filter(PolicyAction(intent=HighLevelIntent.INITIATE_GREETING), adapter.aggregator)
+    assert cmd_sleep.trigger_kanana_proactive is False
+    assert cmd_sleep.esp32_expression == "sleepy"
+    assert "ELDER_SLEEPY_QUIET" in cmd_sleep.override_reason
+
+    # 3) /perception/scene_context (wave) -> excited mood
+    adapter.ingest_scene_context(now_sec=10.7, payload={"person_id": "grandpa_1", "action": "wave", "event": "waving hand"})
+    obs_wave, _ = adapter.aggregator.build_observation(10.7)
+    assert obs_wave[36] == 1.0  # "wave" one-hot
+    cmd_wave = adapter.shield.filter(PolicyAction(intent=HighLevelIntent.APPROACH_FRONT), adapter.aggregator)
+    assert cmd_wave.emotion_mood == "excited"
+
+    # 4) FallEvent.CONFIRMED -> yields cleanly to team's fall_response.py (no competing action)
     adapter.ingest_fall_event(now_sec=11.0, level="confirmed", confidence=0.95, person_id="grandpa_1", xyz=(0.0, 0.2, 1.5))
     cmd_fall = adapter.step(now_sec=11.0)
     assert cmd_fall.yielded_to_fall_response is True

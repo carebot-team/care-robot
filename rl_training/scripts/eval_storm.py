@@ -1,0 +1,96 @@
+"""Evaluate trained STORM checkpoint across all 5 Mobi care personas and compare to Random."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+import numpy as np
+import torch
+
+from rl_training.algorithms.train_storm import EVAL_PERSONAS, evaluate_storm
+from rl_training.envs.care_sim_env import CareSimEnv
+from rl_training.world_model.storm import StormActorCritic, StormConfig, StormWorldModel
+
+
+def evaluate_random_baseline(episodes_per_persona: int = 5, max_steps: int = 160, seed: int = 1000) -> dict[str, float]:
+    env = CareSimEnv(use_depth_cnn=False, max_steps=max_steps)
+    ep_rewards, zero_col, fall_ok, sleepy_ok, wave_ok, hd_ok = [], [], [], [], [], []
+    idx = 0
+    for persona in EVAL_PERSONAS:
+        for _ in range(episodes_per_persona):
+            env.reset(seed=seed + idx, options={"persona": persona})
+            idx += 1
+            ep_rew = 0.0
+            info = {}
+            for _ in range(max_steps):
+                _, r, term, trunc, info = env.step(env.action_space.sample())
+                ep_rew += r
+                if term or trunc:
+                    break
+            ep_rewards.append(ep_rew)
+            zero_col.append(1.0 if info.get("total_collisions", 0) == 0 else 0.0)
+            if persona == "fall_emergency":
+                fall_ok.append(1.0 if info.get("fall_verified") else 0.0)
+            elif persona == "sleepy_rest":
+                sleepy_ok.append(0.0 if info.get("sleepy_disturbed") else 1.0)
+            elif persona == "friendly_wave":
+                wave_ok.append(1.0 if info.get("wave_responded") else 0.0)
+            elif persona == "gloomy_head_down":
+                hd_ok.append(1.0 if info.get("head_down_comforted") else 0.0)
+    return {
+        "eval/mean_reward": float(np.mean(ep_rewards)),
+        "eval/zero_collision_rate": float(np.mean(zero_col)),
+        "eval/fall_verify_rate": float(np.mean(fall_ok)) if fall_ok else 0.0,
+        "eval/sleepy_respect_rate": float(np.mean(sleepy_ok)) if sleepy_ok else 0.0,
+        "eval/wave_response_rate": float(np.mean(wave_ok)) if wave_ok else 0.0,
+        "eval/head_down_comfort_rate": float(np.mean(hd_ok)) if hd_ok else 0.0,
+    }
+
+
+def _fmt(title: str, m: dict[str, float]) -> str:
+    return (
+        f"{title:<18} | 평균보상 {m['eval/mean_reward']:+6.2f} "
+        f"| 무충돌 {m['eval/zero_collision_rate']*100:5.1f}% "
+        f"| 낙상확인 {m['eval/fall_verify_rate']*100:5.1f}% "
+        f"| 졸음배려 {m['eval/sleepy_respect_rate']*100:5.1f}% "
+        f"| 손짓응답 {m['eval/wave_response_rate']*100:5.1f}% "
+        f"| 고개숙임위로 {m['eval/head_down_comfort_rate']*100:5.1f}%"
+    )
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="5-Persona Care Report Card for trained STORM model")
+    parser.add_argument("--checkpoint", type=Path, required=True)
+    parser.add_argument("--episodes-per-persona", type=int, default=5)
+    parser.add_argument("--max-steps", type=int, default=160)
+    parser.add_argument("--seed", type=int, default=1000)
+    args = parser.parse_args()
+
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    ckpt = torch.load(args.checkpoint, map_location=device, weights_only=True)
+    cfg = StormConfig(**ckpt["storm_config"])
+    wm = StormWorldModel(cfg).to(device)
+    ac = StormActorCritic(cfg).to(device)
+    wm.load_state_dict(ckpt["wm_state_dict"])
+    ac.load_state_dict(ckpt["ac_state_dict"])
+
+    rand_metrics = evaluate_random_baseline(args.episodes_per_persona, args.max_steps, args.seed)
+    storm_metrics = evaluate_storm(wm, ac, cfg, device, args.episodes_per_persona, args.max_steps, args.seed)
+
+    print("=" * 108)
+    print(f"모비(Mobi) STORM 5대 돌봄 시나리오 성적표 (시나리오당 {args.episodes_per_persona}판, 총 {args.episodes_per_persona * 5}판)")
+    print("-" * 108)
+    print(_fmt("Random (비교군)", rand_metrics))
+    print(_fmt("STORM (학습모델)", storm_metrics))
+    print("=" * 108)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

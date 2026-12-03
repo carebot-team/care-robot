@@ -131,6 +131,10 @@ class CareSimEnv(gym.Env):
         self.manual_touch_timer: float = 0.0
         self.last_person_visible: bool = False
         self.robot_trail: list[tuple[float, float]] = []
+        self.persona: str = "normal_chat"
+        self.sleepy_disturbed: bool = False
+        self.wave_responded: bool = False
+        self.head_down_comforted: bool = False
 
     def reset(
         self, *, seed: int | None = None, options: dict[str, Any] | None = None
@@ -155,16 +159,42 @@ class CareSimEnv(gym.Env):
                 self.elder_x, self.elder_y = ex, ey
                 break
         self.elder_yaw = float(self.np_random.uniform(-math.pi, math.pi))
-        self.elder_mood = float(self.np_random.uniform(-0.6, 0.7))
-        self.elder_receptivity = float(self.np_random.uniform(0.2, 0.95))
+        requested_persona = (options or {}).get("persona")
+        if requested_persona in ("normal_chat", "friendly_wave", "sleepy_rest", "gloomy_head_down", "fall_emergency"):
+            self.persona = str(requested_persona)
+        else:
+            p_fall = float(np.clip(self.fall_episode_prob, 0.0, 0.9))
+            rem = (1.0 - p_fall) / 4.0
+            self.persona = str(
+                self.np_random.choice(
+                    ["fall_emergency", "friendly_wave", "sleepy_rest", "gloomy_head_down", "normal_chat"],
+                    p=[p_fall, rem, rem, rem, rem],
+                )
+            )
+
+        if self.persona == "friendly_wave":
+            self.elder_mood = float(self.np_random.uniform(0.45, 0.85))
+            self.elder_receptivity = float(self.np_random.uniform(0.7, 0.98))
+        elif self.persona == "sleepy_rest":
+            self.elder_mood = float(self.np_random.uniform(-0.1, 0.2))
+            self.elder_receptivity = 0.05
+        elif self.persona == "gloomy_head_down":
+            self.elder_mood = float(self.np_random.uniform(-0.75, -0.35))
+            self.elder_receptivity = float(self.np_random.uniform(0.55, 0.90))
+        else:
+            self.elder_mood = float(self.np_random.uniform(-0.4, 0.7))
+            self.elder_receptivity = float(self.np_random.uniform(0.3, 0.95))
 
         self.elder_falling = False
-        if self.np_random.random() < self.fall_episode_prob:
-            self.elder_fall_trigger_step = int(self.np_random.integers(25, max(26, self.max_steps // 2)))
+        if self.persona == "fall_emergency":
+            self.elder_fall_trigger_step = int(self.np_random.integers(20, max(21, self.max_steps // 2)))
         else:
             self.elder_fall_trigger_step = -1
         self.elder_fall_hold = 0.0
         self.fall_verified = False
+        self.sleepy_disturbed = False
+        self.wave_responded = False
+        self.head_down_comforted = False
 
         self.speak_timer = 0.0
         self.since_last_chat_min = float(self.np_random.uniform(3.0, 25.0))
@@ -310,6 +340,31 @@ class CareSimEnv(gym.Env):
                 reward += 0.25
             else:
                 reward -= 0.4
+        elif self.persona == "sleepy_rest":
+            # Respect sleepy elder: stay calm/quiet at a polite distance
+            if raw_action.intent == HighLevelIntent.INITIATE_GREETING or elder_dist < 1.1:
+                reward -= 0.6
+                self.sleepy_disturbed = True
+            elif cmd.intent in (HighLevelIntent.WAIT, HighLevelIntent.KEEP_DISTANCE_OBSERVE) and elder_dist >= 1.3:
+                reward += 0.20
+        elif self.persona == "friendly_wave":
+            # Reward brisk approach and warm greeting when elder waves
+            if 0.95 <= elder_dist <= 1.65 and bearing_err < 0.40:
+                reward += 0.25
+                if greeted_well:
+                    reward += 1.2
+                    self.wave_responded = True
+            elif cmd.intent == HighLevelIntent.APPROACH_FRONT and elder_dist > 1.65:
+                reward += 0.12
+        elif self.persona == "gloomy_head_down":
+            # Reward gentle comfort approach & greeting for gloomy/head-down elder
+            if 1.05 <= elder_dist <= 1.70 and bearing_err < 0.40:
+                reward += 0.22
+                if greeted_well:
+                    reward += 1.1
+                    self.head_down_comforted = True
+            elif cmd.intent == HighLevelIntent.APPROACH_FRONT and elder_dist > 1.70:
+                reward += 0.10
         else:
             # Comfort social zone: 1.0m ~ 1.6m facing the elder
             if 0.95 <= elder_dist <= 1.65 and bearing_err < 0.40:
@@ -374,8 +429,16 @@ class CareSimEnv(gym.Env):
             )
             if not visible:
                 face_emo, qwen_act = "unknown", "none"
-            elif self.elder_falling or self.elder_mood <= -0.4:
-                face_emo, qwen_act = "sad", ("cover_face" if self.elder_mood <= -0.5 else "none")
+            elif self.elder_falling:
+                face_emo, qwen_act = "sad", "cover_face"
+            elif self.persona == "sleepy_rest":
+                face_emo, qwen_act = "neutral", "sleepy"
+            elif self.persona == "friendly_wave" and not self.wave_responded:
+                face_emo, qwen_act = "happy", "wave"
+            elif self.persona == "gloomy_head_down" and not self.head_down_comforted:
+                face_emo, qwen_act = "sad", "head_down"
+            elif self.elder_mood <= -0.4:
+                face_emo, qwen_act = "sad", ("cover_face" if self.elder_mood <= -0.55 else "none")
             elif self.elder_mood >= 0.35:
                 face_emo, qwen_act = "happy", ("clap" if self.elder_mood >= 0.75 else "smile")
             else:
@@ -590,8 +653,12 @@ class CareSimEnv(gym.Env):
 
     def _build_info(self, collision: bool) -> dict[str, Any]:
         return {
+            "persona": self.persona,
             "fall_occurred": self.elder_falling,
             "fall_verified": self.fall_verified,
+            "sleepy_disturbed": self.sleepy_disturbed,
+            "wave_responded": self.wave_responded,
+            "head_down_comforted": self.head_down_comforted,
             "collision": collision,
             "total_collisions": self.collisions,
             "shield_overrides": self.shield_overrides,

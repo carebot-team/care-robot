@@ -7,8 +7,8 @@ import math
 import numpy as np
 
 from rl_training.common.schema import (
+    ALL_QWEN_ACTIONS,
     DEPTH_GRID_SIZE,
-    QWEN_ACTIONS,
     STATE_DIM,
     CameraPerceptionPacket,
     EmotionInternalState,
@@ -104,11 +104,11 @@ class StateAggregator:
         is_stroke = 1.0 if active_gesture == "stroke" else 0.0
         is_tap_or_hold = 1.0 if active_gesture in ("tap", "hold") else 0.0
 
-        # Qwen Person.action 6-dim one-hot
+        # Qwen Person.action + /perception/scene_context 9-dim one-hot
         qwen_act = self.camera.qwen_action if self.camera.person_detected else "none"
-        qwen_onehot = [1.0 if qwen_act == name else 0.0 for name in QWEN_ACTIONS]
+        qwen_onehot = [1.0 if qwen_act == name else 0.0 for name in ALL_QWEN_ACTIONS]
         if sum(qwen_onehot) == 0.0:
-            qwen_onehot[-1] = 1.0  # fallback to "other"
+            qwen_onehot[5] = 1.0  # fallback to "other"
 
         # /interaction/heard utterance sentiment with decay window
         utt_fresh = (now_sec - self.mic.utterance_stamp) <= self.UTTERANCE_DECAY_SEC

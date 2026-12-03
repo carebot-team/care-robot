@@ -8,12 +8,14 @@ include <params.scad>
 use <lib/dummies.scad>
 use <parts/03_neck_pan_base.scad>
 use <parts/04_neck_tilt_bracket.scad>
+use <parts/05_shoulder.scad>
 use <parts/06_head_frame.scad>
 
 show_items = true;   // 장비 상자
 show_tb    = true;   // 와플 파이
 show_parts = true;   // 다 그린 출력 부품은 상자 대신 실제 모양 (목, 머리 프레임)
 nod = 0;             // 고개 숙임 각도 (그림만. 아래로 +). 계산은 아래 "끄덕임 범위"
+pitch = 0;           // 어깨 1축 각도 (그림만. 팔을 앞으로 +)
 
 // ---------- 층 높이 ----------
 function layer_bot(i) = i == 1 ? tb_top_z + layer_gaps[0] : layer_top(i - 1) + layer_gaps[i - 1];
@@ -30,13 +32,17 @@ gap = 2;                       // 장비 사이 기본 틈
 function B(name, cxy, z0, s, m, col, layer = 0, group = "", shell = false) =
     [name, [cxy[0] - s[0] / 2, cxy[1] - s[1] / 2, z0], s, m, col, group, shell, layer];
 
-// 어깨: 1축 서보 2개는 몸통 안에 등을 맞대고(축 ±y), 2축 서보는 팔 뿌리(축 x)
-// 1축 서보는 눕힘 (3층 틈 35mm에 세우면 45.22mm라 안 들어감). 출력축은 뒤쪽 끝
+// 어깨 (부품 05): 1축 서보 2개는 3층에 눕혀(축 ±y, 출력면 바깥) 05a 받침에, 2축 서보는 판 귀 바깥에 세워(축 x) 05b 브래킷에
+// 1축 서보는 눕힘 (3층 틈 35mm에 세우면 45.4mm라 안 들어감). 출력축은 뒤쪽 끝
 shoulder_x = xb + gap + nucleo_size[1] + gap + sts_l / 2;   // 서보 몸체 중심, Nucleo 바로 앞
-shoulder_ax = shoulder_x - sts_l / 2 + sts_shaft_off;       // 1축 출력축 x (팔이 달리는 앞뒤 위치)
-shoulder_z = layer_top(3) + sts_w / 2;                       // 1축 출력축 높이
-lift_y     = layer_w / 2 + 2 + sts_w / 2;            // 2축 서보 중심 y
-arm_y      = lift_y + sts_w / 2 + 1 + arm_size[1] / 2;
+shoulder_ax = shoulder_x - sts_shaft_x;                      // 1축 출력축 x (팔이 달리는 앞뒤 위치)
+shoulder_z = layer_top(3) + sh_base_t + sts_w / 2;           // 1축 출력축 높이
+lift_y     = shoulder_lift_axis()[1];                        // 2축 서보 가운데 |y|
+lift_z     = shoulder_z + shoulder_lift_axis()[0];           // 2축 출력축 높이
+arm_y      = lift_y;
+// 부품 상자 [최소 모서리, 크기]를 조립 위치로 옮김. s = -1이면 y 거울 (R)
+function place(box, o, s) = [[o[0] + box[0][0], s > 0 ? o[1] + box[0][1] : -o[1] - box[0][1] - box[1][1], o[2] + box[0][2]], box[1]];
+function BX(name, pb, m, col, layer = 0, group = "", shell = false) = [name, pb[0], pb[1], m, col, group, shell, layer];
 // 목: 맨 위층 앞쪽. 좌우 서보(축 z) 위에 끄덕임 서보(축 y)
 // 03 받침은 서보 길이 방향을 좌우(y)로 돌려 놓는다. 04 브래킷은 끄덕임 서보를 앞뒤(x)로 눕힘
 pan_box    = neck_pan_box();                         // 03 받침 (부품 좌표)
@@ -77,15 +83,15 @@ items = concat(plates, supports, [
     B("MPR121 (세움)", [xb + 2 * gap + orin_w + mpr121_size[2] / 2, 30], layer_top(2), [mpr121_size[2], mpr121_size[0], mpr121_size[1]], m_mpr121, "teal", 2),
     B("스피커", [xf - gap - speaker_size[2] / 2, 0], layer_top(2), [speaker_size[2], speaker_size[0], speaker_size[1]], m_speaker, "black", 2),
     // 3층: Nucleo(뒤), 어깨 1축 서보 2개(눕힘, 등 맞댐)
-    B("어깨 1축 서보 L", [shoulder_x, 1 + sts_h / 2], layer_top(3), [sts_l, sts_h, sts_w], m_sts, "black", 3),
-    B("어깨 1축 서보 R", [shoulder_x, -1 - sts_h / 2], layer_top(3), [sts_l, sts_h, sts_w], m_sts, "black", 3),
     B("Nucleo + MPU-6050", [xb + gap + nucleo_size[1] / 2, 0], layer_top(3), [nucleo_size[1], nucleo_size[0], nucleo_size[2]], m_nucleo, "white", 3),
-    // 어깨 바깥: 브래킷, 2축 서보, 팔
-    for (s = [-1, 1]) each [
-        B(str("어깨 브래킷 ", s > 0 ? "L" : "R"), [shoulder_ax, s * (1 + sts_h + horn_t + (lift_y - sts_w / 2 - 1 - sts_h - horn_t) / 2)],
-          shoulder_z - 5, [20, lift_y - sts_w / 2 - 1 - sts_h - horn_t, 10], m_shoulder_bracket, "khaki"),
-        B(str("어깨 2축 서보 ", s > 0 ? "L" : "R"), [shoulder_ax, s * lift_y], shoulder_z - sts_l / 2, [sts_h, sts_w, sts_l], m_sts, "black"),
-        B(str("팔 ", s > 0 ? "L" : "R"), [shoulder_ax, s * arm_y], shoulder_z + 10 - (arm_len + 10), [arm_size[0], arm_size[1], arm_len + 10], m_arm, "khaki"),
+    // 어깨 (부품 05, 그림은 show_parts). 껍데기 부품 안의 서보는 같은 그룹
+    for (s = [-1, 1]) let(g = s > 0 ? "어깨 L" : "어깨 R", n = s > 0 ? " L" : " R") each [
+        B(str("어깨 1축 서보", n), [shoulder_x, s * sh_pitch_y], layer_top(3) + sh_base_t, [sts_l, sts_h, sts_w], m_sts, "black", 3, g),
+        BX(str("05a 어깨 받침", n), place(shoulder_cradle_box(), [shoulder_x, sh_pitch_y, shoulder_z], s), m_shoulder_cradle, "khaki", 3, g, true),
+        BX(str("05b 어깨 2축 브래킷", n), place(shoulder_lift_box(), [shoulder_ax, 0, shoulder_z], s), m_shoulder_bracket, "khaki", 0, g, true),
+        B(str("어깨 2축 서보", n), [shoulder_ax, s * lift_y], lift_z + sts_shaft_x - sts_l / 2, [sts_h, sts_w, sts_l], m_sts, "black", 0, g),
+        // 팔 (07, 아직 상자): 2축 축 아래로. 위 끝은 2축 서보 아래 끝 2mm 아래
+        B(str("팔", n), [shoulder_ax, s * arm_y], lift_z - arm_len, [arm_size[0], arm_size[1], arm_len - (sts_l / 2 - sts_shaft_x) - 2], m_arm, "khaki", 0, g),
     ],
     // 4층(맨 위): 마이크(뒤), 목(앞)
     B("마이크 XVF3800", [mic_x0 + xvf_size[0] / 2, 0], layer_top(4), xvf_size, m_xvf, "dimgray"),
@@ -106,9 +112,19 @@ items = concat(plates, supports, [
 // ---------- 그리기 ----------
 if (show_tb) dummy_waffle_pi();
 if (show_items)
-    for (it = items) if (it[5] != "virtual" && it[5] != "tb" && !(show_parts && (it[5] == "neck" || (it[5] == "head" && (search("목", it[0]) != [] || it[0] == "06 머리 프레임" || it[0] == "화면" || it[0] == "D435")))))
+    for (it = items) if (it[5] != "virtual" && it[5] != "tb" && !(show_parts && (it[5] == "neck" || (search("어깨", it[5]) != [] && search("팔", it[0]) == []) || (it[5] == "head" && (search("목", it[0]) != [] || it[0] == "06 머리 프레임" || it[0] == "화면" || it[0] == "D435")))))
         color(it[4], it[6] ? 0.25 : undef) translate(it[1]) cube(it[2]);
 if (show_parts) {
+    for (s = [-1, 1]) mirror([0, s > 0 ? 0 : 1, 0]) {
+        translate([shoulder_x, sh_pitch_y, shoulder_z]) {
+            color("khaki") shoulder_cradle();
+            rotate([0, 0, 180]) rotate([90, 0, 0]) dummy_sts3215_full();
+        }
+        translate([shoulder_ax, 0, shoulder_z]) rotate([0, pitch, 0]) {
+            color("khaki") shoulder_lift_bracket();
+            translate([0, lift_y, shoulder_lift_axis()[0] + sts_shaft_x]) rotate([0, 90, 0]) dummy_sts3215_full();
+        }
+    }
     translate([neck_x, 0, neck_z0]) rotate([0, 0, 90]) {
         color("khaki") neck_pan_base();
         translate([-sts_shaft_x, 0, neck_pan_servo_z() + sts_t / 2]) dummy_sts3215_full(idler = false);
@@ -189,6 +205,11 @@ function hit(a) = len([for (p = head_low_pts(), o = nod_obst) let(q = rot_xz(p, 
     if (q[0] > o[0] && q[0] < o[1] && q[1] > o[2] && q[1] < o[3] && p[2] < o[4]) 1]) > 0;
 function free_to(a, step, lim) = (abs(a + step) > lim || hit(a + step)) ? a : free_to(a + step, step, lim);
 nod_free_down = free_to(0, 1, 60);
+// 어깨 1축이 돌 때: 05b는 판 귀 안쪽(|y| < 관 끝)에서는 축 둘레 반지름 tube_r 원통만 지난다
+tube = shoulder_tube();
+sh_gap_lo = shoulder_z - layer_top(3) - tube[0];
+sh_gap_hi = layer_bot(4) - shoulder_z - tube[0];
+sh_gap_sup = min([for (sx = [-1, 1]) abs(layer_cx + sx * (layer_l / 2 - support_inset) - shoulder_ax)]) - support_d / 2 - tube[0];
 nod_free_up   = -free_to(0, -1, 60);
 
 function fmt(v) = round(v * 10) / 10;
@@ -201,6 +222,8 @@ echo(str("마이크-스피커 거리 ", fmt(mic_spk), "mm", mic_spk < mic_speake
 echo(str("팔 끝-와플 파이 윗판 틈 ", fmt(arm_clear), "mm", arm_clear < arm_plate_min ? "  ← 기준 미달" : ""));
 echo(str("라이다를 가리는 첫 층 서포트 각도 합 ", fmt(lidar_block), "°"));
 echo(str("D435: 하체 앞 모서리는 아래 ", fmt(edge_angle), "° → 고개를 ", fmt(edge_angle - 29), "° 넘게 숙이면 화면 아래에 보임"));
+echo(str("어깨 1축이 돌 때: 05b 관(반지름 ", tube[0], ")과 3층 판 ", fmt(sh_gap_lo), "mm, 4층 판 ", fmt(sh_gap_hi), "mm, 층 서포트 ", fmt(sh_gap_sup), "mm",
+         min(sh_gap_lo, sh_gap_hi, sh_gap_sup) < 1 ? "  ← 1mm 미만" : "", " / 관 밖 부분은 |y| ", fmt(tube[2]), " (판 귀 ", layer_out / 2, ")"));
 echo(str("끄덕임: 아래로 ", nod_free_down, "°, 위로 ", nod_free_up, "°까지 안 닿음 (목표 아래 ", head_nod()[1], "°, 위 ", head_nod()[0], "°, 60° 넘으면 60)",
          nod_free_down < head_nod()[1] || nod_free_up < head_nod()[0] ? "  ← 목표 미달" : ""));
 echo(str("층 높이 ", [for (i = [1 : n_layers]) layer_bot(i)], "mm (바닥면)"));

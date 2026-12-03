@@ -148,13 +148,21 @@ arm_len     = 110;    // 어깨 2축에서 팔 끝까지 [가정] 팀 결정 전
 arm_size    = [30, 10];        // 팔 단면 (앞뒤, 두께) [가정]
 sts_shaft_off = sts_l / 2 - sts_shaft_x;  // 서보 몸체 끝에서 출력축까지 = 10.2 [STEP]
 horn_t      = 4;      // 혼 + 브래킷 두께 [가정]
+// 어깨 (05). 1축(앞뒤로 흔듦, 축 y) 서보 2개는 3층에 눕혀 출력면이 바깥을 보게, 2축(옆으로 벌림, 축 x)은 판 바깥에 세움
+sh_base_t    = 3;      // 05a 받침 바닥 두께 (1축 서보가 이만큼 뜸)
+sh_slot_len  = 12;     // 05a 안쪽 날개 M3 긴 홈 (y 방향). 와플 격자(12mm) 위상과 상관없이 구멍 하나에 걸림
+// 1축 서보 몸체 가운데 |y|: 가운데 틈 3 + 날개 볼트 홈 + 볼 3 + 여유 + 몸체 반. 아랫면 커넥터 플러그·케이블 꺾임에 안쪽 면에서 13mm 이상 [가정]
+sh_pitch_y   = 1.5 + 2 + sh_slot_len + 3.5 + 3 + 0.3 + sts_t / 2;
+// 2축 서보 안쪽 면 |y|: 판 귀 바깥(layer_out/2) + 1 + 05b 벽 3 + 여유. 이보다 안쪽이면 어깨가 앞뒤로 돌 때 3·4층 판에 닿음
+sh_lift_y_in = layer_out / 2 + 1 + 3 + 0.3;
+sh_lift_dz   = -20;    // 1축 축 → 2축 축 높이 차 (2축 축이 아래, 팔이 그 아래로 매달림)
 
 // 무게 g
 m_mt65 = 335;  m_lb012 = 106;  m_orin = 250;  m_hub = 110;  m_adapter = 15;  // 오린·허브 [가정]
 m_nucleo = 45; m_mpr121 = 5;   m_speaker = 60; m_xvf = 120;  m_screen = 70;  // 스피커·XVF·화면 [가정]
 m_d435 = 72;   m_sts = 55;     m_wires = 150;  m_power_misc = 40;           // 서보 55g [확정], 배선 [가정]
 m_head_frame = 80; m_neck_bracket = 40; m_shoulder_bracket = 40; m_arm = 30; // 출력 부품 [가정]
-m_orin_spacer = 30;
+m_orin_spacer = 30; m_shoulder_cradle = 20;
 
 // 판정 기준 (계획 페이지)
 tip_min_deg       = 15;   // 넘어가는 각도 최소

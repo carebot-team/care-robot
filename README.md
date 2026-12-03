@@ -13,6 +13,7 @@
 | `ros2_ws/src/` | ROS 2 패키지 (Orin에서 실행) |
 | `firmware/` | MCU 펌웨어 (ESP32-S3 화면, Nucleo 바디) |
 | `models/` | AI 모델 (git 미포함) |
+| `gazebo_world/` | 3D Gazebo Harmonic 가정집 월드·터틀봇 SDF·C++ 제어 및 월드모델 시뮬레이션 ([안내](gazebo_world/README.md)) |
 
 ## 개발 환경
 

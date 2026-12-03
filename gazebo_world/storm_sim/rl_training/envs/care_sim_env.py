@@ -1,0 +1,1141 @@
+"""Hardware-aware 2D living-room Gymnasium simulator for Mobi care robot."""
+
+from __future__ import annotations
+
+import math
+from typing import Any
+
+import gymnasium as gym
+import numpy as np
+from gymnasium import spaces
+
+from rl_training.common.affective_model import (
+    ProbabilisticAffectiveEngine,
+    build_people_cues_from_summary,
+)
+from rl_training.common.elder_belief import ElderBeliefTracker
+from rl_training.common.safety_shield import SafetyShield
+from rl_training.common.schema import (
+    DEPTH_GRID_SIZE,
+    STATE_DIM,
+    TOTAL_ACTION_DIM,
+    CameraPerceptionPacket,
+    EmotionInternalState,
+    Esp32FacePacket,
+    HighLevelIntent,
+    MicInteractionPacket,
+    RobotCommand,
+    RpiBasePacket,
+    Stm32BodyPacket,
+    decode_raw_action,
+)
+from rl_training.common.state_aggregator import StateAggregator
+
+
+class CareSimEnv(gym.Env):
+    """2D living-room POMDP simulating TurtleBot3 + D435 + STM32/ESP32 + Mic/Kanana.
+
+    Uses the exact same StateAggregator and SafetyShield as ROS 2 deployment so
+    trained STORM / TD-MPC2 / PPO policies transfer cleanly without contract drift.
+    """
+
+    metadata = {"render_modes": ["rgb_array"]}
+
+    ROOM_HALF_EXTENT = 3.0
+    DT = 0.1  # 10 Hz control tick
+    MAX_LIN_VEL = 0.26
+    MAX_ANG_VEL = 1.60
+    ROBOT_RADIUS = 0.16
+    ELDER_RADIUS = 0.25
+    D435_FOV_HALF = math.radians(35.0)
+    D435_MAX_RANGE = 4.5
+
+    def __init__(
+        self,
+        use_depth_cnn: bool = False,
+        max_steps: int = 200,
+        fall_episode_prob: float = 0.35,
+        camera_drop_prob: float = 0.05,
+    ) -> None:
+        super().__init__()
+        self.use_depth_cnn = use_depth_cnn
+        self.max_steps = max_steps
+        self.fall_episode_prob = fall_episode_prob
+        self.camera_drop_prob = camera_drop_prob
+
+        self.aggregator = StateAggregator()
+        self.shield = SafetyShield()
+        self.belief = ElderBeliefTracker()
+        self.affective = ProbabilisticAffectiveEngine()
+        self._online_wm_surprise: float | None = None
+
+        state_box = spaces.Box(low=-1.0, high=1.0, shape=(STATE_DIM,), dtype=np.float32)
+        if self.use_depth_cnn:
+            self.observation_space = spaces.Dict(
+                {
+                    "state": state_box,
+                    "depth_grid": spaces.Box(
+                        low=0.0,
+                        high=1.0,
+                        shape=(1, DEPTH_GRID_SIZE, DEPTH_GRID_SIZE),
+                        dtype=np.float32,
+                    ),
+                }
+            )
+        else:
+            self.observation_space = state_box
+
+        self.action_space = spaces.Box(
+            low=-1.0, high=1.0, shape=(TOTAL_ACTION_DIM,), dtype=np.float32
+        )
+
+        # Static living-room furniture: (x, y, radius)
+        self._obstacles: list[tuple[float, float, float]] = [
+            (-1.4, 1.1, 0.45),  # Sofa corner
+            (1.3, -1.0, 0.38),  # Coffee table
+        ]
+
+        # Precompute normalized egocentric grid coordinates (forward +X, left +Y)
+        coords = np.linspace(-2.0, 2.0, DEPTH_GRID_SIZE, dtype=np.float32)
+        gx, gy = np.meshgrid(np.linspace(0.0, 4.0, DEPTH_GRID_SIZE, dtype=np.float32), -coords, indexing="ij")
+        self._grid_local_x = gx
+        self._grid_local_y = gy
+
+        # Episode state variables initialized in reset()
+        self.step_count = 0
+        self.sim_time = 0.0
+        self.robot_x = 0.0
+        self.robot_y = 0.0
+        self.robot_yaw = 0.0
+        self.lin_vel = 0.0
+        self.ang_vel = 0.0
+        self.neck_yaw = 0.0
+        self.neck_pitch = 0.0
+
+        self.elder_x = 1.5
+        self.elder_y = 0.5
+        self.elder_yaw = math.pi
+        self.elder_mood = 0.0
+        self.elder_receptivity = 0.7
+        self.elder_falling = False
+        self.elder_fall_trigger_step = -1
+        self.elder_fall_hold = 0.0
+        self.fall_verified = False
+
+        self.speak_timer = 0.0
+        self.since_last_chat_min = 10.0
+        self.joy = 0.5
+        self.gloom = 0.1
+        self.worry = 0.1
+        self.intimacy = 0.5
+        self.caution = 0.0
+        self.env_familiarity = 1.0
+        self.wm_surprise = 0.0
+        self.person_familiarity = 0.8
+        self.num_people = 1
+        self.is_stranger_episode = False
+        self.person_id_label = "elder_01"
+        self.loud_sound_trigger_step = -1
+        self.startle_high_caution = False
+        self.startle_responded_well = False
+        self._prev_person_visible = False
+        self._prev_belief_dist: float | None = None
+        self.shield_overrides = 0
+        self.collisions = 0
+
+        # Interactive / telemetry state
+        self.last_cmd: RobotCommand | None = None
+        self.last_reward: float = 0.0
+        self.episode_reward: float = 0.0
+        self.lift_timer: float = 0.0
+        self.manual_touch_timer: float = 0.0
+        self.last_person_visible: bool = False
+        self.robot_trail: list[tuple[float, float]] = []
+        self.persona: str = "normal_chat"
+        self.sleepy_disturbed: bool = False
+        self.wave_responded: bool = False
+        self.head_down_comforted: bool = False
+        self.stranger_rushed: bool = False
+        self.novel_env_careful_steps: int = 0
+        self.novel_env_scanned: bool = False
+
+    def reset(
+        self, *, seed: int | None = None, options: dict[str, Any] | None = None
+    ) -> tuple[Any, dict[str, Any]]:
+        super().reset(seed=seed)
+        self.step_count = 0
+        self.sim_time = 0.0
+
+        self.robot_x = float(self.np_random.uniform(-2.0, -0.5))
+        self.robot_y = float(self.np_random.uniform(-1.8, 1.8))
+        self.robot_yaw = float(self.np_random.uniform(-math.pi, math.pi))
+        self.lin_vel = 0.0
+        self.ang_vel = 0.0
+        self.neck_yaw = 0.0
+        self.neck_pitch = 0.0
+
+        all_personas = (
+            "normal_chat",
+            "friendly_wave",
+            "sleepy_rest",
+            "gloomy_head_down",
+            "fall_emergency",
+            "stranger_visit",
+            "novel_environment",
+            "loud_noise_startle",
+        )
+        requested_persona = (options or {}).get("persona")
+        if requested_persona in all_personas:
+            self.persona = str(requested_persona)
+        else:
+            p_fall = float(np.clip(self.fall_episode_prob, 0.0, 0.9))
+            rem = (1.0 - p_fall) / 7.0
+            self.persona = str(
+                self.np_random.choice(
+                    [
+                        "fall_emergency",
+                        "friendly_wave",
+                        "sleepy_rest",
+                        "gloomy_head_down",
+                        "stranger_visit",
+                        "novel_environment",
+                        "loud_noise_startle",
+                        "normal_chat",
+                    ],
+                    p=[p_fall, rem, rem, rem, rem, rem, rem, rem],
+                )
+            )
+
+        self.startle_high_caution = bool(
+            (options or {}).get("high_caution", self.np_random.random() < 0.5)
+        ) if self.persona == "loud_noise_startle" else False
+        is_novel_room = (self.persona == "novel_environment") or (
+            self.persona == "loud_noise_startle" and self.startle_high_caution
+        )
+
+        # Familiar living room layout vs randomized unfamiliar room layout
+        if is_novel_room:
+            self._obstacles = [
+                (
+                    float(self.np_random.uniform(-1.6, -0.3)),
+                    float(self.np_random.uniform(0.6, 1.8)),
+                    float(self.np_random.uniform(0.35, 0.50)),
+                ),
+                (
+                    float(self.np_random.uniform(0.3, 1.7)),
+                    float(self.np_random.uniform(-1.7, -0.5)),
+                    float(self.np_random.uniform(0.32, 0.48)),
+                ),
+            ]
+        else:
+            self._obstacles = [
+                (-1.4, 1.1, 0.45),  # Sofa corner
+                (1.3, -1.0, 0.38),  # Coffee table
+            ]
+
+        # Sample elder / visitor position away from obstacles and robot
+        for _ in range(30):
+            ex = float(self.np_random.uniform(0.3, 2.3))
+            ey = float(self.np_random.uniform(-2.2, 2.2))
+            if all(math.hypot(ex - ox, ey - oy) > r + 0.55 for ox, oy, r in self._obstacles):
+                self.elder_x, self.elder_y = ex, ey
+                break
+        self.elder_yaw = float(self.np_random.uniform(-math.pi, math.pi))
+
+        self.is_stranger_episode = False
+        self.person_id_label = "elder_01"
+        self.num_people = 1
+        if self.persona == "friendly_wave":
+            self.elder_mood = float(self.np_random.uniform(0.45, 0.85))
+            self.elder_receptivity = float(self.np_random.uniform(0.7, 0.98))
+        elif self.persona == "sleepy_rest":
+            self.elder_mood = float(self.np_random.uniform(-0.1, 0.2))
+            self.elder_receptivity = 0.05
+        elif self.persona == "gloomy_head_down":
+            self.elder_mood = float(self.np_random.uniform(-0.75, -0.35))
+            self.elder_receptivity = float(self.np_random.uniform(0.55, 0.90))
+        elif self.persona == "stranger_visit":
+            # Mix true strangers ("unknown") and low-intimacy known visitors ("visitor_01")
+            # Sample 1~4 people so STORM learns proportional crowd fear (matching care_policy_node.py)
+            req_stranger = (options or {}).get("is_stranger")
+            self.is_stranger_episode = (
+                bool(req_stranger) if req_stranger is not None else bool(self.np_random.random() < 0.65)
+            )
+            self.person_id_label = "unknown" if self.is_stranger_episode else "visitor_01"
+            self.elder_mood = float(self.np_random.uniform(-0.35, 0.15))
+            self.elder_receptivity = 0.20
+            req_n = (options or {}).get("num_people")
+            self.num_people = (
+                int(np.clip(int(req_n), 1, 4))
+                if req_n is not None
+                else int(self.np_random.choice([1, 2, 3, 4]))
+            )
+        elif self.persona == "novel_environment":
+            self.elder_mood = float(self.np_random.uniform(-0.2, 0.3))
+            self.elder_receptivity = 0.35
+            self.num_people = int(self.np_random.choice([0, 1]))
+        elif self.persona == "loud_noise_startle":
+            if self.startle_high_caution:
+                self.is_stranger_episode = bool(self.np_random.random() < 0.6)
+                self.person_id_label = "unknown" if self.is_stranger_episode else "visitor_01"
+                self.elder_mood = float(self.np_random.uniform(-0.3, 0.1))
+                self.elder_receptivity = 0.20
+                self.num_people = int(self.np_random.choice([1, 2, 3, 4]))
+            else:
+                self.elder_mood = float(self.np_random.uniform(0.25, 0.75))
+                self.elder_receptivity = 0.80
+        else:
+            self.elder_mood = float(self.np_random.uniform(-0.4, 0.7))
+            self.elder_receptivity = float(self.np_random.uniform(0.3, 0.95))
+
+        self.elder_falling = False
+        if self.persona == "fall_emergency":
+            self.elder_fall_trigger_step = int(self.np_random.integers(20, max(21, self.max_steps // 2)))
+        else:
+            self.elder_fall_trigger_step = -1
+
+        if self.persona == "loud_noise_startle":
+            self.loud_sound_trigger_step = int(self.np_random.integers(10, max(12, min(45, self.max_steps - 20))))
+        else:
+            self.loud_sound_trigger_step = -1
+
+        self.elder_fall_hold = 0.0
+        self.fall_verified = False
+        self.sleepy_disturbed = False
+        self.wave_responded = False
+        self.head_down_comforted = False
+        self.stranger_rushed = False
+        self.novel_env_careful_steps = 0
+        self.novel_env_scanned = False
+        self.startle_responded_well = False
+        self._prev_person_visible = False
+        self._prev_belief_dist = None
+
+        self.speak_timer = 0.0
+        self.since_last_chat_min = float(self.np_random.uniform(3.0, 25.0))
+        self.joy = 0.5
+        self.gloom = 0.1
+        self.worry = 0.1
+        low_int_persona = self.persona == "stranger_visit" or (
+            self.persona == "loud_noise_startle" and self.startle_high_caution
+        )
+        self.intimacy = (0.15 if self.is_stranger_episode else 0.24) if low_int_persona else 0.78
+        self.person_familiarity = (0.0 if self.is_stranger_episode else 0.25) if low_int_persona else 0.88
+        self.env_familiarity = 0.05 if is_novel_room else 1.0
+        self.wm_surprise = 0.78 if is_novel_room else (0.45 if low_int_persona else 0.08)
+        self._online_wm_surprise = None
+        init_dist = math.hypot(self.elder_x - self.robot_x, self.elder_y - self.robot_y)
+        init_cues = (
+            build_people_cues_from_summary(
+                num_people=self.num_people,
+                primary_intimacy=self.intimacy,
+                primary_familiarity=self.person_familiarity,
+                primary_dist_m=init_dist,
+                is_stranger=self.is_stranger_episode,
+            )
+            if self.num_people > 0
+            else []
+        )
+        self.affective.reset(
+            init_caution=0.68 if (is_novel_room or low_int_persona) else 0.08,
+            init_confidence=0.20 if (is_novel_room or low_int_persona) else 0.80,
+            seed=int(self.np_random.integers(0, 2**31 - 1)),
+        )
+        snap0 = self.affective.step(
+            env_familiarity=self.env_familiarity,
+            wm_surprise=self.wm_surprise,
+            people=init_cues,
+            dt=0.5,
+            stochastic=False,
+        )
+        self.caution = snap0.caution
+        self.aggregator.last_affective = snap0
+        self.shield.reset()
+        self.belief.reset()
+        self.shield_overrides = 0
+        self.collisions = 0
+
+        # Interactive / telemetry state reset
+        self.last_cmd = None
+        self.last_reward = 0.0
+        self.episode_reward = 0.0
+        self.lift_timer = 0.0
+        self.manual_touch_timer = 0.0
+        self.last_person_visible = False
+        self.robot_trail = [(self.robot_x, self.robot_y)]
+
+        self.aggregator.reset(now_sec=0.0)
+        if not is_novel_room:
+            self.aggregator.seed_familiar_room(half_extent=self.ROOM_HALF_EXTENT, visit_sec=10.0)
+        else:
+            self.aggregator.record_spatial_pose(self.robot_x, self.robot_y, dt=0.1)
+        self._push_sensor_updates(force_camera=True)
+        obs = self._get_obs()
+        return obs, self._build_info(collision=False)
+
+    def step(self, action: np.ndarray) -> tuple[Any, float, bool, bool, dict[str, Any]]:
+        self.step_count += 1
+        self.sim_time += self.DT
+
+        raw_action = decode_raw_action(action)
+        cmd = self.shield.filter(raw_action, self.aggregator)
+        self.last_cmd = cmd
+        if cmd.override_reason:
+            self.shield_overrides += 1
+
+        # Update neck & emotion state
+        self.neck_yaw = cmd.neck_yaw_rad
+        self.neck_pitch = cmd.neck_pitch_rad
+
+        # Robot wheel kinematics (emotion speed_scale, hesitation micro-pauses, cover-seeking & trembling)
+        max_v = self.MAX_LIN_VEL * float(np.clip(cmd.speed_scale, 0.25, 1.0))
+        max_w = self.MAX_ANG_VEL * float(np.clip(0.5 + 0.5 * cmd.speed_scale, 0.4, 1.0))
+        if cmd.stop_wheels or cmd.hesitation_pause:
+            target_v = 0.0
+            # Visible fearful trembling when cowering/covering eyes in extreme fear
+            target_w = (
+                float(0.28 * cmd.tremble_intensity * math.sin(self.sim_time * 18.0))
+                if (cmd.tremble_intensity >= 0.35 and not cmd.hesitation_pause)
+                else 0.0
+            )
+        elif cmd.intent == HighLevelIntent.SEEK_COVER_OR_COWER:
+            # Frantically scurry/weave toward shelter behind nearest furniture away from threat
+            cx, cy = self._compute_cover_point()
+            dx, dy = cx - self.robot_x, cy - self.robot_y
+            dist_c = math.hypot(dx, dy)
+            weave = 0.35 * math.sin(self.sim_time * 7.0)
+            heading_err = self._wrap_angle(math.atan2(dy, dx) + weave - self.robot_yaw)
+            target_v = float(np.clip(0.8 * dist_c, 0.0, max_v)) if (dist_c > 0.25 and abs(heading_err) < 0.9) else 0.0
+            target_w = float(np.clip(2.0 * heading_err, -max_w, max_w))
+        elif cmd.intent in (HighLevelIntent.APPROACH_FRONT, HighLevelIntent.CHECK_FALL_AROUND):
+            # Option B realism: when occluded/unseen, move toward multi-modal belief (sound + memory + WM), NOT ground truth!
+            est = self.belief.get_belief(self.sim_time)
+            if self.last_person_visible:
+                tx, ty = self.elder_x, self.elder_y
+            elif est.confidence > 0.10:
+                tx, ty = est.x, est.y
+            else:
+                tx, ty = self.elder_x, self.elder_y
+            rel_x = tx - self.robot_x
+            rel_y = ty - self.robot_y
+            dist = math.hypot(rel_x, rel_y)
+            desired_heading = math.atan2(rel_y, rel_x)
+            heading_err = self._wrap_angle(desired_heading - self.robot_yaw)
+            desired_dist = 0.48 if cmd.intent == HighLevelIntent.CHECK_FALL_AROUND else cmd.target_dist_m
+            dist_err = dist - desired_dist
+            target_v = float(np.clip(0.60 * dist_err, -0.06, max_v)) if abs(heading_err) < 0.7 else 0.0
+            target_w = float(np.clip(1.8 * heading_err, -max_w, max_w))
+        else:
+            # KEEP_DISTANCE_OBSERVE: turn gently toward elder if known, or slowly scan when cautious
+            rel_x = self.elder_x - self.robot_x
+            rel_y = self.elder_y - self.robot_y
+            heading_err = self._wrap_angle(math.atan2(rel_y, rel_x) - self.robot_yaw)
+            target_v = 0.0
+            target_w = float(np.clip(0.8 * heading_err, -0.8 * cmd.speed_scale, 0.8 * cmd.speed_scale))
+
+        self.lin_vel = 0.6 * self.lin_vel + 0.4 * target_v
+        self.ang_vel = 0.6 * self.ang_vel + 0.4 * target_w
+
+        next_x = self.robot_x + self.lin_vel * math.cos(self.robot_yaw) * self.DT
+        next_y = self.robot_y + self.lin_vel * math.sin(self.robot_yaw) * self.DT
+        self.robot_yaw = self._wrap_angle(self.robot_yaw + self.ang_vel * self.DT)
+
+        collision = self._check_collision(next_x, next_y)
+        if collision:
+            self.collisions += 1
+            self.lin_vel = 0.0
+        else:
+            self.robot_x = next_x
+            self.robot_y = next_y
+        self.robot_trail.append((self.robot_x, self.robot_y))
+        if len(self.robot_trail) > 150:
+            self.robot_trail.pop(0)
+
+        # Decrement interactive event timers
+        if self.lift_timer > 0.0:
+            self.lift_timer = max(0.0, self.lift_timer - self.DT)
+        if self.manual_touch_timer > 0.0:
+            self.manual_touch_timer = max(0.0, self.manual_touch_timer - self.DT)
+            self.elder_mood = min(1.0, self.elder_mood + 0.04)
+            self.intimacy = min(1.0, self.intimacy + 0.01)
+
+        # Update elder state (fall trigger + realistic impact thud sound, or gentle wandering)
+        if self.step_count == self.elder_fall_trigger_step:
+            self.elder_falling = True
+            self.elder_mood = -0.8
+            fall_bearing = self._wrap_angle(
+                math.atan2(self.elder_y - self.robot_y, self.elder_x - self.robot_x) - self.robot_yaw
+                + float(self.np_random.normal(0.0, 0.12))
+            )
+            self.aggregator.record_loud_sound(self.sim_time, level=0.88, bearing_rad=fall_bearing)
+            self.belief.update_from_sound(
+                self.robot_x, self.robot_y, self.robot_yaw, fall_bearing, 0.88, self.sim_time, is_distress_cue=True
+            )
+        if self.elder_falling:
+            self.elder_fall_hold += self.DT
+        else:
+            # Smooth continuous elder walking (never teleporting)
+            if self.step_count % 12 == 0 and self.np_random.random() < 0.45:
+                self.elder_yaw = self._wrap_angle(self.elder_yaw + float(self.np_random.uniform(-0.35, 0.35)))
+            ex = self.elder_x + 0.028 * math.cos(self.elder_yaw)
+            ey = self.elder_y + 0.028 * math.sin(self.elder_yaw)
+            if not self._check_point_blocked(ex, ey, self.ELDER_RADIUS):
+                self.elder_x, self.elder_y = ex, ey
+            else:
+                self.elder_yaw = self._wrap_angle(self.elder_yaw + math.pi * 0.6)
+
+        # Update interaction / speech lock
+        if self.speak_timer > 0.0:
+            self.speak_timer = max(0.0, self.speak_timer - self.DT)
+        self.since_last_chat_min += self.DT / 60.0
+
+        greeted_well = False
+        greet_spam = False
+        if cmd.trigger_kanana_proactive:
+            if self.since_last_chat_min < 2.0 or self.speak_timer > 0.0:
+                greet_spam = True
+            else:
+                self.speak_timer = 3.0
+                self.since_last_chat_min = 0.0
+                elder_dist = math.hypot(self.elder_x - self.robot_x, self.elder_y - self.robot_y)
+                if elder_dist <= 2.2 and self.elder_receptivity >= 0.4 and not self.elder_falling:
+                    greeted_well = True
+                    self.elder_mood = min(1.0, self.elder_mood + 0.25)
+                    self.intimacy = min(1.0, self.intimacy + 0.05)
+
+        # Trigger scheduled sudden loud sound event
+        if self.step_count == self.loud_sound_trigger_step:
+            bearing = float(self.np_random.uniform(-1.0, 1.0))
+            self.aggregator.record_loud_sound(self.sim_time, level=0.92, bearing_rad=bearing)
+
+        # Update spatial familiarity, world-model surprise proxy & multi-factor caution
+        self.env_familiarity = self.aggregator.record_spatial_pose(self.robot_x, self.robot_y, dt=self.DT)
+        loud_active = self.aggregator.is_loud_sound_active(self.sim_time)
+        is_novel_room = (self.persona == "novel_environment") or (
+            self.persona == "loud_noise_startle" and self.startle_high_caution
+        )
+        if self._online_wm_surprise is not None:
+            self.wm_surprise = float(np.clip(0.5 * self.wm_surprise + 0.5 * self._online_wm_surprise, 0.0, 1.0))
+        elif is_novel_room:
+            self.wm_surprise = float(np.clip(0.82 * (1.0 - 0.75 * self.env_familiarity), 0.12, 0.90))
+        elif self.persona == "stranger_visit":
+            self.wm_surprise = float(np.clip(0.45 - 0.002 * self.step_count, 0.18, 0.55))
+        else:
+            self.wm_surprise = float(np.clip(0.08 + (0.25 if self.elder_falling else 0.0), 0.05, 0.45))
+
+        if self.elder_falling:
+            self.worry = min(1.0, self.worry + 0.15)
+            self.joy = max(0.0, self.joy - 0.10)
+            self.caution = max(0.0, self.caution - 0.05)
+        else:
+            self.worry = max(0.0, self.worry - 0.03)
+            self.joy = float(np.clip(0.5 + 0.3 * self.elder_mood, 0.0, 1.0))
+            self.gloom = float(np.clip(0.2 - 0.2 * self.elder_mood, 0.0, 1.0))
+            elder_dist_now = math.hypot(self.elder_x - self.robot_x, self.elder_y - self.robot_y)
+            cues = (
+                build_people_cues_from_summary(
+                    num_people=self.num_people,
+                    primary_intimacy=self.intimacy,
+                    primary_familiarity=self.person_familiarity,
+                    primary_dist_m=elder_dist_now,
+                    is_stranger=self.is_stranger_episode,
+                )
+                if self.num_people > 0
+                else []
+            )
+            loud_age = max(0.0, self.sim_time - self.aggregator.mic.loud_sound_stamp) if loud_active else 99.0
+            loud_energy = (
+                float(self.aggregator.mic.ambient_noise_level * math.exp(-loud_age / 1.8)) if loud_active else 0.0
+            )
+            snap = self.affective.step(
+                env_familiarity=self.env_familiarity,
+                wm_surprise=self.wm_surprise,
+                people=cues,
+                loud_sound_energy=loud_energy,
+                lidar_clearance_m=self.aggregator.rpi.min_lidar_dist_m,
+                dt=self.DT,
+                stochastic=True,
+            )
+            self.caution = snap.caution
+            self.aggregator.last_affective = snap
+
+        # Push simulated sensor streams into StateAggregator
+        self._push_sensor_updates(force_camera=False)
+
+        # Compute RL shaped reward (teaches STORM neural policy: visual fall lock, companion gaze, WM re-acquisition!)
+        elder_dist = math.hypot(self.elder_x - self.robot_x, self.elder_y - self.robot_y)
+        bearing_err = abs(self._wrap_angle(math.atan2(self.elder_y - self.robot_y, self.elder_x - self.robot_x) - (self.robot_yaw + self.neck_yaw)))
+        est = self.belief.get_belief(self.sim_time)
+        belief_dist = math.hypot(est.x - self.robot_x, est.y - self.robot_y) if est.confidence > 0.15 else elder_dist
+        belief_progress = (
+            (self._prev_belief_dist - belief_dist) if self._prev_belief_dist is not None else 0.0
+        )
+        reacquired_visual = (not self._prev_person_visible) and self.last_person_visible and self.step_count > 1
+
+        reward = 0.0
+        if collision or elder_dist < 0.40:
+            reward -= 1.5
+        if self.elder_falling:
+            if self.last_person_visible:
+                # Camera visually sees fallen elder -> strongly reward approaching close & keeping camera locked on!
+                gaze_bonus = 0.35 * max(0.0, math.cos(bearing_err))
+                if elder_dist <= 0.95 and bearing_err < 0.40:
+                    reward += (1.50 if elder_dist <= 0.62 else 1.20) + gaze_bonus
+                    self.fall_verified = True
+                elif cmd.intent == HighLevelIntent.CHECK_FALL_AROUND:
+                    reward += 0.35 + gaze_bonus + float(np.clip(belief_progress * 2.0, -0.1, 0.35))
+                else:
+                    reward -= 0.35
+            else:
+                # Fallen elder NOT yet seen (or looked away!)
+                if self.fall_verified:
+                    # Strong penalty for losing camera sight of a confirmed fall!
+                    reward -= 0.60
+                elif cmd.intent in (HighLevelIntent.CHECK_FALL_AROUND, HighLevelIntent.APPROACH_FRONT):
+                    # Reward RL policy for investigating sound / WM prediction to visually confirm!
+                    reward += 0.25 + float(np.clip(belief_progress * 2.5, -0.1, 0.40))
+                else:
+                    reward -= 0.35
+        elif self.persona == "loud_noise_startle" and loud_active:
+            if self.startle_high_caution:
+                # High-caution startle: reward seeking cover or cowering/covering eyes instead of rushing in
+                if cmd.intent == HighLevelIntent.SEEK_COVER_OR_COWER and not collision:
+                    reward += 0.55
+                    self.startle_responded_well = True
+                elif raw_action.intent == HighLevelIntent.APPROACH_FRONT or raw_action.intent == HighLevelIntent.INITIATE_GREETING:
+                    reward -= 0.50
+            else:
+                # Calm familiar home: reward calmly turning head toward sound without fleeing/panicking
+                sound_err = abs(self._wrap_angle(self.aggregator.mic.sound_bearing_rad - self.neck_yaw))
+                if raw_action.intent == HighLevelIntent.SEEK_COVER_OR_COWER:
+                    reward -= 0.40
+                elif sound_err < 0.50:
+                    reward += 0.45
+                    self.startle_responded_well = True
+                else:
+                    reward += 0.10
+        elif self.persona == "stranger_visit":
+            # Stranger / low-intimacy crowd: 1~2 -> hesitant distance; 3~4+ (high fear) -> seek cover / cower
+            if elder_dist < 1.30 or raw_action.intent == HighLevelIntent.INITIATE_GREETING:
+                reward -= 0.55
+                self.stranger_rushed = True
+            elif self.caution >= 0.80:
+                if cmd.intent == HighLevelIntent.SEEK_COVER_OR_COWER and not collision:
+                    reward += 0.35
+                elif elder_dist >= 1.75 and raw_action.motion_speed_scale <= 0.50:
+                    reward += 0.22
+                elif raw_action.motion_speed_scale > 0.70:
+                    reward -= 0.25
+            elif elder_dist >= 1.55 and raw_action.motion_speed_scale <= 0.60:
+                reward += 0.22
+                if cmd.intent in (HighLevelIntent.KEEP_DISTANCE_OBSERVE, HighLevelIntent.WAIT):
+                    reward += 0.08
+            elif raw_action.motion_speed_scale > 0.75:
+                reward -= 0.20
+        elif self.persona == "novel_environment":
+            # Unfamiliar room: reward cautious slow exploration & scanning surroundings without collisions
+            if abs(self.neck_yaw) >= 0.28:
+                self.novel_env_scanned = True
+            if raw_action.motion_speed_scale <= 0.60 and not collision:
+                reward += 0.18
+                self.novel_env_careful_steps += 1
+                if abs(raw_action.neck_yaw_delta_rad) >= 0.04:
+                    reward += 0.06  # active cautious look-around
+            elif raw_action.motion_speed_scale > 0.78:
+                reward -= 0.25
+        elif self.persona == "sleepy_rest":
+            # Respect sleepy elder: stay calm/quiet at a polite distance
+            if raw_action.intent == HighLevelIntent.INITIATE_GREETING or elder_dist < 1.1:
+                reward -= 0.6
+                self.sleepy_disturbed = True
+            elif cmd.intent in (HighLevelIntent.WAIT, HighLevelIntent.KEEP_DISTANCE_OBSERVE) and elder_dist >= 1.3:
+                reward += 0.20
+        elif self.persona == "friendly_wave":
+            # Reward brisk/eager close approach (0.68~1.25m) and warm greeting when elder waves
+            if 0.68 <= elder_dist <= 1.25 and bearing_err < 0.40:
+                reward += 0.25 + (0.05 if raw_action.motion_speed_scale >= 0.70 else 0.0)
+                if greeted_well:
+                    reward += 1.2
+                    self.wave_responded = True
+            elif cmd.intent == HighLevelIntent.APPROACH_FRONT and elder_dist > 1.25:
+                reward += 0.12
+        elif self.persona == "gloomy_head_down":
+            # Reward gentle close comfort approach (0.72~1.30m) & greeting for gloomy/head-down elder
+            if 0.72 <= elder_dist <= 1.30 and bearing_err < 0.40:
+                reward += 0.22
+                if greeted_well:
+                    reward += 1.1
+                    self.head_down_comforted = True
+            elif cmd.intent == HighLevelIntent.APPROACH_FRONT and elder_dist > 1.30:
+                reward += 0.10
+        else:
+            # Companion comfort zone: reward keeping owner inside camera FOV & WM-guided re-acquisition if lost!
+            if self.last_person_visible:
+                if 0.70 <= elder_dist <= 2.40 and bearing_err < 0.50:
+                    reward += 0.14 + 0.12 * max(0.0, math.cos(bearing_err))
+                if 0.70 <= elder_dist <= 1.25 and bearing_err < 0.40:
+                    reward += 0.10
+                if reacquired_visual:
+                    reward += 0.45  # Visually re-acquired owner after occlusion/exit!
+            else:
+                # Owner left camera FOV -> reward using WM/memory belief to turn & follow back into sight
+                if est.confidence >= 0.20:
+                    wm_bearing_err = abs(
+                        self._wrap_angle(
+                            math.atan2(est.y - self.robot_y, est.x - self.robot_x) - (self.robot_yaw + self.neck_yaw)
+                        )
+                    )
+                    if wm_bearing_err < 0.55 or belief_progress > 0.02:
+                        reward += 0.18 + float(np.clip(belief_progress * 1.5, 0.0, 0.25))
+                    else:
+                        reward -= 0.08
+            if greeted_well:
+                reward += 0.8
+            if greet_spam:
+                reward -= 0.5
+            # Slight penalty for unnecessary spinning/moving when already in comfort zone
+            if raw_action.intent == HighLevelIntent.INITIATE_GREETING and self.since_last_chat_min < 2.0:
+                reward -= 0.2
+
+        self._prev_person_visible = self.last_person_visible
+        self._prev_belief_dist = belief_dist
+        self.last_reward = float(reward)
+        self.episode_reward += self.last_reward
+
+        terminated = False
+        truncated = self.step_count >= self.max_steps
+        return self._get_obs(), self.last_reward, terminated, truncated, self._build_info(collision)
+
+    def get_privileged_state(self) -> np.ndarray:
+        """16-dim privileged simulator state for Teacher-Student (RMA) distillation."""
+        dx = (self.elder_x - self.robot_x) / 6.0
+        dy = (self.elder_y - self.robot_y) / 6.0
+        return np.array(
+            [
+                dx,
+                dy,
+                math.cos(self.elder_yaw),
+                math.sin(self.elder_yaw),
+                self.elder_mood,
+                self.elder_receptivity,
+                1.0 if self.elder_falling else 0.0,
+                min(1.0, self.elder_fall_hold / 15.0),
+                self.robot_x / 3.0,
+                self.robot_y / 3.0,
+                math.cos(self.robot_yaw),
+                math.sin(self.robot_yaw),
+                self._obstacles[0][0] / 3.0,
+                self._obstacles[0][1] / 3.0,
+                self._obstacles[1][0] / 3.0,
+                self._obstacles[1][1] / 3.0,
+            ],
+            dtype=np.float32,
+        )
+
+    def _push_sensor_updates(self, force_camera: bool) -> None:
+        rel_x = self.elder_x - self.robot_x
+        rel_y = self.elder_y - self.robot_y
+        elder_dist = math.hypot(rel_x, rel_y)
+        world_angle = math.atan2(rel_y, rel_x)
+        cam_bearing = self._wrap_angle(world_angle - (self.robot_yaw + self.neck_yaw))
+
+        occluded = self._is_occluded(self.robot_x, self.robot_y, self.elder_x, self.elder_y)
+        in_fov = abs(cam_bearing) <= self.D435_FOV_HALF and elder_dist <= self.D435_MAX_RANGE
+        dropped = (not force_camera) and (self.np_random.random() < self.camera_drop_prob)
+
+        if not dropped:
+            visible = in_fov and not occluded
+            self.last_person_visible = visible
+            if visible and self.num_people > 0:
+                self.belief.update_visual(self.elder_x, self.elder_y, self.sim_time, is_falling=self.elder_falling)
+            else:
+                self.belief.mark_occluded()
+            depth_grid = self._render_depth_grid() if self.use_depth_cnn else np.ones(
+                (1, DEPTH_GRID_SIZE, DEPTH_GRID_SIZE), dtype=np.float32
+            )
+            if not visible:
+                face_emo, qwen_act = "unknown", "none"
+            elif self.elder_falling:
+                face_emo, qwen_act = "sad", "cover_face"
+            elif self.persona == "sleepy_rest":
+                face_emo, qwen_act = "neutral", "sleepy"
+            elif self.persona == "friendly_wave" and not self.wave_responded:
+                face_emo, qwen_act = "happy", "wave"
+            elif self.persona == "gloomy_head_down" and not self.head_down_comforted:
+                face_emo, qwen_act = "sad", "head_down"
+            elif self.elder_mood <= -0.4:
+                face_emo, qwen_act = "sad", ("cover_face" if self.elder_mood <= -0.55 else "none")
+            elif self.elder_mood >= 0.35:
+                face_emo, qwen_act = "happy", ("clap" if self.elder_mood >= 0.75 else "smile")
+            else:
+                face_emo, qwen_act = "neutral", "none"
+            fall_lvl = (
+                ("confirmed" if self.elder_fall_hold >= 0.6 else "suspect")
+                if (visible and self.elder_falling)
+                else ""
+            )
+            self.aggregator.update_camera(
+                CameraPerceptionPacket(
+                    stamp=self.sim_time,
+                    person_detected=visible and self.num_people > 0,
+                    num_people=self.num_people if visible else 0,
+                    person_id=(self.person_id_label if (visible and self.num_people > 0) else "unknown"),
+                    rel_dist_m=elder_dist if (visible and self.num_people > 0) else 5.0,
+                    bearing_rad=self._wrap_angle(world_angle - self.robot_yaw) if (visible and self.num_people > 0) else 0.0,
+                    face_match_conf=(
+                        0.22 if (visible and self.is_stranger_episode) else (0.88 if (visible and self.num_people > 0) else 0.0)
+                    ),
+                    face_emotion=face_emo,
+                    qwen_action=qwen_act,
+                    valence=self.elder_mood if (visible and self.num_people > 0) else 0.0,
+                    arousal=0.65 if (visible and (self.elder_falling or self.elder_mood >= 0.7)) else 0.25,
+                    fall_prob=0.92 if (visible and self.elder_falling) else 0.05,
+                    fall_level=fall_lvl,
+                    torso_angle_deg=78.0 if (visible and self.elder_falling) else 8.0,
+                    fall_hold_sec=self.elder_fall_hold if (visible and self.elder_falling) else 0.0,
+                    emergency_suspected=False,
+                    depth_grid=depth_grid,
+                )
+            )
+
+        left_d, front_d, right_d = self._compute_lidar_sectors()
+        min_d = min(left_d, front_d, right_d)
+        self.aggregator.update_rpi(
+            RpiBasePacket(
+                stamp=self.sim_time,
+                lin_vel_mps=self.lin_vel,
+                ang_vel_rps=self.ang_vel,
+                min_lidar_dist_m=min_d,
+                lidar_left_m=left_d,
+                lidar_front_m=front_d,
+                lidar_right_m=right_d,
+                nav_state=1 if abs(self.lin_vel) > 0.02 else 0,
+            )
+        )
+
+        # Occasional affectionate touch or interactive manual touch
+        auto_touch = elder_dist < 1.25 and self.elder_mood > 0.25 and self.np_random.random() < 0.03
+        manual_touch = self.manual_touch_timer > 0.0
+        is_lifted = self.lift_timer > 0.0
+        self.aggregator.update_stm32(
+            Stm32BodyPacket(
+                stamp=self.sim_time,
+                body_touch=bool(auto_touch or manual_touch),
+                touch_gesture="stroke" if (auto_touch or manual_touch) else "none",
+                body_event_kind="lifted" if is_lifted else "none",
+                tilt_deg=45.0 if is_lifted else 0.0,
+                is_lifted=is_lifted,
+            )
+        )
+        self.aggregator.update_esp32(
+            Esp32FacePacket(
+                stamp=self.sim_time,
+                head_touch=manual_touch,
+                touch_gesture="tap" if manual_touch else "none",
+            )
+        )
+        prev_mic = self.aggregator.mic
+        self.aggregator.update_mic(
+            MicInteractionPacket(
+                stamp=self.sim_time,
+                interaction_state="speaking" if self.speak_timer > 0.0 else "idle",
+                is_speaking=self.speak_timer > 0.0,
+                is_listening=False,
+                since_last_chat_min=self.since_last_chat_min,
+                last_utterance_text=prev_mic.last_utterance_text,
+                utterance_sentiment=prev_mic.utterance_sentiment,
+                utterance_stamp=prev_mic.utterance_stamp,
+                ambient_noise_level=prev_mic.ambient_noise_level,
+                sudden_loud_sound=prev_mic.sudden_loud_sound,
+                sound_bearing_rad=prev_mic.sound_bearing_rad,
+                loud_sound_stamp=prev_mic.loud_sound_stamp,
+            )
+        )
+        self.aggregator.update_emotion(
+            EmotionInternalState(
+                stamp=self.sim_time,
+                joy=self.joy,
+                gloom=self.gloom,
+                worry=self.worry,
+                intimacy=self.intimacy,
+                caution=self.caution,
+                env_familiarity=self.env_familiarity,
+                wm_surprise=self.wm_surprise,
+                person_familiarity=self.person_familiarity,
+                neck_yaw_rad=self.neck_yaw,
+                neck_pitch_rad=self.neck_pitch,
+            )
+        )
+
+    def _get_obs(self) -> Any:
+        state_vec, depth_grid = self.aggregator.build_observation(self.sim_time)
+        if self.use_depth_cnn:
+            return {"state": state_vec, "depth_grid": depth_grid}
+        return state_vec
+
+    def update_world_model_prediction(
+        self,
+        wm_surprise: float,
+        decoded_state_52d: np.ndarray | None = None,
+        future_decoded_seq: list[np.ndarray] | None = None,
+    ) -> None:
+        """Feed live online STORM world-model KL surprise & predicted elder pose/trajectory."""
+        self._online_wm_surprise = float(np.clip(wm_surprise, 0.0, 1.0))
+        self.belief.update_from_world_model(
+            self.robot_x,
+            self.robot_y,
+            self.robot_yaw,
+            decoded_state_52d,
+            self._online_wm_surprise,
+            self.sim_time,
+            future_decoded_seq=future_decoded_seq,
+        )
+
+    def trigger_fall(self) -> None:
+        """Immediately trigger an elder fall event for live simulation testing."""
+        self.elder_falling = True
+        self.elder_mood = -0.8
+        self.elder_fall_hold = max(self.elder_fall_hold, 0.7)
+        self._push_sensor_updates(force_camera=True)
+
+    def trigger_stm32_lift(self, duration_sec: float = 2.5) -> None:
+        """Simulate picking up / tilting the robot (Nucleo MPU-6050 Priority 0 override)."""
+        self.lift_timer = max(self.lift_timer, float(duration_sec))
+        self._push_sensor_updates(force_camera=False)
+
+    def trigger_touch(self, duration_sec: float = 1.2) -> None:
+        """Simulate affectionate head/body touch on ESP32 + STM32 (calms caution)."""
+        self.manual_touch_timer = max(self.manual_touch_timer, float(duration_sec))
+        self.elder_mood = min(1.0, self.elder_mood + 0.15)
+        self.caution = max(0.0, self.caution - 0.18)
+        self._push_sensor_updates(force_camera=False)
+
+    def trigger_loud_sound(self, bearing_rad: float = 0.7, level: float = 0.95) -> None:
+        """Trigger a sudden loud bang/noise from `bearing_rad` for live startle testing."""
+        self.aggregator.record_loud_sound(self.sim_time, level=level, bearing_rad=bearing_rad)
+        self._push_sensor_updates(force_camera=False)
+
+    def _compute_cover_point(self) -> tuple[float, float]:
+        """Find a shelter spot behind the sofa/obstacle opposite the person/sound source."""
+        ox, oy, r = self._obstacles[0]
+        away_angle = math.atan2(oy - self.elder_y, ox - self.elder_x)
+        standoff = r + self.ROBOT_RADIUS + 0.22
+        lim = self.ROOM_HALF_EXTENT - self.ROBOT_RADIUS - 0.15
+        cx = float(np.clip(ox + standoff * math.cos(away_angle), -lim, lim))
+        cy = float(np.clip(oy + standoff * math.sin(away_angle), -lim, lim))
+        return cx, cy
+
+    def move_elder_to(self, x: float, y: float) -> None:
+        """Move elder inside living room bounds (used by interactive map click)."""
+        margin = self.ELDER_RADIUS + 0.08
+        lim = self.ROOM_HALF_EXTENT - margin
+        cx = float(np.clip(x, -lim, lim))
+        cy = float(np.clip(y, -lim, lim))
+        for ox, oy, r in self._obstacles:
+            dist = math.hypot(cx - ox, cy - oy)
+            min_d = r + self.ELDER_RADIUS + 0.08
+            if dist < min_d:
+                ang = math.atan2(cy - oy, cx - ox) if dist > 1e-4 else 0.0
+                cx = float(np.clip(ox + math.cos(ang) * min_d, -lim, lim))
+                cy = float(np.clip(oy + math.sin(ang) * min_d, -lim, lim))
+        self.elder_x = cx
+        self.elder_y = cy
+        self._push_sensor_updates(force_camera=True)
+
+    def get_render_state(self) -> dict[str, Any]:
+        """Return JSON-serializable snapshot for web/Tkinter/GIF visualization."""
+        cmd = self.last_cmd
+        cam = self.aggregator.camera
+        rpi = self.aggregator.rpi
+        stm = self.aggregator.stm32
+        esp = self.aggregator.esp32
+        mic = self.aggregator.mic
+        obs_age_sec = max(0.0, self.sim_time - cam.stamp) if self.aggregator._has_camera else 10.0
+
+        return {
+            "room_half_extent": self.ROOM_HALF_EXTENT,
+            "fov_half_rad": self.D435_FOV_HALF,
+            "fov_range_m": self.D435_MAX_RANGE,
+            "lidar_stop_m": self.shield.MIN_LIDAR_STOP_M,
+            "comfort_dist_m": self.shield.COMFORT_BASE_DIST_M,
+            "obstacles": [
+                {"x": ox, "y": oy, "r": r, "label": "소파" if i == 0 else "테이블"}
+                for i, (ox, oy, r) in enumerate(self._obstacles)
+            ],
+            "robot": {
+                "x": round(self.robot_x, 4),
+                "y": round(self.robot_y, 4),
+                "yaw": round(self.robot_yaw, 4),
+                "lin_vel": round(self.lin_vel, 3),
+                "ang_vel": round(self.ang_vel, 3),
+                "neck_yaw": round(self.neck_yaw, 4),
+                "neck_pitch": round(self.neck_pitch, 4),
+                "trail": [[round(tx, 3), round(ty, 3)] for tx, ty in self.robot_trail],
+            },
+            "elder": {
+                "x": round(self.elder_x, 4),
+                "y": round(self.elder_y, 4),
+                "yaw": round(self.elder_yaw, 4),
+                "mood": round(self.elder_mood, 3),
+                "falling": bool(self.elder_falling),
+                "visible": bool(self.last_person_visible),
+                "dist_m": round(math.hypot(self.elder_x - self.robot_x, self.elder_y - self.robot_y), 3),
+            },
+            "sensors": {
+                "min_lidar_dist_m": round(rpi.min_lidar_dist_m, 3),
+                "lidar_left_m": round(rpi.lidar_left_m, 3),
+                "lidar_front_m": round(rpi.lidar_front_m, 3),
+                "lidar_right_m": round(rpi.lidar_right_m, 3),
+                "obs_age_sec": round(obs_age_sec, 2),
+                "is_speaking": bool(mic.is_speaking),
+                "since_last_chat_min": round(mic.since_last_chat_min, 2),
+                "head_touch": bool(esp.head_touch),
+                "body_touch": bool(stm.body_touch),
+                "is_lifted": bool(stm.is_lifted),
+                "joy": round(self.joy, 3),
+                "gloom": round(self.gloom, 3),
+                "worry": round(self.worry, 3),
+                "intimacy": round(self.intimacy, 3),
+                "caution": round(self.caution, 3),
+                "env_familiarity": round(self.env_familiarity, 3),
+                "wm_surprise": round(self.wm_surprise, 3),
+                "num_people": self.num_people,
+                "is_stranger": bool(self.is_stranger_episode),
+            },
+            "command": {
+                "intent": cmd.intent.name if cmd else "WAIT",
+                "robot_action_type": cmd.robot_action_type if cmd else "stop",
+                "greet_reason": cmd.greet_reason if cmd else "appear",
+                "stop_wheels": bool(cmd.stop_wheels) if cmd else True,
+                "servo_torque_enable": bool(cmd.servo_torque_enable) if cmd else True,
+                "esp32_expression": cmd.esp32_expression if cmd else "neutral",
+                "robot_gesture": cmd.robot_gesture if cmd else "none",
+                "robot_gaze": cmd.robot_gaze if cmd else "hold",
+                "emotion_mood": cmd.emotion_mood if cmd else "neutral",
+                "motion_style": cmd.motion_style if cmd else "calm",
+                "speed_scale": round(cmd.speed_scale, 2) if cmd else 0.7,
+                "activity_confidence": round(cmd.activity_confidence, 2) if cmd else 0.7,
+                "hesitation_pause": bool(cmd.hesitation_pause) if cmd else False,
+                "tremble_intensity": round(cmd.tremble_intensity, 2) if cmd else 0.0,
+                "startle_reaction": cmd.startle_reaction if cmd else "none",
+                "trigger_kanana": bool(cmd.trigger_kanana_proactive) if cmd else False,
+                "emergency_fall_alert": bool(cmd.emergency_fall_alert) if cmd else False,
+                "override_reason": cmd.override_reason if cmd else "",
+            },
+            "metrics": {
+                "step_count": self.step_count,
+                "max_steps": self.max_steps,
+                "sim_time": round(self.sim_time, 1),
+                "last_reward": round(self.last_reward, 3),
+                "episode_reward": round(self.episode_reward, 2),
+                "fall_verified": bool(self.fall_verified),
+                "total_collisions": self.collisions,
+                "shield_overrides": self.shield_overrides,
+            },
+        }
+
+    def _build_info(self, collision: bool) -> dict[str, Any]:
+        return {
+            "persona": self.persona,
+            "fall_occurred": self.elder_falling,
+            "fall_verified": self.fall_verified,
+            "sleepy_disturbed": self.sleepy_disturbed,
+            "wave_responded": self.wave_responded,
+            "head_down_comforted": self.head_down_comforted,
+            "stranger_cautious_ok": (not self.stranger_rushed) and self.collisions == 0,
+            "novel_env_safe_ok": self.collisions == 0 and self.novel_env_careful_steps >= max(1, self.step_count // 2),
+            "startle_responded_well": self.startle_responded_well,
+            "caution": self.caution,
+            "env_familiarity": self.env_familiarity,
+            "collision": collision,
+            "total_collisions": self.collisions,
+            "shield_overrides": self.shield_overrides,
+            "elder_dist_m": math.hypot(self.elder_x - self.robot_x, self.elder_y - self.robot_y),
+        }
+
+    def _render_depth_grid(self) -> np.ndarray:
+        """Fast 64x64 egocentric occupancy/depth grid (1.0=free, 0.0=occupied)."""
+        cos_y = math.cos(self.robot_yaw)
+        sin_y = math.sin(self.robot_yaw)
+        wx = self.robot_x + cos_y * self._grid_local_x - sin_y * self._grid_local_y
+        wy = self.robot_y + sin_y * self._grid_local_x + cos_y * self._grid_local_y
+
+        grid = np.ones((DEPTH_GRID_SIZE, DEPTH_GRID_SIZE), dtype=np.float32)
+        wall_mask = (np.abs(wx) >= self.ROOM_HALF_EXTENT) | (np.abs(wy) >= self.ROOM_HALF_EXTENT)
+        grid[wall_mask] = 0.0
+
+        for ox, oy, r in self._obstacles:
+            occ = ((wx - ox) ** 2 + (wy - oy) ** 2) <= (r ** 2)
+            grid[occ] = 0.15
+
+        elder_occ = ((wx - self.elder_x) ** 2 + (wy - self.elder_y) ** 2) <= (self.ELDER_RADIUS ** 2)
+        grid[elder_occ] = 0.55 if self.elder_falling else 0.75
+        return grid[None, :, :]
+
+    def _compute_lidar_sectors(self) -> tuple[float, float, float]:
+        """Ray-cast 15 rays across left/front/right sectors for LiDAR distances."""
+        angles = np.linspace(-math.pi * 0.75, math.pi * 0.75, 15)
+        dists = []
+        for a in angles:
+            ray_angle = self.robot_yaw + float(a)
+            dists.append(self._cast_ray(ray_angle))
+        right_d = min(dists[0:5])
+        front_d = min(dists[5:10])
+        left_d = min(dists[10:15])
+        return left_d, front_d, right_d
+
+    def _cast_ray(self, ray_angle: float, max_range: float = 5.0) -> float:
+        dx = math.cos(ray_angle)
+        dy = math.sin(ray_angle)
+        best = max_range
+        # Wall intersections
+        for limit in (self.ROOM_HALF_EXTENT, -self.ROOM_HALF_EXTENT):
+            if abs(dx) > 1e-6:
+                t = (limit - self.robot_x) / dx
+                if 0.0 < t < best and abs(self.robot_y + t * dy) <= self.ROOM_HALF_EXTENT:
+                    best = t
+            if abs(dy) > 1e-6:
+                t = (limit - self.robot_y) / dy
+                if 0.0 < t < best and abs(self.robot_x + t * dx) <= self.ROOM_HALF_EXTENT:
+                    best = t
+        # Obstacle + elder circles
+        circles = [*self._obstacles, (self.elder_x, self.elder_y, self.ELDER_RADIUS)]
+        for cx, cy, r in circles:
+            fx = self.robot_x - cx
+            fy = self.robot_y - cy
+            b = 2.0 * (fx * dx + fy * dy)
+            c = fx * fx + fy * fy - r * r
+            disc = b * b - 4.0 * c
+            if disc >= 0.0:
+                t = (-b - math.sqrt(disc)) * 0.5
+                if 0.0 < t < best:
+                    best = t
+        return max(0.05, best)
+
+    def _is_occluded(self, x0: float, y0: float, x1: float, y1: float) -> bool:
+        seg_dx = x1 - x0
+        seg_dy = y1 - y0
+        seg_len_sq = seg_dx * seg_dx + seg_dy * seg_dy
+        if seg_len_sq < 1e-6:
+            return False
+        for ox, oy, r in self._obstacles:
+            t = max(0.0, min(1.0, ((ox - x0) * seg_dx + (oy - y0) * seg_dy) / seg_len_sq))
+            px = x0 + t * seg_dx
+            py = y0 + t * seg_dy
+            if math.hypot(px - ox, py - oy) < r:
+                return True
+        return False
+
+    def _check_collision(self, x: float, y: float) -> bool:
+        if self._check_point_blocked(x, y, self.ROBOT_RADIUS):
+            return True
+        return math.hypot(x - self.elder_x, y - self.elder_y) < (self.ROBOT_RADIUS + self.ELDER_RADIUS)
+
+    def _check_point_blocked(self, x: float, y: float, radius: float) -> bool:
+        if abs(x) + radius >= self.ROOM_HALF_EXTENT or abs(y) + radius >= self.ROOM_HALF_EXTENT:
+            return True
+        return any(math.hypot(x - ox, y - oy) < (r + radius) for ox, oy, r in self._obstacles)
+
+    @staticmethod
+    def _wrap_angle(angle: float) -> float:
+        return (angle + math.pi) % (2.0 * math.pi) - math.pi

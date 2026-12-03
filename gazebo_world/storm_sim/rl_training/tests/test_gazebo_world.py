@@ -1,0 +1,299 @@
+"""End-to-end verification tests for feat/gazebo-world (SDFs, bridges, C++ pkg, RL/WM Gazebo sim, HUD)."""
+
+from __future__ import annotations
+
+import math
+import sys
+import types
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+import numpy as np
+import yaml
+
+RL_ROOT = Path(__file__).resolve().parents[1]
+STORM_SIM_DIR = RL_ROOT.parent
+GAZEBO_WORLD_DIR = STORM_SIM_DIR.parent
+LIDAR_PKG_DIR = GAZEBO_WORLD_DIR / "ros2_pkg" / "lidar_wander"
+
+from rl_training.algorithms.train_storm import train as train_storm_offline
+from rl_training.common.affective_model import PersonCue, ProbabilisticAffectiveEngine
+from rl_training.common.safety_shield import SafetyShield
+from rl_training.common.schema import (
+    STATE_DIM,
+    TOTAL_ACTION_DIM,
+    CameraPerceptionPacket,
+    EmotionInternalState,
+    HighLevelIntent,
+    MicInteractionPacket,
+    PolicyAction,
+    RpiBasePacket,
+)
+from rl_training.common.state_aggregator import StateAggregator
+from rl_training.envs.gazebo_care_env import GazeboCareEnv, MockGazeboBackend
+from rl_training.scripts.train_gazebo_demo import run_gazebo_storm_training
+
+
+def test_sdf_worlds_waffle_model_cpp_pkg_and_bridges() -> None:
+    """Verify all Gazebo SDFs, Waffle care model, bridges, C++ sources, and LF script line endings."""
+    # 1) All SDF / world XML files parse cleanly
+    sdf_files = [
+        LIDAR_PKG_DIR / "worlds" / "plan_home.world",
+        LIDAR_PKG_DIR / "worlds" / "custom_home.world",
+        LIDAR_PKG_DIR / "models" / "turtlebot3_waffle_care" / "model.sdf",
+        LIDAR_PKG_DIR / "models" / "prototypes" / "outer_fence.sdf",
+        LIDAR_PKG_DIR / "models" / "prototypes" / "door_wall.sdf",
+        RL_ROOT / "gazebo" / "worlds" / "mobi_living_room.sdf",
+    ]
+    for p in sdf_files:
+        assert p.is_file(), f"Missing SDF/world file: {p}"
+        root = ET.fromstring(p.read_text(encoding="utf-8"))
+        assert root.tag == "sdf"
+
+    # 2) plan_home.world: 2x RTF + 3D family/stranger relationship badges & nametags
+    plan_txt = (LIDAR_PKG_DIR / "worlds" / "plan_home.world").read_text(encoding="utf-8")
+    assert "<real_time_factor>2.0</real_time_factor>" in plan_txt
+    for marker in ("overhead_family_badge", "overhead_stranger_badge", "overhead_visitor_badge", "nametag_front_bg"):
+        assert marker in plan_txt
+
+    # 3) Waffle care SDF: centered LiDAR /scan, unobstructed camera, raised pointer, hands, tremble fin
+    waffle_txt = (LIDAR_PKG_DIR / "models" / "turtlebot3_waffle_care" / "model.sdf").read_text(encoding="utf-8")
+    assert "<topic>/scan</topic>" in waffle_txt
+    assert "<gz_frame_id>base_scan</gz_frame_id>" not in waffle_txt
+    assert "<pose>0.074 0.0 -0.002 0 0 0</pose>" in waffle_txt
+    assert "<pose>0.075 0.0 0.044 0 0 0</pose>" in waffle_txt
+    for part in ("gaze_head_link", "hand_left_link", "hand_right_link", "tremble_fin_link", "/camera/image_raw"):
+        assert part in waffle_txt
+
+    # 4) Bridge & STORM configs parse cleanly
+    waffle_bridge = yaml.safe_load((LIDAR_PKG_DIR / "config" / "waffle_bridge.yaml").read_text(encoding="utf-8"))
+    topics = {item["ros_topic_name"] for item in waffle_bridge}
+    for req in ("/scan", "/odom", "/cmd_vel", "/mobi/neck_yaw_cmd", "/mobi/cover_left_cmd", "/mobi/tremble_cmd"):
+        assert req in topics
+
+    storm_cfg = yaml.safe_load((LIDAR_PKG_DIR / "config" / "storm_config.yaml").read_text(encoding="utf-8"))
+    assert "storm_care_node" in storm_cfg
+
+    # 5) C++ nodes & CMakeLists exist
+    assert (LIDAR_PKG_DIR / "src" / "care_node.cpp").is_file()
+    assert (LIDAR_PKG_DIR / "src" / "wander_node.cpp").is_file()
+    cmake_txt = (LIDAR_PKG_DIR / "CMakeLists.txt").read_text(encoding="utf-8")
+    assert "add_executable(care_node" in cmake_txt and "add_executable(wander_node" in cmake_txt
+
+    # 6) Shell scripts use LF line endings (WSL-safe)
+    for sh in [
+        GAZEBO_WORLD_DIR / "build_gazebo_ws.sh",
+        GAZEBO_WORLD_DIR / "run_train4060_gazebo.sh",
+        RL_ROOT / "gazebo" / "launch_mobi_gazebo.sh",
+        RL_ROOT / "scripts" / "setup_wsl_ros2_gazebo.sh",
+    ]:
+        assert b"\r\n" not in sh.read_bytes(), f"CRLF detected in {sh}"
+
+
+def test_camera_only_fall_lock_companion_wm_tracking_and_dwell_gated_phases() -> None:
+    """Verify strict camera-only fall confirmation, continuous fall gaze lock,
+    companion FOV keeping + STORM WM tracking, and dwell-gated visual-find phase transitions."""
+    # 1) SafetyShield: sound/utterance alone MUST NOT declare fall emergency; visual fall DOES!
+    for mode in ("suspected_acoustic_wm", "distress_utterance", "visual_fall"):
+        sh = SafetyShield()
+        ag = StateAggregator()
+        ag.reset(now_sec=0.0)
+        ag.update_rpi(RpiBasePacket(stamp=3.0, min_lidar_dist_m=1.5))
+        ag.record_loud_sound(now_sec=3.0, level=0.95, bearing_rad=0.4)
+        ag.update_emotion(EmotionInternalState(stamp=3.1, caution=0.94, env_familiarity=0.05))
+        c_before = sh.filter(PolicyAction(intent=HighLevelIntent.WAIT), ag)
+        assert c_before.motion_style == "cowering" and c_before.robot_gesture == "cover_eyes"
+
+        if mode == "suspected_acoustic_wm":
+            ag.update_camera(CameraPerceptionPacket(stamp=3.2, person_detected=False, emergency_suspected=True))
+        elif mode == "distress_utterance":
+            ag.update_mic(MicInteractionPacket(stamp=3.2, last_utterance_text="아이고 넘어졌어 도와줘", utterance_stamp=3.2))
+        else:
+            ag.update_camera(CameraPerceptionPacket(stamp=3.2, person_detected=True, fall_prob=0.95, fall_level="confirmed"))
+
+        ag.update_emotion(EmotionInternalState(stamp=3.2, caution=0.94, env_familiarity=0.05))
+        c_em = sh.filter(PolicyAction(intent=HighLevelIntent.WAIT, motion_speed_scale=0.3), ag)
+        if mode == "visual_fall":
+            assert c_em.emergency_fall_alert is True
+            assert c_em.intent == HighLevelIntent.CHECK_FALL_AROUND
+            assert c_em.motion_style == "urgent"
+            assert c_em.target_dist_m <= 0.50
+            assert c_em.robot_gaze == "follow"
+        else:
+            assert c_em.emergency_fall_alert is False
+            assert "CAMERA_FALL_ALERT" not in c_em.override_reason
+
+    # 2) GazeboCareEnv end-to-end: behind-wall fall is NOT confirmed until visually seen;
+    #    once seen, camera stays continuously locked even against adversarial look-away actions!
+    mock = MockGazeboBackend(initial_min_lidar=2.5, robot_model_name="waffle")
+    env = GazeboCareEnv(
+        backend=mock,
+        max_steps=300,
+        fall_episode_prob=0.0,
+        step_dt=0.01,
+        world_profile="plan_home",
+        world_file=LIDAR_PKG_DIR / "worlds" / "plan_home.world",
+    )
+    env.reset(seed=101, options={"persona": "fall_emergency", "room": "behind_wall"})
+    mock.set_entity_pose("waffle", 0.30, 1.20, 0.02, 0.0, 0.0, 1.5708)
+    env.elder_x, env.elder_y, env.elder_yaw = 3.70, -4.20, 0.0
+    env._elder_walk_wps = []
+    env.elder_fall_trigger_step = 2
+    env._sync_sensors()
+
+    for _ in range(5):
+        _, _, _, _, info_b = env.step(np.zeros((TOTAL_ACTION_DIM,), dtype=np.float32))
+    assert info_b["fall_occurred"] is True
+    assert info_b["person_visible"] is False
+    assert info_b["fall_confirmed"] is False
+
+    tx_f, ty_f = env._elder_torso_xy()
+    env.neck_yaw = 0.0
+    mock.set_entity_pose("waffle", tx_f, ty_f + 1.40, 0.02, 0.0, 0.0, -1.5708)
+    env._sync_sensors()
+    assert env.last_person_visible is True and env.fall_confirmed_active is True
+
+    look_away = np.zeros((TOTAL_ACTION_DIM,), dtype=np.float32)
+    look_away[6] = 1.0
+    for _ in range(15):
+        _, _, _, _, info_vis = env.step(look_away)
+        assert info_vis["fall_confirmed"] is True
+        telem = mock.get_telemetry()
+        ex_b, ey_b = env._elder_torso_xy()
+        cam_bearing = env._wrap_angle(
+            math.atan2(ey_b - telem.robot_y, ex_b - telem.robot_x) - (telem.robot_yaw + env.neck_yaw)
+        )
+        assert abs(cam_bearing) <= env.D435_FOV_HALF + 0.02
+
+    # 3) Companion roaming with FOV keeping + STORM WM prediction follow when owner exits FOV
+    env.reset(seed=202, options={"persona": "normal_chat"})
+    mock.set_entity_pose("waffle", 0.30, -0.40, 0.02, 0.0, 0.0, 1.5708)
+    env.elder_x, env.elder_y, env.elder_yaw = 0.30, 1.20, -1.5708
+    env.elder_falling = False
+    env._elder_walk_wps = []
+    env.neck_yaw = 0.0
+    env.activity_phase = "companion"
+    env._phase_elapsed_sec = 0.0
+    env._phase_dwell_target_sec = 25.0
+    env._sync_sensors()
+
+    for _ in range(12):
+        _, _, _, _, info_c = env.step(np.zeros((TOTAL_ACTION_DIM,), dtype=np.float32))
+        assert info_c["activity_phase"] == "companion"
+        telem = mock.get_telemetry()
+        cam_bearing = env._wrap_angle(
+            math.atan2(env.elder_y - telem.robot_y, env.elder_x - telem.robot_x) - (telem.robot_yaw + env.neck_yaw)
+        )
+        assert abs(cam_bearing) <= env.D435_FOV_HALF + 0.05
+
+    env.elder_x, env.elder_y = 3.70, -4.20
+    env._sync_sensors()
+    decoded_wm = np.zeros((STATE_DIM,), dtype=np.float32)
+    decoded_wm[0], decoded_wm[1], decoded_wm[2], decoded_wm[3] = 0.92, 0.50, math.sin(0.55), math.cos(0.55)
+    future_wm = decoded_wm.copy()
+    future_wm[1], future_wm[2], future_wm[3] = 0.56, math.sin(0.62), math.cos(0.62)
+    env.update_world_model_prediction(0.12, decoded_wm, future_decoded_seq=[future_wm])
+
+    _, _, _, _, info_wm = env.step(np.zeros((TOTAL_ACTION_DIM,), dtype=np.float32))
+    assert info_wm["activity_phase"] == "companion"
+    assert info_wm["patrol_mode"] == "wm_follow"
+    assert "wm" in info_wm["belief_source"]
+
+    # 4) Dwell-gated explore -> return_to_owner -> (visual find ONLY!) -> companion
+    env.activity_phase = "explore"
+    env._phase_elapsed_sec = 0.0
+    env._phase_dwell_target_sec = 16.0
+    for _ in range(10):
+        _, _, _, _, info_ex = env.step(np.zeros((TOTAL_ACTION_DIM,), dtype=np.float32))
+        assert info_ex["activity_phase"] == "explore"
+
+    env._phase_elapsed_sec = 16.5
+    _, _, _, _, info_ret = env.step(np.zeros((TOTAL_ACTION_DIM,), dtype=np.float32))
+    assert info_ret["activity_phase"] == "return_to_owner"
+
+    mock.set_entity_pose("waffle", 0.30, 1.20, 0.02, 0.0, 0.0, 1.5708)
+    env.elder_x, env.elder_y = 3.70, -4.20
+    env._sync_sensors()
+    for _ in range(20):
+        env._phase_elapsed_sec += 1.0
+        _, _, _, _, info_hold = env.step(np.zeros((TOTAL_ACTION_DIM,), dtype=np.float32))
+        assert info_hold["activity_phase"] == "return_to_owner"
+
+    env.neck_yaw = 0.0
+    mock.set_entity_pose("waffle", 0.30, -0.40, 0.02, 0.0, 0.0, 1.5708)
+    env.elder_x, env.elder_y = 0.30, 1.20
+    env._sync_sensors()
+    _, _, _, _, info_found = env.step(np.zeros((TOTAL_ACTION_DIM,), dtype=np.float32))
+    assert info_found["activity_phase"] == "companion"
+    assert 18.0 <= info_found["phase_dwell_sec"] <= 32.0
+    env.close()
+
+
+def test_social_buffering_hud_renderer_and_storm_train_eval_smoke(tmp_path: Path) -> None:
+    """Verify probabilistic social buffering, front camera HUD composition, and STORM train->eval flow."""
+    # 1) Probabilistic affective engine social buffering
+    eng_alone = ProbabilisticAffectiveEngine(seed=1)
+    eng_fam = ProbabilisticAffectiveEngine(seed=1)
+    eng_alone.reset(0.25, 0.40)
+    eng_fam.reset(0.25, 0.40)
+    for _ in range(25):
+        s_alone = eng_alone.step(env_familiarity=0.05, wm_surprise=0.65, people=[], stochastic=False)
+        s_fam = eng_fam.step(
+            env_familiarity=0.05,
+            wm_surprise=0.65,
+            people=[PersonCue(intimacy=0.82, familiarity=0.90, distance_m=1.1, is_stranger=False)],
+            stochastic=False,
+        )
+    assert s_alone.caution > 0.60 and s_fam.caution < 0.28
+
+    # 2) Front camera HUD renderer (works cleanly headless)
+    saved_mods = {}
+    for mod in ("rclpy", "rclpy.node", "rclpy.qos", "sensor_msgs", "sensor_msgs.msg", "std_msgs", "std_msgs.msg"):
+        if mod not in sys.modules:
+            m = types.ModuleType(mod)
+            for attr in ("Node", "DurabilityPolicy", "HistoryPolicy", "QoSProfile", "ReliabilityPolicy", "Image", "String"):
+                setattr(m, attr, type(attr, (), {}))
+            sys.modules[mod] = m
+            saved_mods[mod] = True
+    try:
+        if str(LIDAR_PKG_DIR) not in sys.path:
+            sys.path.insert(0, str(LIDAR_PKG_DIR))
+        from lidar_wander.front_camera_viewer import render_hud_frame
+
+        rgb = np.zeros((240, 320, 3), dtype=np.uint8)
+        for st in (
+            {"fall_occurred": True, "fall_confirmed": False, "person_visible": False, "belief_source": "sound", "activity_phase": "return_to_owner"},
+            {"fall_occurred": True, "fall_confirmed": True, "fall_verified": True, "person_visible": True, "activity_phase": "companion"},
+            {"fall_occurred": False, "fall_confirmed": False, "person_visible": False, "belief_source": "wm+memory", "activity_phase": "companion", "patrol_mode": "wm_follow"},
+        ):
+            img = render_hud_frame(rgb, st)
+            assert img.size == (760, 440) and img.mode == "RGB"
+    finally:
+        for mod in saved_mods:
+            sys.modules.pop(mod, None)
+
+    # 3) Offline STORM train -> deterministic eval playback
+    ckpt = train_storm_offline(
+        config_path=RL_ROOT / "configs" / "dev_1660.yaml",
+        total_steps=64,
+        seed=5,
+        log_dir=tmp_path / "runs_off",
+        save_path=tmp_path / "trained.pt",
+        eval_every=0,
+        max_minutes=5.0,
+    )
+    assert ckpt.exists()
+    out_eval = run_gazebo_storm_training(
+        config_path=RL_ROOT / "configs" / "dev_1660.yaml",
+        backend="mock",
+        world_profile="plan_home",
+        world_file=LIDAR_PKG_DIR / "worlds" / "plan_home.world",
+        total_steps=32,
+        episode_steps=32,
+        seed=9,
+        resume_path=ckpt,
+        log_dir=tmp_path / "runs_eval",
+        save_path=tmp_path / "should_not_overwrite.pt",
+        eval_only=True,
+    )
+    assert not out_eval.exists()

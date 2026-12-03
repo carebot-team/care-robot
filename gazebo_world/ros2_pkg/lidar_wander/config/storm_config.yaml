@@ -1,0 +1,61 @@
+# STORM World Model 통합 설정 파일
+# AI 담당자가 전달한 STORM 학습 파일(.pt, .pth, .ts, .onnx)을
+# 아래 model_dir 폴더에 넣으면 자동으로 인식하여 시뮬레이션에 적용됩니다.
+
+storm_care_node:
+  ros__parameters:
+    # 1) 시뮬레이션 기본 설정 (launch 파일에서 덮어쓸 수 있음)
+    world_file: ""            # 비워두면 lidar_wander/worlds/plan_home.world 자동 사용
+    scan_topic: "/scan"       # 표준 TurtleBot3 / Gazebo / Nav2 LiDAR 토픽
+    spawn_x: 0.90
+    spawn_y: -4.20
+    safe_dist: 0.36           # 자유 배회 시 장애물 안전거리 (m)
+    stop_dist: 0.52           # 비상 시 어르신 바로 앞 근접 정지 거리 (m, 벽 없는 동일 공간 검증 포함)
+    wander_speed: 0.20        # 자유 배회 선속도 (m/s)
+    emergency_speed: 0.28     # 낙상 대응 긴급 이동 선속도 (m/s)
+    max_angular: 0.95         # 최대 각속도 (rad/s)
+    control_hz: 10.0          # 제어 주기 (Hz)
+
+    # 2) STORM 월드모델 플러그앤플레이 경로 설정
+    #    비워두면 설치된 lidar_wander/models/storm (또는 STORM_MODEL_DIR 환경변수) 자동 사용
+    model_dir: ""
+    world_model_file: "auto"  # "auto" 또는 특정 파일명 (예: "world_model.pth", "storm.pt", "storm.onnx")
+    agent_file: "auto"        # "auto" 또는 별도 정책 파일명 (예: "agent.pth", 통합 체크포인트면 비워둠)
+
+    # 3) 제어 모드
+    #    - "auto"         : models/storm/에 모델 파일이 있으면 STORM 하이브리드 자동 실행, 없으면 내장 A* 제어기로 실행
+    #    - "storm_hybrid" : 전역 A*가 벽/문을 우회하는 경유지(subgoal)를 생성하고, STORM 모델이 지역 제어 수행 (권장)
+    #    - "storm_e2e"    : STORM 모델이 카메라/라이다/목표 정보만으로 직접 속도 명령 출력
+    #    - "classical"    : STORM 모델 없이 내장 벽-인식 A* + 부드러운 지역 제어기만 사용
+    control_mode: "auto"
+
+    # 4) PyTorch / CUDA 실행 환경 (비워두면 MOBI_VENV_SITE 환경변수 또는 ~/mobi_wsl_venv 자동 탐색)
+    device: "auto"            # "auto" (CUDA 우선, 없으면 CPU), "cuda", "cpu"
+    venv_site_packages: ""
+
+    # 5) STORM 관측(Observation) 전처리 규격
+    obs_image_size: 64        # STORM 표준 64x64 RGB 입력
+    obs_lidar_bins: 36        # 360도 LiDAR 다운샘플링 차원 (0~1 정규화)
+    obs_max_lidar_range: 3.5  # LiDAR 정규화 최대 거리 (m)
+    storm_context_length: 16  # STORM Transformer 시퀀스 윈도우 길이 T
+
+    # 6) STORM 행동(Action) 공간 설정 (AI 담당자 학습 설정에 맞춰 변경 가능)
+    #    - "continuous": 모델 출력 [v, w] ([-1, 1] 또는 실속도)
+    #    - "discrete"  : 모델 출력 action index -> 아래 discrete_actions 테이블 매핑
+    action_type: "continuous"
+    action_scale_normalized: true  # true면 [-1, 1] 출력을 [0..max_linear], [-max_angular..max_angular]로 스케일
+    # discrete 모드 사용 시 행동별 [선속도, 각속도] 평탄화 배열 (짝수 길이: v0,w0, v1,w1, ...)
+    # 기본 5-action: [전진, 좌회전, 우회전, 좌전진, 우전진]
+    discrete_actions: [0.24, 0.0,  0.04, 0.75,  0.04, -0.75,  0.18, 0.45,  0.18, -0.45]
+
+    # 7) 표준 STORM 아키텍처 하이퍼파라미터 (raw state_dict 로드 시 사용)
+    storm_stoch_dim: 32
+    storm_stoch_classes: 32
+    storm_hidden_dim: 512
+    storm_num_layers: 2
+    storm_num_heads: 8
+    storm_num_actions: 5
+
+    # 8) 안전 보호막 (STORM 출력 시 벽/가구 충돌 방지 LiDAR 세이프티 쉴드)
+    enable_safety_shield: true
+    safety_stop_dist: 0.30

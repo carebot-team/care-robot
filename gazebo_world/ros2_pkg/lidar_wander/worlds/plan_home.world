@@ -1,0 +1,460 @@
+<?xml version="1.0" ?>
+<sdf version="1.8">
+  <world name="default">
+    <physics name="2ms_2x" type="ignored">
+      <max_step_size>0.002</max_step_size>
+      <real_time_factor>2.0</real_time_factor>
+      <real_time_update_rate>1000</real_time_update_rate>
+    </physics>
+
+    <plugin filename="gz-sim-physics-system" name="gz::sim::systems::Physics"/>
+    <plugin filename="gz-sim-user-commands-system" name="gz::sim::systems::UserCommands"/>
+    <plugin filename="gz-sim-scene-broadcaster-system" name="gz::sim::systems::SceneBroadcaster"/>
+    <plugin filename="gz-sim-sensors-system" name="gz::sim::systems::Sensors">
+      <render_engine>ogre2</render_engine>
+    </plugin>
+    <plugin filename="gz-sim-imu-system" name="gz::sim::systems::Imu"/>
+
+    <light type="directional" name="sun">
+      <cast_shadows>false</cast_shadows>
+      <pose>0 0 18 0 0 0</pose>
+      <diffuse>0.88 0.88 0.88 1</diffuse>
+      <specular>0.2 0.2 0.2 1</specular>
+      <direction>-0.3 0.2 -0.9</direction>
+    </light>
+
+    <!--
+      현실적인 확장형 아파트 도면 (15.0m x 15.0m, x in [-7.5, 7.5], y in [-7.5, 7.5])
+      - 기존 가구 배치 및 방 구조 100% 유지
+      - 현실적인 가구 크기를 유지하면서 방과 통로, 가구 사이 간격을 1.0m~1.9m 이상으로 확장
+      - 모든 출입구 폭 1.25m~2.0m 확보 (TurtleBot3 Waffle 원활한 통과 및 선회 가능)
+    -->
+
+    <!-- 바닥 및 구역별 색상 마감 -->
+    <model name="ground_plane">
+      <static>true</static>
+      <link name="link">
+        <collision name="collision">
+          <geometry><plane><normal>0 0 1</normal><size>50 50</size></plane></geometry>
+        </collision>
+        <visual name="ground_v">
+          <geometry><plane><normal>0 0 1</normal><size>50 50</size></plane></geometry>
+          <material><ambient>0.84 0.84 0.84 1</ambient><diffuse>0.84 0.84 0.84 1</diffuse></material>
+        </visual>
+        <visual name="floor_main">
+          <pose>0 0 0.002 0 0 0</pose>
+          <geometry><box><size>15.00 15.00 0.004</size></box></geometry>
+          <material><ambient>0.92 0.90 0.86 1</ambient><diffuse>0.92 0.90 0.86 1</diffuse></material>
+        </visual>
+        <visual name="floor_kitchen">
+          <pose>-5.35 5.25 0.005 0 0 0</pose>
+          <geometry><box><size>4.30 4.50 0.004</size></box></geometry>
+          <material><ambient>0.90 0.90 0.72 1</ambient><diffuse>0.90 0.90 0.72 1</diffuse></material>
+        </visual>
+        <visual name="floor_bed1">
+          <pose>5.20 4.875 0.005 0 0 0</pose>
+          <geometry><box><size>4.60 5.25 0.004</size></box></geometry>
+          <material><ambient>0.84 0.74 0.62 1</ambient><diffuse>0.84 0.74 0.62 1</diffuse></material>
+        </visual>
+        <visual name="floor_bed2">
+          <pose>5.20 -4.76 0.005 0 0 0</pose>
+          <geometry><box><size>4.60 5.48 0.004</size></box></geometry>
+          <material><ambient>0.84 0.74 0.62 1</ambient><diffuse>0.84 0.74 0.62 1</diffuse></material>
+        </visual>
+        <visual name="floor_baths">
+          <pose>5.96 0.115 0.005 0 0 0</pose>
+          <geometry><box><size>3.08 4.27 0.004</size></box></geometry>
+          <material><ambient>0.82 0.86 0.88 1</ambient><diffuse>0.82 0.86 0.88 1</diffuse></material>
+        </visual>
+        <visual name="living_rug">
+          <pose>-4.15 -4.05 0.006 0 0 0</pose>
+          <geometry><box><size>3.60 4.20 0.003</size></box></geometry>
+          <material><ambient>0.74 0.70 0.64 1</ambient><diffuse>0.74 0.70 0.64 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- 외벽(완전 밀폐) 및 도면 내부 구획 벽 -->
+    <model name="apartment_walls">
+      <static>true</static>
+      <link name="walls">
+        <!-- 외벽 4면 (내부 공간 x: -7.41 ~ +7.41, y: -7.41 ~ +7.41) -->
+        <collision name="out_n_c"><pose>0 7.50 0.65 0 0 0</pose><geometry><box><size>15.18 0.18 1.30</size></box></geometry></collision>
+        <visual name="out_n_v"><pose>0 7.50 0.65 0 0 0</pose><geometry><box><size>15.18 0.18 1.30</size></box></geometry><material><ambient>0.18 0.18 0.18 1</ambient><diffuse>0.18 0.18 0.18 1</diffuse></material></visual>
+
+        <collision name="out_s_c"><pose>0 -7.50 0.65 0 0 0</pose><geometry><box><size>15.18 0.18 1.30</size></box></geometry></collision>
+        <visual name="out_s_v"><pose>0 -7.50 0.65 0 0 0</pose><geometry><box><size>15.18 0.18 1.30</size></box></geometry><material><ambient>0.18 0.18 0.18 1</ambient><diffuse>0.18 0.18 0.18 1</diffuse></material></visual>
+
+        <collision name="out_w_c"><pose>-7.50 0 0.65 0 0 0</pose><geometry><box><size>0.18 15.18 1.30</size></box></geometry></collision>
+        <visual name="out_w_v"><pose>-7.50 0 0.65 0 0 0</pose><geometry><box><size>0.18 15.18 1.30</size></box></geometry><material><ambient>0.18 0.18 0.18 1</ambient><diffuse>0.18 0.18 0.18 1</diffuse></material></visual>
+
+        <collision name="out_e_c"><pose>7.50 0 0.65 0 0 0</pose><geometry><box><size>0.18 15.18 1.30</size></box></geometry></collision>
+        <visual name="out_e_v"><pose>7.50 0 0.65 0 0 0</pose><geometry><box><size>0.18 15.18 1.30</size></box></geometry><material><ambient>0.18 0.18 0.18 1</ambient><diffuse>0.18 0.18 0.18 1</diffuse></material></visual>
+
+        <!-- 주방 동쪽 벽 (1.90m 출입구 개방: y=4.40~6.30) -->
+        <collision name="k_e1_c"><pose>-3.20 6.855 0.65 0 0 0</pose><geometry><box><size>0.14 1.11 1.30</size></box></geometry></collision>
+        <visual name="k_e1_v"><pose>-3.20 6.855 0.65 0 0 0</pose><geometry><box><size>0.14 1.11 1.30</size></box></geometry><material><ambient>0.26 0.26 0.26 1</ambient><diffuse>0.26 0.26 0.26 1</diffuse></material></visual>
+
+        <collision name="k_e2_c"><pose>-3.20 3.70 0.65 0 0 0</pose><geometry><box><size>0.14 1.40 1.30</size></box></geometry></collision>
+        <visual name="k_e2_v"><pose>-3.20 3.70 0.65 0 0 0</pose><geometry><box><size>0.14 1.40 1.30</size></box></geometry><material><ambient>0.26 0.26 0.26 1</ambient><diffuse>0.26 0.26 0.26 1</diffuse></material></visual>
+
+        <!-- 주방-서재 경계 벽 (y=3.00) -->
+        <collision name="k_s_c"><pose>-5.305 3.00 0.65 0 0 0</pose><geometry><box><size>4.21 0.14 1.30</size></box></geometry></collision>
+        <visual name="k_s_v"><pose>-5.305 3.00 0.65 0 0 0</pose><geometry><box><size>4.21 0.14 1.30</size></box></geometry><material><ambient>0.26 0.26 0.26 1</ambient><diffuse>0.26 0.26 0.26 1</diffuse></material></visual>
+
+        <!-- 서재 동쪽 벽 (1.33m 문 개방: y=0.22~1.55) -->
+        <collision name="st_e_c"><pose>-3.20 2.275 0.65 0 0 0</pose><geometry><box><size>0.14 1.45 1.30</size></box></geometry></collision>
+        <visual name="st_e_v"><pose>-3.20 2.275 0.65 0 0 0</pose><geometry><box><size>0.14 1.45 1.30</size></box></geometry><material><ambient>0.26 0.26 0.26 1</ambient><diffuse>0.26 0.26 0.26 1</diffuse></material></visual>
+
+        <!-- 서재 남쪽 벽 + 복도 가벽 (y=0.15, x=-7.41~-1.60) -->
+        <collision name="st_s_c"><pose>-4.505 0.15 0.65 0 0 0</pose><geometry><box><size>5.81 0.14 1.30</size></box></geometry></collision>
+        <visual name="st_s_v"><pose>-4.505 0.15 0.65 0 0 0</pose><geometry><box><size>5.81 0.14 1.30</size></box></geometry><material><ambient>0.26 0.26 0.26 1</ambient><diffuse>0.26 0.26 0.26 1</diffuse></material></visual>
+
+        <!-- 현관-거실 분리 파티션 (x=-0.60, y=-7.41~-5.40) -->
+        <collision name="ent_part_c"><pose>-0.60 -6.405 0.65 0 0 0</pose><geometry><box><size>0.14 2.01 1.30</size></box></geometry></collision>
+        <visual name="ent_part_v"><pose>-0.60 -6.405 0.65 0 0 0</pose><geometry><box><size>0.14 2.01 1.30</size></box></geometry><material><ambient>0.26 0.26 0.26 1</ambient><diffuse>0.26 0.26 0.26 1</diffuse></material></visual>
+
+        <!-- 우측 침실 구역 세로 경계 벽 (x=2.90, 중앙 2.00m 복도 입구 개방: y=0.25~2.25) -->
+        <collision name="rw_n_c"><pose>2.90 4.83 0.65 0 0 0</pose><geometry><box><size>0.14 5.16 1.30</size></box></geometry></collision>
+        <visual name="rw_n_v"><pose>2.90 4.83 0.65 0 0 0</pose><geometry><box><size>0.14 5.16 1.30</size></box></geometry><material><ambient>0.26 0.26 0.26 1</ambient><diffuse>0.26 0.26 0.26 1</diffuse></material></visual>
+
+        <collision name="rw_s_c"><pose>2.90 -3.58 0.65 0 0 0</pose><geometry><box><size>0.14 7.66 1.30</size></box></geometry></collision>
+        <visual name="rw_s_v"><pose>2.90 -3.58 0.65 0 0 0</pose><geometry><box><size>0.14 7.66 1.30</size></box></geometry><material><ambient>0.26 0.26 0.26 1</ambient><diffuse>0.26 0.26 0.26 1</diffuse></material></visual>
+
+        <!-- 안방 남쪽 벽 (안방 문 x=2.97~4.35 [1.38m], 욕실1 문 x=4.49~5.75 [1.26m] 개방) -->
+        <collision name="b1_s_c"><pose>6.58 2.25 0.65 0 0 0</pose><geometry><box><size>1.66 0.14 1.30</size></box></geometry></collision>
+        <visual name="b1_s_v"><pose>6.58 2.25 0.65 0 0 0</pose><geometry><box><size>1.66 0.14 1.30</size></box></geometry><material><ambient>0.26 0.26 0.26 1</ambient><diffuse>0.26 0.26 0.26 1</diffuse></material></visual>
+
+        <!-- 욕실 1·2 서쪽 벽 (x=4.42, 욕실2 문 y=-1.95~-0.65 [1.30m] 개방) -->
+        <collision name="ba1_w_c"><pose>4.42 1.20 0.65 0 0 0</pose><geometry><box><size>0.14 2.10 1.30</size></box></geometry></collision>
+        <visual name="ba1_w_v"><pose>4.42 1.20 0.65 0 0 0</pose><geometry><box><size>0.14 2.10 1.30</size></box></geometry><material><ambient>0.26 0.26 0.26 1</ambient><diffuse>0.26 0.26 0.26 1</diffuse></material></visual>
+
+        <collision name="ba2_w_c"><pose>4.42 -0.25 0.65 0 0 0</pose><geometry><box><size>0.14 0.80 1.30</size></box></geometry></collision>
+        <visual name="ba2_w_v"><pose>4.42 -0.25 0.65 0 0 0</pose><geometry><box><size>0.14 0.80 1.30</size></box></geometry><material><ambient>0.26 0.26 0.26 1</ambient><diffuse>0.26 0.26 0.26 1</diffuse></material></visual>
+
+        <!-- 욕실 1-2 경계 벽 (y=0.15) 및 욕실2-침실2 경계 벽 (y=-2.02, 침실2 입구 x=2.97~4.35 [1.38m]) -->
+        <collision name="ba_mid_c"><pose>5.915 0.15 0.65 0 0 0</pose><geometry><box><size>2.99 0.14 1.30</size></box></geometry></collision>
+        <visual name="ba_mid_v"><pose>5.915 0.15 0.65 0 0 0</pose><geometry><box><size>2.99 0.14 1.30</size></box></geometry><material><ambient>0.26 0.26 0.26 1</ambient><diffuse>0.26 0.26 0.26 1</diffuse></material></visual>
+
+        <collision name="ba_bot_c"><pose>5.915 -2.02 0.65 0 0 0</pose><geometry><box><size>2.99 0.14 1.30</size></box></geometry></collision>
+        <visual name="ba_bot_v"><pose>5.915 -2.02 0.65 0 0 0</pose><geometry><box><size>2.99 0.14 1.30</size></box></geometry><material><ambient>0.26 0.26 0.26 1</ambient><diffuse>0.26 0.26 0.26 1</diffuse></material></visual>
+      </link>
+    </model>
+
+    <!-- 1. 주방 (좌상단): ㄱ자 싱크대·가스레인지, 냉장고 -->
+    <model name="kitchen_counter">
+      <static>true</static>
+      <link name="link">
+        <collision name="w_c"><pose>-7.08 5.55 0.425 0 0 0</pose><geometry><box><size>0.64 3.20 0.85</size></box></geometry></collision>
+        <visual name="w_v"><pose>-7.08 5.55 0.425 0 0 0</pose><geometry><box><size>0.64 3.20 0.85</size></box></geometry><material><ambient>0.82 0.82 0.80 1</ambient><diffuse>0.82 0.82 0.80 1</diffuse></material></visual>
+        <visual name="stove_v"><pose>-7.05 5.55 0.86 0 0 0</pose><geometry><box><size>0.46 0.90 0.03</size></box></geometry><material><ambient>0.18 0.18 0.20 1</ambient><diffuse>0.18 0.18 0.20 1</diffuse></material></visual>
+        <collision name="n_c"><pose>-5.50 7.08 0.425 0 0 0</pose><geometry><box><size>2.50 0.64 0.85</size></box></geometry></collision>
+        <visual name="n_v"><pose>-5.50 7.08 0.425 0 0 0</pose><geometry><box><size>2.50 0.64 0.85</size></box></geometry><material><ambient>0.82 0.82 0.80 1</ambient><diffuse>0.82 0.82 0.80 1</diffuse></material></visual>
+      </link>
+    </model>
+
+    <model name="kitchen_fridge">
+      <static>true</static>
+      <pose>-3.72 3.55 0 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><pose>0 0 0.62 0 0 0</pose><geometry><box><size>0.82 0.82 1.24</size></box></geometry></collision>
+        <visual name="v"><pose>0 0 0.62 0 0 0</pose><geometry><box><size>0.82 0.82 1.24</size></box></geometry><material><ambient>0.88 0.90 0.92 1</ambient><diffuse>0.88 0.90 0.92 1</diffuse></material></visual>
+      </link>
+    </model>
+
+    <!-- 2. 서재 (좌중단): 책상, 의자, 수납장 (의자~남벽 1.52m, 책상~수납장 1.75m 확보) -->
+    <model name="study_desk">
+      <static>true</static>
+      <pose>-6.30 2.60 0 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><pose>0 0 0.37 0 0 0</pose><geometry><box><size>1.30 0.60 0.74</size></box></geometry></collision>
+        <visual name="v"><pose>0 0 0.37 0 0 0</pose><geometry><box><size>1.30 0.60 0.74</size></box></geometry><material><ambient>0.62 0.42 0.24 1</ambient><diffuse>0.62 0.42 0.24 1</diffuse></material></visual>
+      </link>
+    </model>
+
+    <model name="study_chair">
+      <static>true</static>
+      <pose>-6.30 1.98 0 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><pose>0 0 0.40 0 0 0</pose><geometry><box><size>0.48 0.48 0.80</size></box></geometry></collision>
+        <visual name="v"><pose>0 0 0.40 0 0 0</pose><geometry><box><size>0.48 0.48 0.80</size></box></geometry><material><ambient>0.55 0.36 0.20 1</ambient><diffuse>0.55 0.36 0.20 1</diffuse></material></visual>
+      </link>
+    </model>
+
+    <model name="study_cabinet">
+      <static>true</static>
+      <pose>-3.60 2.60 0 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><pose>0 0 0.42 0 0 0</pose><geometry><box><size>0.56 0.54 0.84</size></box></geometry></collision>
+        <visual name="v"><pose>0 0 0.42 0 0 0</pose><geometry><box><size>0.56 0.54 0.84</size></box></geometry><material><ambient>0.92 0.92 0.90 1</ambient><diffuse>0.92 0.92 0.90 1</diffuse></material></visual>
+      </link>
+    </model>
+
+    <!-- 3. 식당 (중앙 상단): 6인 식탁(4다리 분리) + 화분 2개 + 수납장 (사방 1.6m+ 여유) -->
+    <model name="dining_table">
+      <static>true</static>
+      <pose>-0.20 4.95 0 0 0 0</pose>
+      <link name="link">
+        <collision name="top_c"><pose>0 0 0.74 0 0 0</pose><geometry><box><size>1.60 0.96 0.06</size></box></geometry></collision>
+        <visual name="top_v"><pose>0 0 0.74 0 0 0</pose><geometry><box><size>1.60 0.96 0.06</size></box></geometry><material><ambient>0.58 0.38 0.20 1</ambient><diffuse>0.58 0.38 0.20 1</diffuse></material></visual>
+        <collision name="l1_c"><pose>-0.70 -0.40 0.36 0 0 0</pose><geometry><box><size>0.07 0.07 0.72</size></box></geometry></collision>
+        <visual name="l1_v"><pose>-0.70 -0.40 0.36 0 0 0</pose><geometry><box><size>0.07 0.07 0.72</size></box></geometry></visual>
+        <collision name="l2_c"><pose>0.70 -0.40 0.36 0 0 0</pose><geometry><box><size>0.07 0.07 0.72</size></box></geometry></collision>
+        <visual name="l2_v"><pose>0.70 -0.40 0.36 0 0 0</pose><geometry><box><size>0.07 0.07 0.72</size></box></geometry></visual>
+        <collision name="l3_c"><pose>-0.70 0.40 0.36 0 0 0</pose><geometry><box><size>0.07 0.07 0.72</size></box></geometry></collision>
+        <visual name="l3_v"><pose>-0.70 0.40 0.36 0 0 0</pose><geometry><box><size>0.07 0.07 0.72</size></box></geometry></visual>
+        <collision name="l4_c"><pose>0.70 0.40 0.36 0 0 0</pose><geometry><box><size>0.07 0.07 0.72</size></box></geometry></collision>
+        <visual name="l4_v"><pose>0.70 0.40 0.36 0 0 0</pose><geometry><box><size>0.07 0.07 0.72</size></box></geometry></visual>
+        <!-- 의자 6개 -->
+        <collision name="c1_c"><pose>-0.38 0.62 0.22 0 0 0</pose><geometry><box><size>0.38 0.30 0.44</size></box></geometry></collision>
+        <visual name="c1_v"><pose>-0.38 0.62 0.22 0 0 0</pose><geometry><box><size>0.38 0.30 0.44</size></box></geometry><material><ambient>0.64 0.44 0.24 1</ambient><diffuse>0.64 0.44 0.24 1</diffuse></material></visual>
+        <collision name="c2_c"><pose>0.38 0.62 0.22 0 0 0</pose><geometry><box><size>0.38 0.30 0.44</size></box></geometry></collision>
+        <visual name="c2_v"><pose>0.38 0.62 0.22 0 0 0</pose><geometry><box><size>0.38 0.30 0.44</size></box></geometry><material><ambient>0.64 0.44 0.24 1</ambient><diffuse>0.64 0.44 0.24 1</diffuse></material></visual>
+        <collision name="c3_c"><pose>-0.38 -0.62 0.22 0 0 0</pose><geometry><box><size>0.38 0.30 0.44</size></box></geometry></collision>
+        <visual name="c3_v"><pose>-0.38 -0.62 0.22 0 0 0</pose><geometry><box><size>0.38 0.30 0.44</size></box></geometry><material><ambient>0.64 0.44 0.24 1</ambient><diffuse>0.64 0.44 0.24 1</diffuse></material></visual>
+        <collision name="c4_c"><pose>0.38 -0.62 0.22 0 0 0</pose><geometry><box><size>0.38 0.30 0.44</size></box></geometry></collision>
+        <visual name="c4_v"><pose>0.38 -0.62 0.22 0 0 0</pose><geometry><box><size>0.38 0.30 0.44</size></box></geometry><material><ambient>0.64 0.44 0.24 1</ambient><diffuse>0.64 0.44 0.24 1</diffuse></material></visual>
+        <collision name="c5_c"><pose>-0.92 0 0.22 0 0 0</pose><geometry><box><size>0.26 0.38 0.44</size></box></geometry></collision>
+        <visual name="c5_v"><pose>-0.92 0 0.22 0 0 0</pose><geometry><box><size>0.26 0.38 0.44</size></box></geometry><material><ambient>0.64 0.44 0.24 1</ambient><diffuse>0.64 0.44 0.24 1</diffuse></material></visual>
+        <collision name="c6_c"><pose>0.92 0 0.22 0 0 0</pose><geometry><box><size>0.26 0.38 0.44</size></box></geometry></collision>
+        <visual name="c6_v"><pose>0.92 0 0.22 0 0 0</pose><geometry><box><size>0.26 0.38 0.44</size></box></geometry><material><ambient>0.64 0.44 0.24 1</ambient><diffuse>0.64 0.44 0.24 1</diffuse></material></visual>
+      </link>
+    </model>
+
+    <model name="dining_sideboard">
+      <static>true</static>
+      <pose>2.65 4.95 0 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><pose>0 0 0.40 0 0 0</pose><geometry><box><size>0.30 1.10 0.80</size></box></geometry></collision>
+        <visual name="v"><pose>0 0 0.40 0 0 0</pose><geometry><box><size>0.30 1.10 0.80</size></box></geometry><material><ambient>0.86 0.86 0.86 1</ambient><diffuse>0.86 0.86 0.86 1</diffuse></material></visual>
+      </link>
+    </model>
+
+    <model name="plant_dining_nw">
+      <static>true</static>
+      <pose>-2.75 7.05 0 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><pose>0 0 0.35 0 0 0</pose><geometry><cylinder><radius>0.22</radius><length>0.70</length></cylinder></geometry></collision>
+        <visual name="v"><pose>0 0 0.35 0 0 0</pose><geometry><cylinder><radius>0.22</radius><length>0.70</length></cylinder></geometry><material><ambient>0.20 0.45 0.28 1</ambient><diffuse>0.20 0.45 0.28 1</diffuse></material></visual>
+      </link>
+    </model>
+
+    <model name="plant_dining_ne">
+      <static>true</static>
+      <pose>2.48 7.05 0 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><pose>0 0 0.35 0 0 0</pose><geometry><cylinder><radius>0.22</radius><length>0.70</length></cylinder></geometry></collision>
+        <visual name="v"><pose>0 0 0.35 0 0 0</pose><geometry><cylinder><radius>0.22</radius><length>0.70</length></cylinder></geometry><material><ambient>0.20 0.45 0.28 1</ambient><diffuse>0.20 0.45 0.28 1</diffuse></material></visual>
+      </link>
+    </model>
+
+    <!-- 4. 거실 (하단) 및 현관: TV장, ㄱ자 소파, 보조 소파, 커피테이블 (소파-테이블 사방 1.0m+ 통로 확보) -->
+    <model name="living_tv_console">
+      <static>true</static>
+      <pose>-7.12 -3.55 0 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><pose>0 0 0.24 0 0 0</pose><geometry><box><size>0.50 2.80 0.48</size></box></geometry></collision>
+        <visual name="v"><pose>0 0 0.24 0 0 0</pose><geometry><box><size>0.50 2.80 0.48</size></box></geometry><material><ambient>0.94 0.94 0.94 1</ambient><diffuse>0.94 0.94 0.94 1</diffuse></material></visual>
+        <visual name="tv"><pose>-0.08 0 0.78 0 0 0</pose><geometry><box><size>0.06 1.40 0.64</size></box></geometry><material><ambient>0.12 0.12 0.14 1</ambient><diffuse>0.12 0.12 0.14 1</diffuse></material></visual>
+      </link>
+    </model>
+
+    <model name="living_sofa_set">
+      <static>true</static>
+      <link name="link">
+        <!-- 메인 세로 소파 (x: -2.575 ~ -1.725, y: -4.10 ~ -1.60) -->
+        <collision name="s1_c"><pose>-2.15 -2.85 0.38 0 0 0</pose><geometry><box><size>0.85 2.50 0.76</size></box></geometry></collision>
+        <visual name="s1_v"><pose>-2.15 -2.85 0.38 0 0 0</pose><geometry><box><size>0.85 2.50 0.76</size></box></geometry><material><ambient>0.92 0.92 0.90 1</ambient><diffuse>0.92 0.92 0.90 1</diffuse></material></visual>
+        <!-- ㄱ자 상단 카우치 (s1과 밀착하여 ㄱ자 유지, x: -3.375 ~ -2.575, y: -2.40 ~ -1.60) -->
+        <collision name="s2_c"><pose>-2.975 -2.00 0.38 0 0 0</pose><geometry><box><size>0.80 0.80 0.76</size></box></geometry></collision>
+        <visual name="s2_v"><pose>-2.975 -2.00 0.38 0 0 0</pose><geometry><box><size>0.80 0.80 0.76</size></box></geometry><material><ambient>0.92 0.92 0.90 1</ambient><diffuse>0.92 0.92 0.90 1</diffuse></material></visual>
+        <!-- 남쪽 2인 소파 (테이블과 1.01m, 남벽과 0.92m 간격) -->
+        <collision name="s3_c"><pose>-3.50 -6.10 0.38 0 0 0</pose><geometry><box><size>1.50 0.78 0.76</size></box></geometry></collision>
+        <visual name="s3_v"><pose>-3.50 -6.10 0.38 0 0 0</pose><geometry><box><size>1.50 0.78 0.76</size></box></geometry><material><ambient>0.92 0.92 0.90 1</ambient><diffuse>0.92 0.92 0.90 1</diffuse></material></visual>
+        <!-- 남서쪽 1인 암체어 (s3과 1.22m, 서벽과 1.28m, 테이블과 1.02m 간격) -->
+        <collision name="s4_c"><pose>-5.80 -5.65 0.35 0 0 0</pose><geometry><box><size>0.65 1.05 0.70</size></box></geometry></collision>
+        <visual name="s4_v"><pose>-5.80 -5.65 0.35 0 0 0</pose><geometry><box><size>0.65 1.05 0.70</size></box></geometry><material><ambient>0.92 0.92 0.90 1</ambient><diffuse>0.92 0.92 0.90 1</diffuse></material></visual>
+      </link>
+    </model>
+
+    <model name="living_coffee_table">
+      <static>true</static>
+      <pose>-4.15 -4.05 0 0 0 0</pose>
+      <link name="link">
+        <collision name="c"><pose>0 0 0.21 0 0 0</pose><geometry><box><size>0.80 1.30 0.42</size></box></geometry></collision>
+        <visual name="v"><pose>0 0 0.21 0 0 0</pose><geometry><box><size>0.80 1.30 0.42</size></box></geometry><material><ambient>0.96 0.96 0.96 1</ambient><diffuse>0.96 0.96 0.96 1</diffuse></material></visual>
+      </link>
+    </model>
+
+    <model name="living_side_cabinets">
+      <static>true</static>
+      <link name="link">
+        <collision name="c1"><pose>-7.10 -0.35 0.35 0 0 0</pose><geometry><box><size>0.48 0.52 0.70</size></box></geometry></collision>
+        <visual name="v1"><pose>-7.10 -0.35 0.35 0 0 0</pose><geometry><box><size>0.48 0.52 0.70</size></box></geometry><material><ambient>0.90 0.90 0.88 1</ambient><diffuse>0.90 0.90 0.88 1</diffuse></material></visual>
+        <collision name="c2"><pose>-4.60 -0.06 0.35 0 0 0</pose><geometry><box><size>0.95 0.26 0.70</size></box></geometry></collision>
+        <visual name="v2"><pose>-4.60 -0.06 0.35 0 0 0</pose><geometry><box><size>0.95 0.26 0.70</size></box></geometry><material><ambient>0.90 0.90 0.88 1</ambient><diffuse>0.90 0.90 0.88 1</diffuse></material></visual>
+        <collision name="shoe_c"><pose>2.58 -6.65 0.45 0 0 0</pose><geometry><box><size>0.44 1.25 0.90</size></box></geometry></collision>
+        <visual name="shoe_v"><pose>2.58 -6.65 0.45 0 0 0</pose><geometry><box><size>0.44 1.25 0.90</size></box></geometry><material><ambient>0.88 0.88 0.88 1</ambient><diffuse>0.88 0.88 0.88 1</diffuse></material></visual>
+      </link>
+    </model>
+
+    <model name="living_plants">
+      <static>true</static>
+      <link name="link">
+        <collision name="p1_c"><pose>-7.10 -1.10 0.35 0 0 0</pose><geometry><cylinder><radius>0.22</radius><length>0.70</length></cylinder></geometry></collision>
+        <visual name="p1_v"><pose>-7.10 -1.10 0.35 0 0 0</pose><geometry><cylinder><radius>0.22</radius><length>0.70</length></cylinder></geometry><material><ambient>0.20 0.45 0.28 1</ambient><diffuse>0.20 0.45 0.28 1</diffuse></material></visual>
+        <collision name="p2_c"><pose>-7.10 -7.05 0.35 0 0 0</pose><geometry><cylinder><radius>0.22</radius><length>0.70</length></cylinder></geometry></collision>
+        <visual name="p2_v"><pose>-7.10 -7.05 0.35 0 0 0</pose><geometry><cylinder><radius>0.22</radius><length>0.70</length></cylinder></geometry><material><ambient>0.20 0.45 0.28 1</ambient><diffuse>0.20 0.45 0.28 1</diffuse></material></visual>
+        <collision name="p3_c"><pose>-1.05 -7.05 0.35 0 0 0</pose><geometry><cylinder><radius>0.22</radius><length>0.70</length></cylinder></geometry></collision>
+        <visual name="p3_v"><pose>-1.05 -7.05 0.35 0 0 0</pose><geometry><cylinder><radius>0.22</radius><length>0.70</length></cylinder></geometry><material><ambient>0.20 0.45 0.28 1</ambient><diffuse>0.20 0.45 0.28 1</diffuse></material></visual>
+      </link>
+    </model>
+
+    <!-- 5. 안방 (우상단): 침대, 협탁 2, 옷장, 수납장 (침대~옷장 1.87m, 침대~수납장 1.52m 확보) -->
+    <model name="bedroom1_furniture">
+      <static>true</static>
+      <link name="link">
+        <collision name="bed_c"><pose>6.38 5.10 0.25 0 0 0</pose><geometry><box><size>2.00 1.55 0.50</size></box></geometry></collision>
+        <visual name="bed_v"><pose>6.38 5.10 0.25 0 0 0</pose><geometry><box><size>2.00 1.55 0.50</size></box></geometry><material><ambient>0.94 0.94 0.94 1</ambient><diffuse>0.94 0.94 0.94 1</diffuse></material></visual>
+        <collision name="ns1_c"><pose>7.14 6.20 0.25 0 0 0</pose><geometry><box><size>0.45 0.45 0.50</size></box></geometry></collision>
+        <visual name="ns1_v"><pose>7.14 6.20 0.25 0 0 0</pose><geometry><box><size>0.45 0.45 0.50</size></box></geometry><material><ambient>0.90 0.90 0.90 1</ambient><diffuse>0.90 0.90 0.90 1</diffuse></material></visual>
+        <collision name="ns2_c"><pose>7.14 4.00 0.25 0 0 0</pose><geometry><box><size>0.45 0.45 0.50</size></box></geometry></collision>
+        <visual name="ns2_v"><pose>7.14 4.00 0.25 0 0 0</pose><geometry><box><size>0.45 0.45 0.50</size></box></geometry><material><ambient>0.90 0.90 0.90 1</ambient><diffuse>0.90 0.90 0.90 1</diffuse></material></visual>
+        <collision name="ward_c"><pose>3.26 5.10 0.60 0 0 0</pose><geometry><box><size>0.50 1.85 1.20</size></box></geometry></collision>
+        <visual name="ward_v"><pose>3.26 5.10 0.60 0 0 0</pose><geometry><box><size>0.50 1.85 1.20</size></box></geometry><material><ambient>0.92 0.92 0.92 1</ambient><diffuse>0.92 0.92 0.92 1</diffuse></material></visual>
+        <collision name="cab_c"><pose>6.57 2.58 0.45 0 0 0</pose><geometry><box><size>1.55 0.44 0.90</size></box></geometry></collision>
+        <visual name="cab_v"><pose>6.57 2.58 0.45 0 0 0</pose><geometry><box><size>1.55 0.44 0.90</size></box></geometry><material><ambient>0.92 0.92 0.92 1</ambient><diffuse>0.92 0.92 0.92 1</diffuse></material></visual>
+      </link>
+    </model>
+
+    <!-- 6. 욕실 1·2 (우중단): 변기, 세면대 (욕실 내부 중앙 1.5m x 1.3m+ 확보) -->
+    <model name="bathrooms_fixtures">
+      <static>true</static>
+      <link name="link">
+        <collision name="t1_c"><pose>4.80 0.55 0.22 0 0 0</pose><geometry><box><size>0.44 0.56 0.44</size></box></geometry></collision>
+        <visual name="t1_v"><pose>4.80 0.55 0.22 0 0 0</pose><geometry><box><size>0.44 0.56 0.44</size></box></geometry><material><ambient>0.96 0.96 0.96 1</ambient><diffuse>0.96 0.96 0.96 1</diffuse></material></visual>
+        <collision name="s1_c"><pose>7.10 1.05 0.40 0 0 0</pose><geometry><box><size>0.48 0.65 0.80</size></box></geometry></collision>
+        <visual name="s1_v"><pose>7.10 1.05 0.40 0 0 0</pose><geometry><box><size>0.48 0.65 0.80</size></box></geometry><material><ambient>0.96 0.96 0.96 1</ambient><diffuse>0.96 0.96 0.96 1</diffuse></material></visual>
+        <collision name="t2_c"><pose>7.05 -1.62 0.22 0 0 0</pose><geometry><box><size>0.56 0.44 0.44</size></box></geometry></collision>
+        <visual name="t2_v"><pose>7.05 -1.62 0.22 0 0 0</pose><geometry><box><size>0.56 0.44 0.44</size></box></geometry><material><ambient>0.96 0.96 0.96 1</ambient><diffuse>0.96 0.96 0.96 1</diffuse></material></visual>
+        <collision name="s2_c"><pose>5.35 -0.20 0.40 0 0 0</pose><geometry><box><size>0.68 0.44 0.80</size></box></geometry></collision>
+        <visual name="s2_v"><pose>5.35 -0.20 0.40 0 0 0</pose><geometry><box><size>0.68 0.44 0.80</size></box></geometry><material><ambient>0.96 0.96 0.96 1</ambient><diffuse>0.96 0.96 0.96 1</diffuse></material></visual>
+      </link>
+    </model>
+
+    <!-- 7. 침실 2 (우하단): 옷장, 침대, 협탁 2, 수납장 (침대~수납장 1.88m, 옷장~침대 1.68m 확보) -->
+    <model name="bedroom2_furniture">
+      <static>true</static>
+      <link name="link">
+        <collision name="ward_c"><pose>6.15 -2.42 0.60 0 0 0</pose><geometry><box><size>1.95 0.54 1.20</size></box></geometry></collision>
+        <visual name="ward_v"><pose>6.15 -2.42 0.60 0 0 0</pose><geometry><box><size>1.95 0.54 1.20</size></box></geometry><material><ambient>0.86 0.62 0.34 1</ambient><diffuse>0.86 0.62 0.34 1</diffuse></material></visual>
+        <collision name="bed_c"><pose>6.38 -5.15 0.25 0 0 0</pose><geometry><box><size>2.00 1.55 0.50</size></box></geometry></collision>
+        <visual name="bed_v"><pose>6.38 -5.15 0.25 0 0 0</pose><geometry><box><size>2.00 1.55 0.50</size></box></geometry><material><ambient>0.94 0.94 0.94 1</ambient><diffuse>0.94 0.94 0.94 1</diffuse></material></visual>
+        <collision name="ns1_c"><pose>7.14 -4.05 0.25 0 0 0</pose><geometry><box><size>0.45 0.45 0.50</size></box></geometry></collision>
+        <visual name="ns1_v"><pose>7.14 -4.05 0.25 0 0 0</pose><geometry><box><size>0.45 0.45 0.50</size></box></geometry><material><ambient>0.90 0.90 0.90 1</ambient><diffuse>0.90 0.90 0.90 1</diffuse></material></visual>
+        <collision name="ns2_c"><pose>7.14 -6.25 0.25 0 0 0</pose><geometry><box><size>0.45 0.45 0.50</size></box></geometry></collision>
+        <visual name="ns2_v"><pose>7.14 -6.25 0.25 0 0 0</pose><geometry><box><size>0.45 0.45 0.50</size></box></geometry><material><ambient>0.90 0.90 0.90 1</ambient><diffuse>0.90 0.90 0.90 1</diffuse></material></visual>
+        <collision name="cab_c"><pose>3.26 -5.15 0.60 0 0 0</pose><geometry><box><size>0.48 1.85 1.20</size></box></geometry></collision>
+        <visual name="cab_v"><pose>3.26 -5.15 0.60 0 0 0</pose><geometry><box><size>0.48 1.85 1.20</size></box></geometry><material><ambient>0.92 0.92 0.92 1</ambient><diffuse>0.92 0.92 0.92 1</diffuse></material></visual>
+      </link>
+    </model>
+
+    <!-- 8. 사람 모델 (어르신): 중앙 통로 (0.30, 1.20)에 기립 대기, set_pose / trigger_fall로 어느 방이든 쓰러짐 가능 -->
+    <model name="elderly_person">
+      <static>false</static>
+      <pose>0.30 1.20 0.0 0 0 0</pose>
+      <link name="body">
+        <inertial>
+          <pose>0 0 0.78 0 0 0</pose>
+          <mass>60.0</mass>
+          <inertia>
+            <ixx>12.0</ixx><iyy>12.0</iyy><izz>2.0</izz>
+            <ixy>0</ixy><ixz>0</ixz><iyz>0</iyz>
+          </inertia>
+        </inertial>
+        <!-- 발(안정적인 기립 지지) -->
+        <collision name="feet_c"><pose>0 0 0.04 0 0 0</pose><geometry><box><size>0.28 0.36 0.08</size></box></geometry></collision>
+        <visual name="feet_v"><pose>0 0 0.04 0 0 0</pose><geometry><box><size>0.26 0.34 0.08</size></box></geometry><material><ambient>0.22 0.22 0.25 1</ambient><diffuse>0.22 0.22 0.25 1</diffuse></material></visual>
+        <!-- 다리 -->
+        <collision name="leg_l_c"><pose>0 0.09 0.44 0 0 0</pose><geometry><cylinder><radius>0.065</radius><length>0.74</length></cylinder></geometry></collision>
+        <visual name="leg_l_v"><pose>0 0.09 0.44 0 0 0</pose><geometry><cylinder><radius>0.065</radius><length>0.74</length></cylinder></geometry><material><ambient>0.24 0.30 0.42 1</ambient><diffuse>0.24 0.30 0.42 1</diffuse></material></visual>
+        <collision name="leg_r_c"><pose>0 -0.09 0.44 0 0 0</pose><geometry><cylinder><radius>0.065</radius><length>0.74</length></cylinder></geometry></collision>
+        <visual name="leg_r_v"><pose>0 -0.09 0.44 0 0 0</pose><geometry><cylinder><radius>0.065</radius><length>0.74</length></cylinder></geometry><material><ambient>0.24 0.30 0.42 1</ambient><diffuse>0.24 0.30 0.42 1</diffuse></material></visual>
+        <!-- 상체(붉은 계열 조끼로 시인성 확보) -->
+        <collision name="torso_c"><pose>0 0 1.10 0 0 0</pose><geometry><box><size>0.22 0.36 0.58</size></box></geometry></collision>
+        <visual name="torso_v"><pose>0 0 1.10 0 0 0</pose><geometry><box><size>0.22 0.36 0.58</size></box></geometry><material><ambient>0.78 0.30 0.26 1</ambient><diffuse>0.78 0.30 0.26 1</diffuse></material></visual>
+        <!-- 양팔 -->
+        <visual name="arm_l_v"><pose>0 0.23 1.05 0 0 0</pose><geometry><cylinder><radius>0.045</radius><length>0.52</length></cylinder></geometry><material><ambient>0.82 0.78 0.72 1</ambient><diffuse>0.82 0.78 0.72 1</diffuse></material></visual>
+        <visual name="arm_r_v"><pose>0 -0.23 1.05 0 0 0</pose><geometry><cylinder><radius>0.045</radius><length>0.52</length></cylinder></geometry><material><ambient>0.82 0.78 0.72 1</ambient><diffuse>0.82 0.78 0.72 1</diffuse></material></visual>
+        <!-- 머리 -->
+        <collision name="head_c"><pose>0 0 1.52 0 0 0</pose><geometry><sphere><radius>0.11</radius></sphere></geometry></collision>
+        <visual name="head_v"><pose>0 0 1.52 0 0 0</pose><geometry><sphere><radius>0.11</radius></sphere></geometry><material><ambient>0.92 0.78 0.66 1</ambient><diffuse>0.92 0.78 0.66 1</diffuse></material></visual>
+        <!-- [가족/어르신 식별 명찰 + 머리 위 초록 원형 배지] (앞/뒤 가슴 명찰판 + 상단 녹색 발광 마커) -->
+        <visual name="nametag_front_bg"><pose>0.125 0 1.18 0 0 0</pose><geometry><box><size>0.02 0.24 0.11</size></box></geometry><material><ambient>0.96 0.98 0.96 1</ambient><diffuse>0.96 0.98 0.96 1</diffuse><emissive>0.18 0.30 0.20 1</emissive></material></visual>
+        <visual name="nametag_front_bar"><pose>0.138 0 1.18 0 0 0</pose><geometry><box><size>0.01 0.19 0.05</size></box></geometry><material><ambient>0.08 0.85 0.32 1</ambient><diffuse>0.08 0.85 0.32 1</diffuse><emissive>0.10 0.65 0.22 1</emissive></material></visual>
+        <visual name="nametag_back_bg"><pose>-0.125 0 1.18 0 0 0</pose><geometry><box><size>0.02 0.24 0.11</size></box></geometry><material><ambient>0.96 0.98 0.96 1</ambient><diffuse>0.96 0.98 0.96 1</diffuse><emissive>0.18 0.30 0.20 1</emissive></material></visual>
+        <visual name="nametag_back_bar"><pose>-0.138 0 1.18 0 0 0</pose><geometry><box><size>0.01 0.19 0.05</size></box></geometry><material><ambient>0.08 0.85 0.32 1</ambient><diffuse>0.08 0.85 0.32 1</diffuse><emissive>0.10 0.65 0.22 1</emissive></material></visual>
+        <visual name="overhead_family_badge"><pose>0 0 1.78 0 0 0</pose><geometry><cylinder><radius>0.15</radius><length>0.04</length></cylinder></geometry><material><ambient>0.08 0.92 0.35 1</ambient><diffuse>0.08 0.92 0.35 1</diffuse><emissive>0.10 0.78 0.28 1</emissive></material></visual>
+        <visual name="overhead_family_core"><pose>0 0 1.81 0 0 0</pose><geometry><cylinder><radius>0.07</radius><length>0.03</length></cylinder></geometry><material><ambient>0.95 1.0 0.95 1</ambient><diffuse>0.95 1.0 0.95 1</diffuse><emissive>0.75 0.95 0.78 1</emissive></material></visual>
+      </link>
+    </model>
+
+    <!-- 9. 외부인/방문자 3D 마네킹 3명 (다수 외부인 공포 시뮬레이션용: 빨강/주황 마름모 경고 배지 + 가슴 명찰) -->
+    <model name="visitor_1">
+      <static>false</static>
+      <pose>11.5 1.0 0.0 0 0 3.14159</pose>
+      <link name="body">
+        <kinematic>true</kinematic>
+        <gravity>false</gravity>
+        <collision name="body_c"><pose>0 0 0.78 0 0 0</pose><geometry><cylinder><radius>0.22</radius><length>1.50</length></cylinder></geometry></collision>
+        <visual name="legs_v"><pose>0 0 0.42 0 0 0</pose><geometry><cylinder><radius>0.13</radius><length>0.84</length></cylinder></geometry><material><ambient>0.18 0.20 0.26 1</ambient><diffuse>0.18 0.20 0.26 1</diffuse></material></visual>
+        <visual name="torso_v"><pose>0 0 1.08 0 0 0</pose><geometry><box><size>0.24 0.38 0.56</size></box></geometry><material><ambient>0.20 0.42 0.72 1</ambient><diffuse>0.20 0.42 0.72 1</diffuse></material></visual>
+        <visual name="head_v"><pose>0 0 1.50 0 0 0</pose><geometry><sphere><radius>0.11</radius></sphere></geometry><material><ambient>0.90 0.76 0.64 1</ambient><diffuse>0.90 0.76 0.64 1</diffuse></material></visual>
+        <!-- [낯선 외부인 1 식별: 앞/뒤 빨간 명찰 + 머리 위 빨간 마름모 배지] -->
+        <visual name="nametag_front_bg"><pose>0.135 0 1.16 0 0 0</pose><geometry><box><size>0.02 0.24 0.11</size></box></geometry><material><ambient>0.98 0.94 0.94 1</ambient><diffuse>0.98 0.94 0.94 1</diffuse><emissive>0.30 0.12 0.12 1</emissive></material></visual>
+        <visual name="nametag_front_bar"><pose>0.148 0 1.16 0 0 0</pose><geometry><box><size>0.01 0.19 0.05</size></box></geometry><material><ambient>0.95 0.12 0.12 1</ambient><diffuse>0.95 0.12 0.12 1</diffuse><emissive>0.80 0.10 0.10 1</emissive></material></visual>
+        <visual name="nametag_back_bg"><pose>-0.135 0 1.16 0 0 0</pose><geometry><box><size>0.02 0.24 0.11</size></box></geometry><material><ambient>0.98 0.94 0.94 1</ambient><diffuse>0.98 0.94 0.94 1</diffuse><emissive>0.30 0.12 0.12 1</emissive></material></visual>
+        <visual name="nametag_back_bar"><pose>-0.148 0 1.16 0 0 0</pose><geometry><box><size>0.01 0.19 0.05</size></box></geometry><material><ambient>0.95 0.12 0.12 1</ambient><diffuse>0.95 0.12 0.12 1</diffuse><emissive>0.80 0.10 0.10 1</emissive></material></visual>
+        <visual name="overhead_stranger_badge"><pose>0 0 1.78 0 0 0.7854</pose><geometry><box><size>0.24 0.24 0.04</size></box></geometry><material><ambient>0.96 0.14 0.14 1</ambient><diffuse>0.96 0.14 0.14 1</diffuse><emissive>0.85 0.10 0.10 1</emissive></material></visual>
+      </link>
+    </model>
+
+    <model name="visitor_2">
+      <static>false</static>
+      <pose>11.5 2.5 0.0 0 0 3.14159</pose>
+      <link name="body">
+        <kinematic>true</kinematic>
+        <gravity>false</gravity>
+        <collision name="body_c"><pose>0 0 0.78 0 0 0</pose><geometry><cylinder><radius>0.22</radius><length>1.50</length></cylinder></geometry></collision>
+        <visual name="legs_v"><pose>0 0 0.42 0 0 0</pose><geometry><cylinder><radius>0.13</radius><length>0.84</length></cylinder></geometry><material><ambient>0.22 0.22 0.24 1</ambient><diffuse>0.22 0.22 0.24 1</diffuse></material></visual>
+        <visual name="torso_v"><pose>0 0 1.08 0 0 0</pose><geometry><box><size>0.24 0.38 0.56</size></box></geometry><material><ambient>0.48 0.28 0.66 1</ambient><diffuse>0.48 0.28 0.66 1</diffuse></material></visual>
+        <visual name="head_v"><pose>0 0 1.50 0 0 0</pose><geometry><sphere><radius>0.11</radius></sphere></geometry><material><ambient>0.90 0.76 0.64 1</ambient><diffuse>0.90 0.76 0.64 1</diffuse></material></visual>
+        <!-- [낯선 외부인 2 식별: 앞/뒤 빨간 명찰 + 머리 위 빨간 마름모 배지] -->
+        <visual name="nametag_front_bg"><pose>0.135 0 1.16 0 0 0</pose><geometry><box><size>0.02 0.24 0.11</size></box></geometry><material><ambient>0.98 0.94 0.94 1</ambient><diffuse>0.98 0.94 0.94 1</diffuse><emissive>0.30 0.12 0.12 1</emissive></material></visual>
+        <visual name="nametag_front_bar"><pose>0.148 0 1.16 0 0 0</pose><geometry><box><size>0.01 0.19 0.05</size></box></geometry><material><ambient>0.95 0.12 0.12 1</ambient><diffuse>0.95 0.12 0.12 1</diffuse><emissive>0.80 0.10 0.10 1</emissive></material></visual>
+        <visual name="nametag_back_bg"><pose>-0.135 0 1.16 0 0 0</pose><geometry><box><size>0.02 0.24 0.11</size></box></geometry><material><ambient>0.98 0.94 0.94 1</ambient><diffuse>0.98 0.94 0.94 1</diffuse><emissive>0.30 0.12 0.12 1</emissive></material></visual>
+        <visual name="nametag_back_bar"><pose>-0.148 0 1.16 0 0 0</pose><geometry><box><size>0.01 0.19 0.05</size></box></geometry><material><ambient>0.95 0.12 0.12 1</ambient><diffuse>0.95 0.12 0.12 1</diffuse><emissive>0.80 0.10 0.10 1</emissive></material></visual>
+        <visual name="overhead_stranger_badge"><pose>0 0 1.78 0 0 0.7854</pose><geometry><box><size>0.24 0.24 0.04</size></box></geometry><material><ambient>0.96 0.14 0.14 1</ambient><diffuse>0.96 0.14 0.14 1</diffuse><emissive>0.85 0.10 0.10 1</emissive></material></visual>
+      </link>
+    </model>
+
+    <model name="visitor_3">
+      <static>false</static>
+      <pose>11.5 4.0 0.0 0 0 3.14159</pose>
+      <link name="body">
+        <kinematic>true</kinematic>
+        <gravity>false</gravity>
+        <collision name="body_c"><pose>0 0 0.78 0 0 0</pose><geometry><cylinder><radius>0.22</radius><length>1.50</length></cylinder></geometry></collision>
+        <visual name="legs_v"><pose>0 0 0.42 0 0 0</pose><geometry><cylinder><radius>0.13</radius><length>0.84</length></cylinder></geometry><material><ambient>0.20 0.24 0.22 1</ambient><diffuse>0.20 0.24 0.22 1</diffuse></material></visual>
+        <visual name="torso_v"><pose>0 0 1.08 0 0 0</pose><geometry><box><size>0.24 0.38 0.56</size></box></geometry><material><ambient>0.32 0.38 0.42 1</ambient><diffuse>0.32 0.38 0.42 1</diffuse></material></visual>
+        <visual name="head_v"><pose>0 0 1.50 0 0 0</pose><geometry><sphere><radius>0.11</radius></sphere></geometry><material><ambient>0.90 0.76 0.64 1</ambient><diffuse>0.90 0.76 0.64 1</diffuse></material></visual>
+        <!-- [저친밀 방문자/외부인 3 식별: 앞/뒤 주황 명찰 + 머리 위 주황 마름모 배지] -->
+        <visual name="nametag_front_bg"><pose>0.135 0 1.16 0 0 0</pose><geometry><box><size>0.02 0.24 0.11</size></box></geometry><material><ambient>0.98 0.96 0.90 1</ambient><diffuse>0.98 0.96 0.90 1</diffuse><emissive>0.30 0.24 0.10 1</emissive></material></visual>
+        <visual name="nametag_front_bar"><pose>0.148 0 1.16 0 0 0</pose><geometry><box><size>0.01 0.19 0.05</size></box></geometry><material><ambient>0.98 0.60 0.08 1</ambient><diffuse>0.98 0.60 0.08 1</diffuse><emissive>0.85 0.50 0.06 1</emissive></material></visual>
+        <visual name="nametag_back_bg"><pose>-0.135 0 1.16 0 0 0</pose><geometry><box><size>0.02 0.24 0.11</size></box></geometry><material><ambient>0.98 0.96 0.90 1</ambient><diffuse>0.98 0.96 0.90 1</diffuse><emissive>0.30 0.24 0.10 1</emissive></material></visual>
+        <visual name="nametag_back_bar"><pose>-0.148 0 1.16 0 0 0</pose><geometry><box><size>0.01 0.19 0.05</size></box></geometry><material><ambient>0.98 0.60 0.08 1</ambient><diffuse>0.98 0.60 0.08 1</diffuse><emissive>0.85 0.50 0.06 1</emissive></material></visual>
+        <visual name="overhead_visitor_badge"><pose>0 0 1.78 0 0 0.7854</pose><geometry><box><size>0.24 0.24 0.04</size></box></geometry><material><ambient>0.98 0.62 0.08 1</ambient><diffuse>0.98 0.62 0.08 1</diffuse><emissive>0.85 0.52 0.06 1</emissive></material></visual>
+      </link>
+    </model>
+  </world>
+</sdf>

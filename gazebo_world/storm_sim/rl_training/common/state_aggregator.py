@@ -1,0 +1,295 @@
+"""Non-blocking Fixed-Tick Whiteboard state aggregator (52D care_interfaces v1 aligned)."""
+
+from __future__ import annotations
+
+import math
+from typing import Any
+
+import numpy as np
+
+from rl_training.common.schema import (
+    ALL_QWEN_ACTIONS,
+    DEPTH_GRID_SIZE,
+    STATE_DIM,
+    CameraPerceptionPacket,
+    EmotionInternalState,
+    Esp32FacePacket,
+    MicInteractionPacket,
+    RpiBasePacket,
+    Stm32BodyPacket,
+)
+
+
+class StateAggregator:
+    """Collects asynchronous multi-rate updates and builds fixed 10 Hz 49D tensors.
+
+    Directly ingests Qwen Person.action & /perception/scene_context, HSEmotion valence,
+    YOLO fall level, STM32/ESP32 Touch.gesture & BodyEvent, Whisper/Kanana state,
+    per-person intimacy/familiarity memory, spatial room familiarity, and online
+    STORM world-model prediction surprise (KL).
+    """
+
+    UTTERANCE_DECAY_SEC = 15.0
+    LOUD_SOUND_DECAY_SEC = 3.0
+    SPATIAL_CELL_M = 0.50
+
+    def __init__(self) -> None:
+        self.camera = CameraPerceptionPacket()
+        self.stm32 = Stm32BodyPacket()
+        self.esp32 = Esp32FacePacket()
+        self.rpi = RpiBasePacket()
+        self.mic = MicInteractionPacket()
+        self.emotion = EmotionInternalState()
+        self._has_camera = False
+        self.person_memory: dict[str, dict[str, float]] = {}
+        self.spatial_visits: dict[tuple[int, int], float] = {}
+        self.last_affective: Any = None
+
+    def reset(self, now_sec: float = 0.0, clear_memory: bool = True) -> None:
+        """Reset all whiteboard slots to safe defaults."""
+        self.camera = CameraPerceptionPacket(stamp=now_sec)
+        self.stm32 = Stm32BodyPacket(stamp=now_sec)
+        self.esp32 = Esp32FacePacket(stamp=now_sec)
+        self.rpi = RpiBasePacket(stamp=now_sec)
+        self.mic = MicInteractionPacket(stamp=now_sec)
+        self.emotion = EmotionInternalState(stamp=now_sec)
+        self._has_camera = False
+        self.last_affective = None
+        if clear_memory:
+            self.person_memory.clear()
+            self.spatial_visits.clear()
+
+    def seed_familiar_room(self, half_extent: float = 3.0, visit_sec: float = 10.0) -> None:
+        """Mark a known home living-room footprint as familiar (env_familiarity ~ 1.0)."""
+        n = int(math.ceil(half_extent / self.SPATIAL_CELL_M))
+        for ix in range(-n, n + 1):
+            for iy in range(-n, n + 1):
+                self.spatial_visits[(ix, iy)] = visit_sec
+        self.emotion.env_familiarity = 1.0
+
+    def record_spatial_pose(self, x: float, y: float, dt: float = 0.1) -> float:
+        """Accumulate residence time at 0.5m cell (+ soft 1.0m neighborhood) and return local env_familiarity in [0, 1].
+        Revisiting previously explored areas yields smoothly increasing spatial familiarity & activity confidence."""
+        cell = (int(round(x / self.SPATIAL_CELL_M)), int(round(y / self.SPATIAL_CELL_M)))
+        inc = max(0.0, dt)
+        self.spatial_visits[cell] = self.spatial_visits.get(cell, 0.0) + inc
+        # Gently credit immediate 4-neighbors so walking through a room builds realistic room familiarity
+        for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            nc = (cell[0] + dx, cell[1] + dy)
+            self.spatial_visits[nc] = self.spatial_visits.get(nc, 0.0) + inc * 0.35
+        visits = self.spatial_visits[cell]
+        nbr_vals = [
+            self.spatial_visits.get((cell[0] + dx, cell[1] + dy), 0.0)
+            for dx, dy in ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1))
+        ]
+        fam = float(np.clip((visits * 0.55 + float(np.mean(nbr_vals)) * 0.45) / 2.5, 0.0, 1.0))
+        self.emotion.env_familiarity = fam
+        return fam
+
+    def get_person_memory(self, person_id: str, face_match_conf: float = 1.0) -> tuple[float, float]:
+        """Return (intimacy, familiarity) for `person_id`; strangers stay low until learned."""
+        if not person_id or person_id == "unknown" or face_match_conf < 0.45:
+            return 0.15, 0.0
+        entry = self.person_memory.get(person_id)
+        if entry is None:
+            entry = {"intimacy": 0.55, "familiarity": 0.70}
+            self.person_memory[person_id] = entry
+        return entry["intimacy"], entry["familiarity"]
+
+    def update_person_memory(
+        self,
+        person_id: str,
+        intimacy_delta: float = 0.0,
+        familiarity_delta: float = 0.0,
+    ) -> tuple[float, float]:
+        """Update and return per-person (intimacy, familiarity) memory."""
+        if not person_id or person_id == "unknown":
+            return 0.15, 0.0
+        intimacy, familiarity = self.get_person_memory(person_id)
+        intimacy = float(np.clip(intimacy + intimacy_delta, 0.0, 1.0))
+        familiarity = float(np.clip(familiarity + familiarity_delta, 0.0, 1.0))
+        self.person_memory[person_id] = {"intimacy": intimacy, "familiarity": familiarity}
+        return intimacy, familiarity
+
+    def update_wm_surprise(self, raw_surprise: float, alpha: float = 0.30) -> float:
+        """Exponentially smooth online STORM world-model KL surprise into [0, 1]."""
+        clipped = float(np.clip(raw_surprise, 0.0, 1.0))
+        self.emotion.wm_surprise = float(np.clip((1.0 - alpha) * self.emotion.wm_surprise + alpha * clipped, 0.0, 1.0))
+        return self.emotion.wm_surprise
+
+    def record_loud_sound(self, now_sec: float, level: float = 0.90, bearing_rad: float = 0.0) -> None:
+        """Record a sudden loud acoustic event (bang/clap/shout) from microphone RMS."""
+        self.mic.stamp = now_sec
+        self.mic.ambient_noise_level = float(np.clip(level, 0.0, 1.0))
+        if level >= 0.65:
+            self.mic.sudden_loud_sound = True
+            self.mic.sound_bearing_rad = float(bearing_rad)
+            self.mic.loud_sound_stamp = now_sec
+
+    def is_loud_sound_active(self, now_sec: float) -> bool:
+        """True while inside the post-bang startle/orient window (default 3.0s)."""
+        return bool(
+            self.mic.sudden_loud_sound and 0.0 <= (now_sec - self.mic.loud_sound_stamp) <= self.LOUD_SOUND_DECAY_SEC
+        )
+
+    def update_camera(self, pkt: CameraPerceptionPacket) -> None:
+        grid = np.asarray(pkt.depth_grid, dtype=np.float32)
+        if grid.shape == (DEPTH_GRID_SIZE, DEPTH_GRID_SIZE):
+            grid = grid[None, :, :]
+        elif grid.shape != (1, DEPTH_GRID_SIZE, DEPTH_GRID_SIZE):
+            raise ValueError(
+                f"Expected depth_grid shape (1, {DEPTH_GRID_SIZE}, {DEPTH_GRID_SIZE}), got {grid.shape}"
+            )
+        pkt.depth_grid = np.clip(grid, 0.0, 1.0)
+        self.camera = pkt
+        self._has_camera = True
+
+    def update_stm32(self, pkt: Stm32BodyPacket) -> None:
+        if pkt.body_event_kind == "lifted":
+            pkt.is_lifted = True
+        elif pkt.body_event_kind == "put_down":
+            pkt.is_lifted = False
+        elif pkt.body_event_kind == "tilted" and abs(pkt.tilt_deg) < 35.0:
+            pkt.tilt_deg = 40.0
+        self.stm32 = pkt
+
+    def update_esp32(self, pkt: Esp32FacePacket) -> None:
+        self.esp32 = pkt
+
+    def update_rpi(self, pkt: RpiBasePacket) -> None:
+        self.rpi = pkt
+
+    def update_mic(self, pkt: MicInteractionPacket) -> None:
+        if pkt.interaction_state == "speaking":
+            pkt.is_speaking = True
+        elif pkt.interaction_state in ("listening", "thinking"):
+            pkt.is_listening = True
+        self.mic = pkt
+
+    def update_emotion(self, pkt: EmotionInternalState) -> None:
+        self.emotion = pkt
+
+    def build_observation(self, now_sec: float) -> tuple[np.ndarray, np.ndarray]:
+        """Snapshot the whiteboard at `now_sec` into (state_vec[52], depth_grid[1,64,64])."""
+        cam_age = max(0.0, now_sec - self.camera.stamp) if self._has_camera else 10.0
+        cam_age_norm = float(np.clip(cam_age / 10.0, 0.0, 1.0))
+
+        # Expire transient touch flags automatically after 1.0 second
+        head_active = self.esp32.head_touch and (now_sec - self.esp32.stamp) <= 1.0
+        body_active = self.stm32.body_touch and (now_sec - self.stm32.stamp) <= 1.0
+        head_touch = 1.0 if head_active else 0.0
+        body_touch = 1.0 if body_active else 0.0
+
+        active_gesture = "none"
+        if body_active and self.stm32.touch_gesture != "none":
+            active_gesture = self.stm32.touch_gesture
+        elif head_active and self.esp32.touch_gesture != "none":
+            active_gesture = self.esp32.touch_gesture
+        is_stroke = 1.0 if active_gesture == "stroke" else 0.0
+        is_tap_or_hold = 1.0 if active_gesture in ("tap", "hold") else 0.0
+
+        # Qwen Person.action + /perception/scene_context 9-dim one-hot
+        qwen_act = self.camera.qwen_action if self.camera.person_detected else "none"
+        qwen_onehot = [1.0 if qwen_act == name else 0.0 for name in ALL_QWEN_ACTIONS]
+        if sum(qwen_onehot) == 0.0:
+            qwen_onehot[5] = 1.0  # fallback to "other"
+
+        # /interaction/heard utterance sentiment with decay window
+        utt_fresh = (now_sec - self.mic.utterance_stamp) <= self.UTTERANCE_DECAY_SEC
+        utt_pos = 1.0 if (utt_fresh and self.mic.utterance_sentiment > 0.2) else 0.0
+        utt_neg = 1.0 if (utt_fresh and self.mic.utterance_sentiment < -0.2) else 0.0
+
+        fall_confirmed = 1.0 if self.camera.fall_level == "confirmed" else 0.0
+        is_speaking = 1.0 if (self.mic.is_speaking or self.mic.interaction_state == "speaking") else 0.0
+        is_busy_listen = (
+            1.0
+            if (self.mic.is_listening or self.mic.interaction_state in ("listening", "thinking"))
+            else 0.0
+        )
+
+        # Social context, stranger status, environmental familiarity & caution
+        num_people = (
+            self.camera.num_people
+            if self.camera.num_people > 0
+            else (1 if self.camera.person_detected else 0)
+        )
+        num_people_norm = float(np.clip(num_people / 4.0, 0.0, 1.0))
+        is_stranger = (
+            1.0
+            if (
+                self.camera.person_detected
+                and (self.camera.person_id == "unknown" or self.camera.face_match_conf < 0.45)
+            )
+            else 0.0
+        )
+
+        # Acoustic startle context (loud sound active window + direction)
+        loud_active = self.is_loud_sound_active(now_sec)
+        noise_level = float(np.clip(self.mic.ambient_noise_level, 0.0, 1.0)) if loud_active else float(
+            np.clip(self.mic.ambient_noise_level * 0.25, 0.0, 1.0)
+        )
+        sound_bearing_norm = (
+            float(np.clip(self.mic.sound_bearing_rad / math.pi, -1.0, 1.0)) if loud_active else 0.0
+        )
+
+        obs = np.array(
+            [
+                # [0..5] User perception (/perception/people)
+                1.0 if self.camera.person_detected else 0.0,
+                float(np.clip(self.camera.rel_dist_m / 5.0, 0.0, 1.0)),
+                float(math.sin(self.camera.bearing_rad)),
+                float(math.cos(self.camera.bearing_rad)),
+                float(np.clip(self.camera.face_match_conf, 0.0, 1.0)),
+                cam_age_norm,
+                # [6..11] Emotion & fall (/perception/people + /perception/fall)
+                float(np.clip(self.camera.valence, -1.0, 1.0)),
+                float(np.clip(self.camera.arousal, 0.0, 1.0)),
+                float(np.clip(self.camera.fall_prob, 0.0, 1.0)),
+                float(np.clip(self.camera.torso_angle_deg / 90.0, 0.0, 1.0)),
+                float(np.clip(self.camera.fall_hold_sec / 15.0, 0.0, 1.0)),
+                fall_confirmed,
+                # [12..19] Robot proprioception & LiDAR
+                float(np.clip(self.rpi.lin_vel_mps / 0.30, -1.0, 1.0)),
+                float(np.clip(self.rpi.ang_vel_rps / 1.82, -1.0, 1.0)),
+                float(np.clip(self.rpi.min_lidar_dist_m / 5.0, 0.0, 1.0)),
+                float(np.clip(self.rpi.lidar_left_m / 5.0, 0.0, 1.0)),
+                float(np.clip(self.rpi.lidar_front_m / 5.0, 0.0, 1.0)),
+                float(np.clip(self.rpi.lidar_right_m / 5.0, 0.0, 1.0)),
+                float(np.clip(self.emotion.neck_yaw_rad / 1.22, -1.0, 1.0)),
+                float(np.clip(self.emotion.neck_pitch_rad / 0.61, -1.0, 1.0)),
+                # [20..25] Touch & interaction lock
+                head_touch,
+                body_touch,
+                is_speaking,
+                is_busy_listen,
+                float(np.clip(self.mic.since_last_chat_min / 60.0, 0.0, 1.0)),
+                float(np.clip(self.rpi.nav_state / 3.0, 0.0, 1.0)),
+                # [26..29] Mobi internal emotion & intimacy
+                float(np.clip(self.emotion.joy, 0.0, 1.0)),
+                float(np.clip(self.emotion.gloom, 0.0, 1.0)),
+                float(np.clip(self.emotion.worry, 0.0, 1.0)),
+                float(np.clip(self.emotion.intimacy, 0.0, 1.0)),
+                # [30..38] Qwen Person.action + /perception/scene_context 9-dim one-hot
+                *qwen_onehot,
+                # [39..40] Touch.gesture features
+                is_stroke,
+                is_tap_or_hold,
+                # [41..42] /interaction/heard utterance context
+                utt_pos,
+                utt_neg,
+                # [43..48] Social context, environmental familiarity, WM surprise & caution
+                num_people_norm,
+                is_stranger,
+                float(np.clip(self.emotion.env_familiarity, 0.0, 1.0)),
+                float(np.clip(self.emotion.wm_surprise, 0.0, 1.0)),
+                float(np.clip(self.emotion.caution, 0.0, 1.0)),
+                float(np.clip(self.emotion.person_familiarity, 0.0, 1.0)),
+                # [49..51] Acoustic startle (ambient noise, sudden loud sound active, sound direction)
+                noise_level,
+                1.0 if loud_active else 0.0,
+                sound_bearing_norm,
+            ],
+            dtype=np.float32,
+        )
+        assert obs.shape == (STATE_DIM,)
+        return obs, self.camera.depth_grid.copy()

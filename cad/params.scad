@@ -132,8 +132,17 @@ hub_size    = [100, 61, 24];   // 전원형 허브 HUB-4U [가정] Waveshare 도
 adapter_size = [42, 33, 12];   // 서보 어댑터 [확정] 높이는 [가정]
 nucleo_size = [82.5, 70, 20];  // Nucleo-F411RE + MPU-6050 [확정] 높이는 [가정]
 mpr121_size = [30, 25, 8];     // MPR121 알리 보드 [가정]
-speaker_size = [50, 45, 22];   // 스피커 4R 5W [확정]
-xvf_size    = [102, 102, 10];  // XVF3800 케이스판 [가정]
+speaker_size = [44.6, 49.6, 22]; // 스피커 Seeed Mono Enclosed 4R 5W: 폭 x 높이 x 깊이 (귀 제외) [도면] Seeed 데이터시트 Hardware Overview
+// 스피커 귀 2개는 높이 방향 위아래. 소리는 앞면(콘), 케이블은 아래 귀 옆에서 나옴 (150mm, JST 2핀)
+spk_ear_pitch = 57.5;  // 귀 구멍 간격 [도면]
+spk_ear_hole  = 3.5;   // 귀 구멍 지름 [도면]
+spk_ear_len   = 65.5;  // 귀 포함 높이 [도면]
+spk_ear_x     = [-7.0, -3.2];  // 귀가 있는 깊이 (앞면에서 뒤로, 3.8 두께) [도면 해석, 실측]
+spk_cable_len = 150;   // [도면]
+xvf_size    = [102, 102, 10];  // XVF3800 케이스판 상자 (지름 102 원형으로 봄) [가정] 판매처 102x102x10
+xvf_case_d  = 102;     // 케이스 지름 [가정] 보드는 Ø100 [도면 respeaker_xvf3800_2d_mechanical_drawing]
+xvf_case_h  = 10;      // [판매처]
+// 보드 구멍 4개 66 x 66 정사각, USB-C·3.5mm 잭은 가장자리 한 곳에 모여 있음 [도면]. 마이크 구멍은 로고가 있는 면 [위키]
 screen_size = [106.1, 67.8, 8.8]; // ESP32-S3-Touch-LCD-4.3 유리 외곽 x 높이 x 전체 두께 [도면]
 // 화면 보드 상세: Waveshare 문서 docs.waveshare.com/ESP32-S3-Touch-LCD-4.3 치수도 (터치판). [도면] = 이 그림
 screen_active   = [95.54, 54.36]; // 표시 영역 [도면]
@@ -162,7 +171,7 @@ m_mt65 = 335;  m_lb012 = 106;  m_orin = 250;  m_hub = 110;  m_adapter = 15;  // 
 m_nucleo = 45; m_mpr121 = 5;   m_speaker = 60; m_xvf = 120;  m_screen = 70;  // 스피커·XVF·화면 [가정]
 m_d435 = 72;   m_sts = 55;     m_wires = 150;  m_power_misc = 40;           // 서보 55g [확정], 배선 [가정]
 m_head_frame = 80; m_neck_bracket = 40; m_shoulder_bracket = 40; m_arm = 30; // 출력 부품 [가정]
-m_orin_spacer = 30; m_shoulder_cradle = 20;
+m_orin_spacer = 30; m_shoulder_cradle = 20; m_spk_bracket = 20; m_mic_holder = 20;
 
 // 판정 기준 (계획 페이지)
 tip_min_deg       = 15;   // 넘어가는 각도 최소

@@ -11,6 +11,7 @@ use <parts/04_neck_tilt_bracket.scad>
 use <parts/05_shoulder.scad>
 use <parts/06_head_frame.scad>
 use <parts/07_arm.scad>
+use <parts/08_mic_speaker.scad>
 
 show_items = true;   // 장비 상자
 show_tb    = true;   // 와플 파이
@@ -49,7 +50,12 @@ function BX(name, pb, m, col, layer = 0, group = "", shell = false) = [name, pb[
 // 03 받침은 서보 길이 방향을 좌우(y)로 돌려 놓는다. 04 브래킷은 끄덕임 서보를 앞뒤(x)로 눕힘
 pan_box    = neck_pan_box();                         // 03 받침 (부품 좌표)
 neck_x     = xf - pan_box[1][1] / 2;                 // 좌우 축 x: 받침 앞면 = 층 앞 끝
-mic_x0     = neck_x - pan_box[1][1] / 2 - gap - xvf_size[0];  // 마이크는 받침 바로 뒤 (판 뒤로 조금 나옴)
+mic_r      = mic_holder_r();                         // 08b 마이크 받침 바깥 반지름
+mic_cx     = neck_x - pan_box[1][1] / 2 - gap - mic_r;  // 마이크는 목 받침 바로 뒤 (판 뒤로 조금 나옴)
+mic_x0     = mic_cx - xvf_size[0] / 2;
+// 스피커: 2층 앞 끝 바깥에 앞을 보게 세움 (08a). 몸체 높이 49.6이 층 틈 45에 안 들어감
+spk_front  = xf + spk_front_from_edge();
+spk_cz     = layer_top(2) + spk_cz_above_l2();
 neck_z0    = layer_top(4);
 tilt_z0    = neck_z0 + neck_pan_top();               // 04 브래킷 바닥 = 좌우 서보 혼 윗면
 tilt_ax_z  = tilt_z0 + neck_tilt_axis_z();           // 끄덕임 축 높이
@@ -83,7 +89,9 @@ items = concat(plates, supports, [
     B("오린 팬 위 빈 공간", [xb + gap + orin_w / 2, 0], layer_top(2) + 4 + orin_h, [orin_w, orin_l, orin_fan_clear], 0, [1, 0, 0, 0.15], 2),
     B("서보 어댑터 (세움)", [xb + 2 * gap + orin_w + adapter_size[2] / 2, -25], layer_top(2), [adapter_size[2], adapter_size[0], adapter_size[1]], m_adapter, "teal", 2),
     B("MPR121 (세움)", [xb + 2 * gap + orin_w + mpr121_size[2] / 2, 30], layer_top(2), [mpr121_size[2], mpr121_size[0], mpr121_size[1]], m_mpr121, "teal", 2),
-    B("스피커", [xf - gap - speaker_size[2] / 2, 0], layer_top(2), [speaker_size[2], speaker_size[0], speaker_size[1]], m_speaker, "black", 2),
+    B("스피커", [spk_front - speaker_size[2] / 2, 0], spk_cz - speaker_size[1] / 2, [speaker_size[2], speaker_size[0], speaker_size[1]], m_speaker, "black", 0, "스피커"),
+    BX("08a 스피커 받침 앞", place(spk_bracket_boxes()[0], [spk_front, 0, spk_cz], 1), m_spk_bracket * 0.7, "khaki", 0, "스피커", true),
+    BX("08a 스피커 받침 발", place(spk_bracket_boxes()[1], [spk_front, 0, spk_cz], 1), m_spk_bracket * 0.3, "khaki", 2, "스피커", true),
     // 3층: Nucleo(뒤), 어깨 1축 서보 2개(눕힘, 등 맞댐)
     B("Nucleo + MPU-6050", [xb + gap + nucleo_size[1] / 2, 0], layer_top(3), [nucleo_size[1], nucleo_size[0], nucleo_size[2]], m_nucleo, "white", 3),
     // 어깨 (부품 05, 그림은 show_parts). 껍데기 부품 안의 서보는 같은 그룹
@@ -96,7 +104,8 @@ items = concat(plates, supports, [
         BX(str("07 팔", n), place(arm_box(), [shoulder_ax, lift_y, lift_z], s), m_arm, "khaki", 0, g, true),
     ],
     // 4층(맨 위): 마이크(뒤), 목(앞)
-    B("마이크 XVF3800", [mic_x0 + xvf_size[0] / 2, 0], layer_top(4), xvf_size, m_xvf, "dimgray"),
+    B("마이크 XVF3800", [mic_cx, 0], layer_top(4) + mic_case_z0(), xvf_size, m_xvf, "dimgray", 0, "마이크"),
+    B("08b 마이크 받침", [mic_cx, 0], layer_top(4), [2 * mic_r, 2 * mic_r, mic_holder_h()], m_mic_holder, "khaki", 0, "마이크", true),   // 판 뒤로 조금 나옴 (의도)
     // 목 (부품 03·04, 그림은 show_parts)
     B("03 목 좌우 받침", [neck_x, pan_box[0][0] + pan_box[1][0] / 2], neck_z0, [pan_box[1][1], pan_box[1][0], pan_box[1][2]], 25, "khaki", 4, "neck", true),   // 껍데기: 안의 서보와 겹침은 정상
     B("목 좌우 서보", [neck_x, -sts_shaft_x], neck_z0 + neck_pan_servo_z(), [sts_w, sts_l, neck_pan_top() - neck_pan_servo_z()], m_sts, "black", 0, "neck"),
@@ -114,9 +123,14 @@ items = concat(plates, supports, [
 // ---------- 그리기 ----------
 if (show_tb) dummy_waffle_pi();
 if (show_items)
-    for (it = items) if (it[5] != "virtual" && it[5] != "tb" && !(show_parts && (it[5] == "neck" || search("어깨", it[5]) != [] || (it[5] == "head" && (search("목", it[0]) != [] || it[0] == "06 머리 프레임" || it[0] == "화면" || it[0] == "D435")))))
+    for (it = items) if (it[5] != "virtual" && it[5] != "tb" && !(show_parts && (it[5] == "neck" || search("어깨", it[5]) != [] || search("08", it[0]) != [] || it[0] == "마이크 XVF3800" || (it[5] == "head" && (search("목", it[0]) != [] || it[0] == "06 머리 프레임" || it[0] == "화면" || it[0] == "D435")))))
         color(it[4], it[6] ? 0.25 : undef) translate(it[1]) cube(it[2]);
 if (show_parts) {
+    translate([spk_front, 0, spk_cz]) color("khaki") spk_bracket();
+    translate([mic_cx, 0, layer_top(4)]) {
+        color("khaki") mic_holder();
+        color("dimgray") translate([0, 0, mic_case_z0()]) cylinder(d = xvf_case_d, h = xvf_case_h, $fn = 90);
+    }
     for (s = [-1, 1]) mirror([0, s > 0 ? 0 : 1, 0]) {
         translate([shoulder_x, sh_pitch_y, shoulder_z]) {
             color("khaki") shoulder_cradle();
@@ -208,7 +222,7 @@ nod_obst = [
     [-pan_box[1][1] / 2, pan_box[1][1] / 2, neck_z0 - tilt_ax_z, neck_z0 + pan_box[1][2] - tilt_ax_z, max(abs(pan_box[0][0]), abs(pan_box[0][0] + pan_box[1][0]))],
     [tilt_box[0][0], tilt_box[0][0] + tilt_box[1][0], -neck_tilt_axis_z(), tilt_box[1][2] - neck_tilt_axis_z(), tilt_box[1][1] / 2],
     [xb - head_o[0], xf - head_o[0], -1000, neck_z0 - tilt_ax_z, 1000],
-    [mic_x0 - head_o[0], mic_x0 + xvf_size[0] - head_o[0], -1000, neck_z0 + xvf_size[2] - tilt_ax_z, xvf_size[1] / 2]];
+    [mic_cx - mic_r - head_o[0], mic_cx + mic_r - head_o[0], -1000, neck_z0 + mic_case_z0() + xvf_case_h - tilt_ax_z, mic_r]];
 function rot_xz(p, a) = [p[0] * cos(a) + p[1] * sin(a), -p[0] * sin(a) + p[1] * cos(a)];   // 아래로 숙이면 +a
 function hit(a) = len([for (p = head_low_pts(), o = nod_obst) let(q = rot_xz(p, a))
     if (q[0] > o[0] && q[0] < o[1] && q[1] > o[2] && q[1] < o[3] && p[2] < o[4]) 1]) > 0;

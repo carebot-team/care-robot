@@ -18,6 +18,7 @@ use <parts/10_front_cover.scad>
 use <parts/11_body_sheet.scad>
 use <parts/12_head_sheet.scad>
 use <parts/13_battery_clip.scad>
+use <parts/14_board_stand.scad>
 
 show_items = true;   // 장비 상자
 show_tb    = true;   // 와플 파이
@@ -100,8 +101,10 @@ items = concat(plates, supports, [
     // 2층: 오린(뒤), 서보 어댑터·MPR121(세움), 스피커(앞, 앞을 보게 세움)
     B("오린 + 스페이서", [xb + gap + osp[1] / 2, 0], layer_top(2), [osp[1], osp[0], osp[2] + orin_h], m_orin + m_orin_spacer, "darkgreen", 2),
     B("오린 팬 위 빈 공간", [xb + gap + osp[1] / 2, 0], layer_top(2) + osp[2] + orin_h, [orin_w, orin_l, orin_fan_clear], 0, [1, 0, 0, 0.15], 2),
-    B("서보 어댑터 (세움)", [xb + 2 * gap + osp[1] + adapter_size[2] / 2, -25], layer_top(2), [adapter_size[2], adapter_size[0], adapter_size[1]], m_adapter, "teal", 2),
-    B("MPR121 (세움)", [xb + 2 * gap + osp[1] + mpr121_size[2] / 2, 30], layer_top(2), [mpr121_size[2], mpr121_size[0], mpr121_size[1]], m_mpr121, "teal", 2),
+    // 서보 어댑터·MPR121: 14 받침의 홈 기둥에 세워 꽂음 (오린 스페이서와 08a 발 가로대 사이)
+    BX("서보 어댑터 (세움)", place(board_boxes()[0], [xf, 0, layer_top(2)], 1), m_adapter, "teal", 2),
+    BX("MPR121 (세움)", place(board_boxes()[1], [xf, 0, layer_top(2)], 1), m_mpr121, "teal", 2),
+    for (b = stand_boxes()) BX("14 보드 세움 받침", place(b, [xf, 0, layer_top(2)], 1), m_board_stand / len(stand_boxes()), "khaki", 0, "스피커", true),
     B("스피커", [spk_front - speaker_size[2] / 2, 0], spk_cz - speaker_size[1] / 2, [speaker_size[2], speaker_size[0], speaker_size[1]], m_speaker, "black", 0, "스피커"),
     BX("08a 스피커 받침 앞", place(spk_bracket_boxes()[0], [spk_front, 0, spk_cz], 1), m_spk_bracket * 0.7, "khaki", 0, "스피커", true),
     BX("08a 스피커 받침 발", place(spk_bracket_boxes()[1], [spk_front, 0, spk_cz], 1), m_spk_bracket * 0.3, "khaki", 2, "스피커", true),
@@ -145,12 +148,13 @@ items = concat(plates, supports, [
 // ---------- 그리기 ----------
 if (show_tb) dummy_waffle_pi();
 if (show_items)
-    for (it = items) if (it[5] != "virtual" && it[5] != "tb" && !(show_parts && (it[5] == "neck" || search("어깨", it[5]) != [] || search("08", it[0]) != [] || it[0] == "09 USB 허브 거치대" || it[5] == "배터리클립" || it[5] == "커버" || it[5] == "시트" || it[0] == "마이크 XVF3800" || (it[5] == "head" && (search("목", it[0]) != [] || it[0] == "06 머리 프레임" || it[0] == "12 머리 뒤 시트" || it[0] == "화면" || it[0] == "D435")))))
+    for (it = items) if (it[5] != "virtual" && it[5] != "tb" && !(show_parts && (it[5] == "neck" || search("어깨", it[5]) != [] || search("08", it[0]) != [] || it[0] == "09 USB 허브 거치대" || it[5] == "배터리클립" || it[0] == "14 보드 세움 받침" || it[5] == "커버" || it[5] == "시트" || it[0] == "마이크 XVF3800" || (it[5] == "head" && (search("목", it[0]) != [] || it[0] == "06 머리 프레임" || it[0] == "12 머리 뒤 시트" || it[0] == "화면" || it[0] == "D435")))))
         color(it[4], it[6] ? 0.25 : undef) translate(it[1]) cube(it[2]);
 if (show_parts) {
     if (show_sheet) color("white", 0.35) sheet_3d();
     color("khaki") for (cl = clips_list()) clip_placed(cl);
     translate([0, 0, layer_top(1)]) color("khaki") battery_clips_assembled(xb);
+    translate([xf, 0, layer_top(2)]) color("khaki") board_stand();
     translate([xf, 0, 0]) { color("khaki", 0.5) front_cover(); color("khaki") cover_anchors_assembled(); }
     translate(hub_o) color("khaki") hub_holder();
     translate([spk_front, 0, spk_cz]) color("khaki") spk_bracket();

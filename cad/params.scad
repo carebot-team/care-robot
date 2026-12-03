@@ -21,12 +21,18 @@ max_part_len        = 220;  // 부품 하나 최대 길이 (외주 FDM 한계 25
 max_part_len_school = 170;  // 학원 Bambu Lab A1 mini 출력 크기 180x180x180mm. 학원에서 다시 뽑을 부품은 이 안으로
 wall         = 2.4;  // 기본 벽 두께 (0.4 노즐 6줄)
 
-// ---------- TB3 와플 플레이트 ----------
-// 공개 문서에서 구멍 간격을 찾지 못함. 학원 예비 플레이트를 캘리퍼스로 재서 고친다.
-waffle_pitch_x = 10;   // 구멍 중심 간격, 가로 [실측]
-waffle_pitch_y = 10;   // 구멍 중심 간격, 세로 [실측]
-waffle_hole_d  = 3.0;  // 플레이트 구멍 지름 [실측] (M3 볼트용으로 추정)
-waffle_thick   = 3.0;  // 플레이트 두께 [실측]
+// ---------- TB3 와플 플레이트 (TB3 Waffle Plate-IPL-01, 903-0259-000) ----------
+// 출처: ROBOTIS 다운로드센터 도면 tb3_waffle_plate-ipl-01.pdf (2017-10-16, "참고용"). [도면] = 이 도면에서 읽은 값
+// 한 장: 137.6 x 73.5mm(가장자리 나사 귀 포함), 두께 9mm. 버거는 8장으로 4층 → 긴 변끼리 2장을 이어 한 층(약 138 x 138mm)
+// 구멍: 가장자리 귀 M3 Ø3.2 12개, 안쪽 M2.5 Ø2.6 20개, 6mm 리벳 구멍 격자 (12mm 간격)
+waffle_pitch_x = 12;   // 안쪽 격자 간격 [도면] 실물로 한 번 확인
+waffle_pitch_y = 12;   // [도면]
+waffle_hole_d  = 6.0;  // 안쪽 격자 구멍 = 6mm 리벳 구멍 [도면 그림] M3 볼트는 와셔와 함께
+waffle_tab_hole_d = 3.2; // 가장자리 귀 M3 구멍 [도면]
+waffle_thick   = 9.0;  // 판 두께 [도면]
+waffle_plate_l = 137.6; // 한 장 긴 변, 귀 포함 [도면]
+waffle_plate_w = 73.5;  // 한 장 짧은 변, 귀 포함 [도면]
+waffle_tab_span = 128;  // 긴 변 양 끝 귀 구멍 중심 간격 [도면]
 
 // ---------- Jetson Orin Nano 개발 키트 ----------
 orin_l = 100;     // 외곽 가로 [확정] (판매처 100x79x21)
@@ -55,6 +61,94 @@ d435_usb_conn_h = 12;
 d435_usb_clear  = 35;     // 커넥터 + 케이블 꺾임 공간 (끝 면에서 바깥으로)
 
 // ---------- STS3215 서보 ----------
-sts_l = 45.22;    // [확정]
-sts_w = 24.72;    // [확정]
-sts_h = 35;       // [확정]
+// 출처: SO-ARM100 저장소 STEP/SO100/STS3215_03a.step (Apache 2.0). [STEP] = 이 모델에서 읽은 값
+// 서보 좌표: 몸체 가운데가 원점, 길이 x, 폭 y, 출력축 방향 +z. 출력축은 +x 쪽 끝에 있다.
+// 아랫면(-z)에 보조 혼(idler)과 커넥터 2개가 있다. 케이스 나사 구멍은 M2 자가 탭(Ø1.5)으로 보임.
+sts_l = 45.4;     // 몸체 길이 [STEP] (판매처 45.2)
+sts_w = 24.8;     // 몸체 폭 [STEP]
+sts_t = 28.8;     // 몸체 두께, 출력면~아랫면 [STEP]
+sts_h = 31.8;     // 두께 + 위아래 축 테두리(각 1.5mm) [STEP]
+sts_shaft_x   = 12.5;  // 몸체 가운데 → 출력축 [STEP]
+sts_collar_d  = 22;    // 축 테두리 지름 (면에서 1.5mm 튀어나옴) [STEP]
+sts_horn_d    = 20;    // 혼 지름 (출력·보조 같음) [STEP]
+sts_horn_z0   = 16.2;  // 몸체 가운데 → 혼 아랫면 [STEP]
+sts_horn_z1   = 18.7;  // 몸체 가운데 → 혼 윗면 [STEP]
+sts_horn_sq   = 9.8;   // 혼 나사 4개 정사각 간격 [STEP]
+sts_horn_screw_hole = m3_hole; // 혼 구멍 Ø2.5 = M3 탭 구멍으로 추정 [STEP+추정] 실물 확인
+sts_horn_center_d = 7; // 혼 가운데 나사 머리 자리 [가정]
+sts_idler_boss_d = 6;  // 아랫면 보조축 지름 [STEP]
+sts_idler_boss_h = 3.9; // 아랫면에서 튀어나온 길이 [STEP]
+// 케이스 나사 구멍 (몸체 좌표 x, y). 출력면과 아랫면 위치가 다름 [STEP]
+sts_case_holes_top = [[4.2, 10.2], [4.2, -10.2], [-16.5, 10.2], [-16.5, -10.2]];
+sts_case_holes_bot = [[4.2, 10.2], [4.2, -10.2], [-20.3, 10.2], [-20.3, -10.2]];
+sts_case_screw_hole = m2_hole; // 동봉 M2 나사 관통 구멍
+// 아랫면 커넥터 2개 (3핀): 중심 x, y 범위, 튀어나온 길이 [STEP]
+sts_conn_x = -1.6;
+sts_conn_y = 9;        // ±
+sts_conn_h = 5;
+sts_conn_w = 6;        // x 방향 폭 [가정]
+
+// ---------- 조립 모델 (assembly.scad) ----------
+// 좌표: ROS base_link 기준. 원점 = 바퀴 축 가운데 바닥, x 앞, y 왼쪽, z 위. 단위 mm.
+
+// 터틀봇3 와플 파이 (11/25 하체로 확정)
+// 위치는 TB3 waffle_pi URDF 기준: 차체 상자 266x266 중심 x=-64, 라이다(base_scan) x=-64 z=122+10
+tb_body_l    = 266;   // 차체 앞뒤 [확정] URDF collision box
+tb_body_w    = 266;   // 차체 좌우 [확정]
+tb_body_cx   = -64;   // 차체 중심 x [확정]
+tb_body_z0   = 10;    // 차체 바닥 높이 [가정]
+tb_top_z     = 104;   // 윗판 윗면 높이 [가정] URDF 상자 높이 94 + 10. Onshape CAD로 확인
+tb_wheel_r   = 33;    // 바퀴 반지름 [확정]
+tb_wheel_y   = 144;   // 바퀴 중심 좌우 거리 (간격 288mm) [확정]
+tb_wheel_w   = 18;    // 바퀴 폭 [가정]
+tb_caster_x  = -177;  // 뒤 캐스터 x [확정] (계획 페이지 11/25)
+tb_caster_y  = 100;   // 뒤 캐스터 좌우 거리 [가정] Onshape CAD로 확인
+tb_lidar_x   = -64;   // 라이다 중심 x [확정]
+tb_lidar_d   = 70;    // 라이다 지름 [가정]
+tb_lidar_top = 141;   // 라이다 윗면 높이 = 와플 파이 전체 높이 [확정]
+tb_lidar_scan_z = 132; // 레이저 높이 [확정]
+tb_mass      = 1800;  // 와플 파이 무게 g [확정]
+
+// 상체 층 (TB3 와플 플레이트 2장 = 1층)
+layer_shift = -15;    // 층 전체를 라이다보다 뒤로 (머리·목이 앞에 있어 상체 무게중심이 앞으로 쏠림을 보정) [결정 12/03]
+layer_cx   = tb_lidar_x + layer_shift;
+// 한 층 = 2장을 긴 변끼리 이음. 긴 변은 좌우(y), 이은 방향은 앞뒤(x)
+// 아래 두 값은 장비를 올릴 수 있는 평평한 면 (가장자리 귀 제외). 바깥은 약 138 x 138mm
+layer_l    = 128;     // 앞뒤: 몸체 64mm x 2장 [도면 근사]
+layer_w    = 123;     // 좌우: 귀 구멍 간격 128 - 귀 반쪽 [도면 근사]
+layer_out  = 137.6;   // 귀 포함 바깥 크기 (그림용) [도면]
+layer_t    = waffle_thick;
+layer_gaps = [45, 35, 45, 35]; // 아래층 윗면 → 이 층 바닥 간격 = 플레이트 서포트 길이 (TB3 키트: M3x35, M3x45). 첫 값은 와플 파이 윗판에서 [가정: 서포트 길이 = 판 사이 틈]
+support_d  = 7;       // TB3 플레이트 서포트 굵기 [가정]
+support_inset = 6;    // 층 앞뒤 끝에서 서포트 중심까지 [가정]
+support_y  = waffle_tab_span / 2; // 서포트는 좌우 가장자리 귀 구멍에 [가정]
+plate_mass = 45;      // 와플 플레이트 1장 g (판매처: 8장 + 나사 0.40kg)
+support_mass = 4;     // 서포트 1개 g [가정]
+
+// 장비 외형 (오린·D435·STS3215는 위 값 사용)
+mt65_size   = [71, 105, 32];   // 보조배터리 Morui MT-65 [확정]
+lb012_size  = [88, 35, 26];    // 서보용 배터리 LB-012 [확정]
+hub_size    = [100, 61, 24];   // 전원형 허브 HUB-4U [가정] Waveshare 도면 확인
+adapter_size = [42, 33, 12];   // 서보 어댑터 [확정] 높이는 [가정]
+nucleo_size = [82.5, 70, 20];  // Nucleo-F411RE + MPU-6050 [확정] 높이는 [가정]
+mpr121_size = [30, 25, 8];     // MPR121 알리 보드 [가정]
+speaker_size = [50, 45, 22];   // 스피커 4R 5W [확정]
+xvf_size    = [102, 102, 10];  // XVF3800 케이스판 [가정]
+screen_size = [106.1, 67.8, 12]; // ESP32-S3 4.3" 화면 보드 [확정] 두께 [가정]
+head_size   = [60, 130, 110];  // 머리 바깥 (앞뒤, 좌우, 높이) [가정] 안쪽 폭 110 이상
+arm_len     = 110;    // 어깨 2축에서 팔 끝까지 [가정] 팀 결정 전
+arm_size    = [30, 10];        // 팔 단면 (앞뒤, 두께) [가정]
+sts_shaft_off = sts_l / 2 - sts_shaft_x;  // 서보 몸체 끝에서 출력축까지 = 10.2 [STEP]
+horn_t      = 4;      // 혼 + 브래킷 두께 [가정]
+
+// 무게 g
+m_mt65 = 335;  m_lb012 = 106;  m_orin = 250;  m_hub = 110;  m_adapter = 15;  // 오린·허브 [가정]
+m_nucleo = 45; m_mpr121 = 5;   m_speaker = 60; m_xvf = 120;  m_screen = 70;  // 스피커·XVF·화면 [가정]
+m_d435 = 72;   m_sts = 55;     m_wires = 150;  m_power_misc = 40;           // 서보 55g [확정], 배선 [가정]
+m_head_frame = 80; m_neck_bracket = 40; m_shoulder_bracket = 40; m_arm = 30; // 출력 부품 [가정]
+m_orin_spacer = 30;
+
+// 판정 기준 (계획 페이지)
+tip_min_deg       = 15;   // 넘어가는 각도 최소
+mic_speaker_min   = 100;  // 마이크·스피커 거리
+arm_plate_min     = 20;   // 팔 끝과 와플 파이 윗판 최소 틈

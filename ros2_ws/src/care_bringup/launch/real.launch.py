@@ -83,6 +83,7 @@ def generate_launch_description():
             launch_arguments={
                 "enable_motion": LaunchConfiguration("enable_motion"),
                 "base_frame": LaunchConfiguration("base_frame"),
+                "arrival_tolerance_m": "0.25",
                 "wav_file": LaunchConfiguration("wav_file"),
             }.items(),
         ),

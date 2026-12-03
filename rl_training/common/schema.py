@@ -1,4 +1,4 @@
-"""Typed hardware/ROS 2 packet schemas and observation/action vector constants."""
+"""Typed hardware/ROS 2 packet schemas aligned with care_interfaces v1 & esp32_face."""
 
 from __future__ import annotations
 
@@ -7,7 +7,37 @@ from enum import IntEnum
 
 import numpy as np
 
-STATE_DIM = 30
+# Official care_interfaces v1 & firmware/esp32_face/face/face_ui.h vocabularies
+QWEN_EMOTIONS = ("happy", "sad", "angry", "surprised", "neutral", "unknown")
+QWEN_ACTIONS = ("smile", "cover_face", "hug", "clap", "none", "other")
+TOUCH_GESTURES = ("none", "tap", "stroke", "hold")
+BODY_EVENT_KINDS = ("none", "lifted", "put_down", "tilted")
+INTERACTION_STATES = ("idle", "listening", "thinking", "speaking")
+EMOTION_MOODS = ("neutral", "happy", "sulky", "worried")
+ROBOT_ACTION_TYPES = ("greet", "check_on", "approach", "patrol", "stop")
+ROBOT_GESTURES = ("none", "nod", "shake", "wave", "flap", "droop")
+ROBOT_GAZES = ("follow", "search", "hold")
+ESP32_FACES = (
+    "neutral",
+    "happy",
+    "worried",
+    "sad",
+    "surprised",
+    "angry",
+    "sleepy",
+    "wink",
+    "love",
+    "playful",
+    "silly",
+    "smirk",
+    "cry",
+    "working_hard",
+    "excited",
+    "confused",
+    "cool",
+)
+
+STATE_DIM = 40  # 30 core + 6 Qwen Person.action + 2 Touch.gesture + 2 Utterance context
 DEPTH_GRID_SIZE = 64
 NUM_INTENTS = 5
 CONT_ACTION_DIM = 4
@@ -26,16 +56,22 @@ class HighLevelIntent(IntEnum):
 
 @dataclass
 class CameraPerceptionPacket:
-    """D435 + YOLO11n-pose + YuNet/SFace + HSEmotion summary."""
+    """D435 + Qwen3-VL + YOLO11n-pose + YuNet/SFace + HSEmotion (/perception/people, /fall)."""
 
     stamp: float = 0.0
     person_detected: bool = False
+    person_id: str = "unknown"
     rel_dist_m: float = 5.0
     bearing_rad: float = 0.0
+    position_xyz: tuple[float, float, float] | None = None
+    frame_id: str = "camera_color_optical_frame"
     face_match_conf: float = 0.0
+    face_emotion: str = "unknown"
+    qwen_action: str = "none"
     valence: float = 0.0
     arousal: float = 0.0
     fall_prob: float = 0.0
+    fall_level: str = ""  # "", "suspect", "confirmed"
     torso_angle_deg: float = 0.0
     fall_hold_sec: float = 0.0
     depth_grid: np.ndarray = field(
@@ -45,25 +81,28 @@ class CameraPerceptionPacket:
 
 @dataclass
 class Stm32BodyPacket:
-    """Nucleo-F411RE (MPR121 body touch + MPU-6050 tilt/lift)."""
+    """Nucleo-F411RE (MPR121 body touch + MPU-6050 BodyEvent)."""
 
     stamp: float = 0.0
     body_touch: bool = False
+    touch_gesture: str = "none"  # none, tap, stroke, hold
+    body_event_kind: str = "none"  # none, lifted, put_down, tilted
     tilt_deg: float = 0.0
     is_lifted: bool = False
 
 
 @dataclass
 class Esp32FacePacket:
-    """ESP32-S3 capacitive head touch."""
+    """ESP32-S3 capacitive head touch (/hardware/touch part='head')."""
 
     stamp: float = 0.0
     head_touch: bool = False
+    touch_gesture: str = "none"  # none, tap, stroke, hold
 
 
 @dataclass
 class RpiBasePacket:
-    """TurtleBot3 Waffle Pi Raspberry Pi (/odom + LiDAR /scan + Nav2 status)."""
+    """TurtleBot3 Waffle Pi Raspberry Pi (/odom + LiDAR /scan + /navigation/result)."""
 
     stamp: float = 0.0
     lin_vel_mps: float = 0.0
@@ -72,17 +111,21 @@ class RpiBasePacket:
     lidar_left_m: float = 5.0
     lidar_front_m: float = 5.0
     lidar_right_m: float = 5.0
-    nav_state: int = 0  # 0=idle, 1=moving, 2=succeeded, 3=failed
+    nav_state: int = 0  # 0=idle, 1=moving, 2=succeeded, 3=failed/canceled
 
 
 @dataclass
 class MicInteractionPacket:
-    """USB Mic + Whisper/Moonshine + Kanana + Typecast interaction lock state."""
+    """Whisper + Kanana + Typecast (/interaction/state & /interaction/heard)."""
 
     stamp: float = 0.0
+    interaction_state: str = "idle"  # idle, listening, thinking, speaking
     is_speaking: bool = False
     is_listening: bool = False
     since_last_chat_min: float = 60.0
+    last_utterance_text: str = ""
+    utterance_sentiment: float = 0.0  # -1.0 refusal/negative, 0.0 neutral, +1.0 call/positive
+    utterance_stamp: float = -100.0
 
 
 @dataclass
@@ -111,7 +154,7 @@ class PolicyAction:
 
 @dataclass
 class RobotCommand:
-    """Verified command ready to dispatch to Nav2, care_hardware (MCU/Servos), and Kanana."""
+    """Verified command aligned with care_interfaces v1 (RobotAction, Expression, EmotionState)."""
 
     intent: HighLevelIntent
     stop_wheels: bool
@@ -121,10 +164,19 @@ class RobotCommand:
     neck_pitch_rad: float
     servo_torque_enable: bool
     expressiveness_gain: float
-    esp32_expression: str
+    esp32_expression: str  # lowercase official face_ui.h name (17 expressions)
     trigger_kanana_proactive: bool
     emergency_fall_alert: bool
     override_reason: str = ""
+    # Native care_interfaces v1 outputs
+    robot_action_type: str = "stop"  # greet, check_on, approach, patrol, stop, or ""
+    greet_reason: str = "appear"  # appear, comfort, touched, silence
+    target_person_id: str = "unknown"
+    robot_gesture: str = "none"  # none, nod, shake, wave, flap, droop
+    robot_gaze: str = "hold"  # follow, search, hold
+    emotion_mood: str = "neutral"  # neutral, happy, sulky, worried
+    emotion_intensity: float = 0.5
+    yielded_to_fall_response: bool = False
 
 
 def decode_raw_action(vec: np.ndarray) -> PolicyAction:
@@ -142,3 +194,27 @@ def decode_raw_action(vec: np.ndarray) -> PolicyAction:
         neck_pitch_delta_rad=float(cont[2] * 0.15),
         expressiveness_gain=float((cont[3] + 1.0) * 0.5),
     )
+
+
+def classify_utterance_sentiment(text: str) -> float:
+    """Lightweight Korean sentiment/intent tagger for /interaction/heard (Utterance.msg)."""
+    cleaned = (text or "").strip().lower()
+    if not cleaned:
+        return 0.0
+    negative_kw = ("그만", "싫어", "됐어", "쉴게", "조용히", "가만히", "괜찮으니", "피곤", "저리")
+    positive_kw = ("모비", "이리와", "고마워", "좋아", "반가워", "재밌", "예쁘", "잘했", "안녕")
+    if any(k in cleaned for k in negative_kw):
+        return -1.0
+    if any(k in cleaned for k in positive_kw):
+        return 1.0
+    return 0.0
+
+
+def camera_optical_to_polar(x_right: float, y_down: float, z_forward: float) -> tuple[float, float]:
+    """Convert RealSense optical frame (x right, y down, z forward) to (dist_m, bearing_rad)."""
+    if not (np.isfinite(x_right) and np.isfinite(z_forward)) or z_forward <= 0.01:
+        return 5.0, 0.0
+    dist_m = float(np.hypot(x_right, z_forward))
+    # Robot ROS frame: +left is positive yaw, optical +x is right -> negate x
+    bearing_rad = float(np.arctan2(-x_right, z_forward))
+    return dist_m, bearing_rad

@@ -372,16 +372,33 @@ class CareSimEnv(gym.Env):
             depth_grid = self._render_depth_grid() if self.use_depth_cnn else np.ones(
                 (1, DEPTH_GRID_SIZE, DEPTH_GRID_SIZE), dtype=np.float32
             )
+            if not visible:
+                face_emo, qwen_act = "unknown", "none"
+            elif self.elder_falling or self.elder_mood <= -0.4:
+                face_emo, qwen_act = "sad", ("cover_face" if self.elder_mood <= -0.5 else "none")
+            elif self.elder_mood >= 0.35:
+                face_emo, qwen_act = "happy", ("clap" if self.elder_mood >= 0.75 else "smile")
+            else:
+                face_emo, qwen_act = "neutral", "none"
+            fall_lvl = (
+                ("confirmed" if self.elder_fall_hold >= 0.6 else "suspect")
+                if (visible and self.elder_falling)
+                else ""
+            )
             self.aggregator.update_camera(
                 CameraPerceptionPacket(
                     stamp=self.sim_time,
                     person_detected=visible,
+                    person_id="elder_01" if visible else "unknown",
                     rel_dist_m=elder_dist if visible else 5.0,
                     bearing_rad=self._wrap_angle(world_angle - self.robot_yaw) if visible else 0.0,
                     face_match_conf=0.88 if visible else 0.0,
+                    face_emotion=face_emo,
+                    qwen_action=qwen_act,
                     valence=self.elder_mood if visible else 0.0,
-                    arousal=0.6 if (visible and self.elder_falling) else 0.25,
+                    arousal=0.65 if (visible and (self.elder_falling or self.elder_mood >= 0.7)) else 0.25,
                     fall_prob=0.92 if (visible and self.elder_falling) else 0.05,
+                    fall_level=fall_lvl,
                     torso_angle_deg=78.0 if (visible and self.elder_falling) else 8.0,
                     fall_hold_sec=self.elder_fall_hold if (visible and self.elder_falling) else 0.0,
                     depth_grid=depth_grid,
@@ -411,17 +428,30 @@ class CareSimEnv(gym.Env):
             Stm32BodyPacket(
                 stamp=self.sim_time,
                 body_touch=bool(auto_touch or manual_touch),
+                touch_gesture="stroke" if (auto_touch or manual_touch) else "none",
+                body_event_kind="lifted" if is_lifted else "none",
                 tilt_deg=45.0 if is_lifted else 0.0,
                 is_lifted=is_lifted,
             )
         )
-        self.aggregator.update_esp32(Esp32FacePacket(stamp=self.sim_time, head_touch=manual_touch))
+        self.aggregator.update_esp32(
+            Esp32FacePacket(
+                stamp=self.sim_time,
+                head_touch=manual_touch,
+                touch_gesture="tap" if manual_touch else "none",
+            )
+        )
+        prev_mic = self.aggregator.mic
         self.aggregator.update_mic(
             MicInteractionPacket(
                 stamp=self.sim_time,
+                interaction_state="speaking" if self.speak_timer > 0.0 else "idle",
                 is_speaking=self.speak_timer > 0.0,
                 is_listening=False,
                 since_last_chat_min=self.since_last_chat_min,
+                last_utterance_text=prev_mic.last_utterance_text,
+                utterance_sentiment=prev_mic.utterance_sentiment,
+                utterance_stamp=prev_mic.utterance_stamp,
             )
         )
         self.aggregator.update_emotion(
@@ -534,9 +564,14 @@ class CareSimEnv(gym.Env):
             },
             "command": {
                 "intent": cmd.intent.name if cmd else "WAIT",
+                "robot_action_type": cmd.robot_action_type if cmd else "stop",
+                "greet_reason": cmd.greet_reason if cmd else "appear",
                 "stop_wheels": bool(cmd.stop_wheels) if cmd else True,
                 "servo_torque_enable": bool(cmd.servo_torque_enable) if cmd else True,
-                "esp32_expression": cmd.esp32_expression if cmd else "NEUTRAL",
+                "esp32_expression": cmd.esp32_expression if cmd else "neutral",
+                "robot_gesture": cmd.robot_gesture if cmd else "none",
+                "robot_gaze": cmd.robot_gaze if cmd else "hold",
+                "emotion_mood": cmd.emotion_mood if cmd else "neutral",
                 "trigger_kanana": bool(cmd.trigger_kanana_proactive) if cmd else False,
                 "emergency_fall_alert": bool(cmd.emergency_fall_alert) if cmd else False,
                 "override_reason": cmd.override_reason if cmd else "",

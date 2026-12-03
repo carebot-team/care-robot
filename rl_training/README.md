@@ -15,7 +15,7 @@
 ```text
 [D435 카메라 / YOLO] ──┐
 [STM32 몸통터치/IMU] ──┼─▶ StateAggregator (10 Hz 비동기 화이트보드)
-[ESP32 머리터치]     ──┤    · 30차원 정규화 상태벡터 + 센서 지연시간(obs_age)
+[ESP32 머리터치]     ──┤    · 40차원 정규화 상태벡터 (Qwen 동작·터치종류·발화감정 + obs_age 포함)
 [RPi 터틀봇 / LiDAR] ──┤    · 64x64 로컬 깊이/점유 격자 (멀티모달 옵션)
 [마이크 / 카나나 상태] ─┘
                                 │
@@ -25,15 +25,15 @@
               · TD-MPC2: 충돌/안전비용을 반영한 연속 주행·서보 계획 (Safe-MPPI)
                                 │
                                 ▼
-             🛡️ SafetyShield (100% 고정 우선순위 안전 브레이크)
-              · 0순위: STM32 들림/기울기(>=35°) → 바퀴 정지 + 서보 토크 해제
-              · 1순위: YOLO 낙상 감지 → 즉시 CHECK_FALL_AROUND + 응급 알림
+             🛡️ SafetyShield (100% 고정 우선순위 안전 브레이크 + ESP32 17종 표정 매퍼)
+              · 0순위: STM32 들림/기울기(>=35°) → 바퀴 정지 + 서보 토크 해제 (`surprised`)
+              · 1순위: YOLO 낙상 (`FallEvent.CONFIRMED`는 `fall_response.py`에 자동 양보 가능)
               · 2순위: RPi LiDAR < 0.50m → 전진 차단 + 바퀴 정지
-              · 3순위: 카나나 대화 중 / 쿨다운(<2분) → 중복 선제발화 잠금
+              · 3순위: 카나나 대화 중(`speaking/listening/thinking`) / 쿨다운(<2분) → 선제발화 잠금
               · 4순위: 목 서보 각도 클램핑 및 급격한 회전(Slew-rate) 제한
                                 │
                                 ▼
-        Nav2 이동  /  ESP32 표정·서보 몸짓  /  카나나 선제 발화 트리거
+  care_interfaces v1 출력: /emotion/action · /robot/expression (17종 표정) · /emotion/state
 ```
 
 ### STORM 월드모델과 Actor-Critic 강화학습의 맞물림 원리
@@ -115,7 +115,7 @@ rl_training\.venv\Scripts\python.exe rl_training\scripts\visualize_sim.py --mode
 |---|---|---|
 | **설정 파일** | `rl_training/configs/dev_1660.yaml` | `rl_training/configs/train_4060.yaml` |
 | **자동 정밀도** | `float16` (`sm_75` 자동 폴백) | **`bfloat16` 네이티브 (`sm_80+`) + `torch.compile`** |
-| **관측 / 크기** | 30차원 벡터, `d_model=256`, `16x16` 잠재변수 | 30차원 + **`64x64` Depth CNN**, `d_model=512`, `32x32` 잠재변수 |
+| **관측 / 크기** | 40차원 벡터, `d_model=256`, `16x16` 잠재변수 | 40차원 + **`64x64` Depth CNN**, `d_model=512`, `32x32` 잠재변수 |
 
 ```powershell
 # 1) STORM 학습 (개발 PC는 dev_1660.yaml, 4060 학습 PC는 train_4060.yaml 지정)
@@ -157,4 +157,39 @@ wsl -d Ubuntu-24.04 -- bash -lc "source /opt/ros/jazzy/setup.bash && export ROS_
 ```powershell
 rl_training\.venv\Scripts\python.exe -m pytest rl_training\tests -v
 ```
-- 비동기 화이트보드 지연 마스크, `SafetyShield` 0~4순위 개입, 2D/3D 환경 호환성, STORM/TD-MPC2 CUDA 학습, ONNX 변환 수치 일치(`max_abs_diff < 1e-4`), WSL 스크립트 LF 줄바꿈까지 총 **13개 테스트**를 자동 검증합니다.
+- 비동기 화이트보드 지연 마스크, `care_interfaces` v1 입출력 정합성(Qwen `Person.action` · `Touch.gesture` · `/interaction/heard` · ESP32 17종 표정 · `fall_response.py` 양보), `SafetyShield` 0~4순위 개입, 2D/3D 환경, STORM/TD-MPC2 CUDA 학습, ONNX 변환 수치 일치(`max_abs_diff < 1e-4`), WSL 스크립트 LF 줄바꿈까지 총 **14개 테스트**를 자동 검증합니다.
+
+---
+
+## 6. 팀 협업 개선 권고 사항 (풍부한 감정 표현을 위한 Qwen · Kanana · `care_interfaces` 제안)
+
+`rl_training/` 측(`schema.py`, `state_aggregator.py`, `safety_shield.py`, `care_policy_node.py`)은 최신 `main`의 **`care_interfaces` v1** 및 **ESP32 17종 표정(`firmware/esp32_face/face/face_ui.h`)** 에 맞춰 100% 정렬을 완료했습니다.  
+추가로 **`origin/AI`의 Qwen(`people_utils.py`) 및 Kanana(`conversation.py` / `robot_runtime.py`)** 와 연동해 모비가 더 풍부하고 자연스러운 감정을 표현할 수 있도록 아래 **4가지 개선안**을 팀에 제안합니다. *(공용 `.msg` 변경은 팀 합의 후 반영)*
+
+### 1순위 (필수): `care_interaction/conversation.py` → Kanana 입력에 `/emotion/state` 반영
+- **현재 상태**: `docs/architecture.md`에는 `/emotion/state` (`EmotionState`: `mood`, `intensity`, `intimacy`)를 말투에 사용한다고 명시되어 있으나, `conversation.py`가 `/emotion/state`를 아직 구독하지 않아 Kanana 입력에 모비의 기분·친밀도가 들어가지 않습니다. 이로 인해 ESP32 얼굴·몸짓(예: 하트 눈 `love`, 시무룩함 `sulky`)과 Kanana 말투가 따로 노는 문제가 생깁니다.
+- **권고 변경**:
+  1. `conversation.py`에 `/emotion/state` 구독 추가
+  2. `slm_line()`(Kanana 프롬프트)의 기존 `[참고]` 태그에 모비의 기분·친밀도 한 줄 추가 *(v6 LoRA 호환성 유지)*:
+     - 예: `[참고] 지금 너는 어르신과 매우 친하고 기분이 들떠 있어(친밀도 0.8). 반갑고 다정하게 말해.`
+  3. `care_emotion`의 STORM 정책이 선제 발화(`RobotAction.GREET`)를 지휘할 때는 `conversation.py` 실행 파라미터를 **`proactive:=false`** 로 두어 중복 발화 방지
+
+### 2순위 (강력 추천): `RobotAction.GREET`에 발화 이유(`reason`) 전달
+- **현재 상태**: `conversation.py`는 `RobotAction.GREET`를 받으면 이유를 알 수 없어 무조건 `opener="appear"`(첫인사)로 고정 발화합니다. 어르신 옆에 오래 함께 있다가 위로·감사·오랜 침묵 깨기 용도로 말을 걸어도 매번 *"안녕하세요! 오늘 기분은 어떠세요?"*가 반복됩니다.
+- **권고 변경**:
+  - `RobotAction.msg`에 `string reason` (`appear` / `comfort` / `touched` / `silence` / `memory`) 추가를 팀 합의로 검토 *(우리 `safety_shield.py`는 이미 상황별 `greet_reason`을 계산해 두고 있습니다)*
+  - `.msg` 변경 전 임시 대안으로는 `conversation.py`가 구독한 `/emotion/state`의 `mood`가 `worried`/`sulky`일 때 `opener="sad"` 등으로 분기
+
+### 3순위 (인식 품질 향상): Qwen(`people_utils.py`) 출력 확장 및 지연 완화
+- **현재 상태**:
+  1. Qwen `ACTIONS`가 6종(`smile`, `cover_face`, `hug`, `clap`, `none`, `other`)뿐이라 돌봄 핵심 상황인 **졸림/피곤(`sleepy`)**, **손짓 호출(`wave`)**, **고개 숙임(`head_down`)** 이 모두 `other`로 묻히며, 이미 생성 중인 `event` 문장도 버려집니다.
+  2. Qwen 4~5초 주기 × 5회 다수결(`VOTE_FRAMES=5`)로 표정 확정에 **15~25초**가 걸려 STORM의 즉각적인 공감 반응이 둔해집니다.
+  3. `Person.msg`에 긍정/부정(`valence`)만 있고 활력도(`arousal`)가 없어 차분한 기쁨(`happy`)과 신남(`excited`) 구분이 제한적입니다.
+- **권고 변경**:
+  - `Person.msg`의 `valence`(HSEmotion 1초 주기)는 다수결 지연 없이 실시간 발행 유지 (STORM 시계열이 자체 스무딩 수행)
+  - 추후 `care_interfaces` v2 논의 시 Qwen `ACTIONS`에 `wave`, `sleepy`, `head_down` 추가 및 `Person.arousal` 검토
+
+### 4순위 (운영 안정성): `care_emotion/fall_response.py`와의 역할 분담
+- `origin/AI`에 이미 규칙 기반 `fall_response.py`가 `/emotion/action`과 `/robot/expression`을 발행 중입니다.
+- 우리 `care_policy_node.py`는 기본값 **`delegate_confirmed_fall:=true`** 로 설정해 `FallEvent.CONFIRMED` 구간에서는 `fall_response.py`에 제어권을 자동 양보하고, 평상시 돌봄·접근·순찰·선제대화·17종 표정/몸짓 표현을 전담하도록 충돌을 원천 차단했습니다.
+

@@ -467,16 +467,34 @@ class GazeboCareEnv(gym.Env):
             and not self._is_occluded(telem.robot_x, telem.robot_y, self.elder_x, self.elder_y)
         )
 
+        if not visible:
+            face_emo, qwen_act = "unknown", "none"
+        elif self.elder_falling or self.elder_mood <= -0.4:
+            face_emo, qwen_act = "sad", ("cover_face" if self.elder_mood <= -0.5 else "none")
+        elif self.elder_mood >= 0.35:
+            face_emo, qwen_act = "happy", "smile"
+        else:
+            face_emo, qwen_act = "neutral", "none"
+        fall_lvl = (
+            ("confirmed" if self.elder_fall_hold >= 0.6 else "suspect")
+            if (visible and self.elder_falling)
+            else ""
+        )
+
         self.aggregator.update_camera(
             CameraPerceptionPacket(
                 stamp=self.sim_time,
                 person_detected=visible,
+                person_id="elder_01" if visible else "unknown",
                 rel_dist_m=elder_dist if visible else 5.0,
                 bearing_rad=self._wrap_angle(world_angle - telem.robot_yaw) if visible else 0.0,
                 face_match_conf=0.90 if visible else 0.0,
+                face_emotion=face_emo,
+                qwen_action=qwen_act,
                 valence=self.elder_mood if visible else 0.0,
                 arousal=0.6 if (visible and self.elder_falling) else 0.25,
                 fall_prob=0.92 if (visible and self.elder_falling) else 0.05,
+                fall_level=fall_lvl,
                 torso_angle_deg=80.0 if (visible and self.elder_falling) else 5.0,
                 fall_hold_sec=self.elder_fall_hold if (visible and self.elder_falling) else 0.0,
                 depth_grid=np.ones((1, DEPTH_GRID_SIZE, DEPTH_GRID_SIZE), dtype=np.float32),

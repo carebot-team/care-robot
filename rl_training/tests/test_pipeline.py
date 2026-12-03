@@ -94,14 +94,14 @@ def test_safety_shield_all_priorities_and_slew_limits() -> None:
     assert cmd_fall.intent == HighLevelIntent.CHECK_FALL_AROUND
     assert cmd_fall.emergency_fall_alert is True
     assert cmd_fall.trigger_kanana_proactive is False
-    assert cmd_fall.esp32_expression == "WORRIED"
+    assert cmd_fall.esp32_expression == "worried"
 
     # Priority 0: STM32 lift/tilt overrides everything & disables servo torque
     agg.update_stm32(Stm32BodyPacket(stamp=1.0, is_lifted=True, tilt_deg=42.0))
     cmd_stm = shield.filter(PolicyAction(intent=HighLevelIntent.APPROACH_FRONT), agg)
     assert cmd_stm.stop_wheels is True
     assert cmd_stm.servo_torque_enable is False
-    assert cmd_stm.esp32_expression == "ALERT"
+    assert cmd_stm.esp32_expression == "surprised"
     assert "STM32_LIFT_OR_TILT" in cmd_stm.override_reason
 
 
@@ -226,7 +226,50 @@ def test_care_sim_interactive_hooks_and_render_state() -> None:
     snap_lift = env.get_render_state()
     assert snap_lift["sensors"]["is_lifted"] is True
     assert snap_lift["command"]["servo_torque_enable"] is False
-    assert snap_lift["command"]["esp32_expression"] == "ALERT"
+    assert snap_lift["command"]["esp32_expression"] == "surprised"
+
+
+def test_care_interfaces_v1_qwen_kanana_and_fall_delegation(tmp_path: Path) -> None:
+    from rl_training.common.schema import ESP32_FACES, classify_utterance_sentiment
+
+    assert STATE_DIM == 40
+    assert classify_utterance_sentiment("모비야 고마워!") > 0
+    assert classify_utterance_sentiment("좀 쉴게 조용히 해줘") < 0
+
+    # Export minimal ONNX policy and verify native care_interfaces ingestion
+    cfg = StormConfig(use_depth_cnn=False, d_model=32, n_layers=1, n_heads=2, stoch_dims=4, stoch_classes=4, context_len=4)
+    wm = StormWorldModel(cfg)
+    ac = StormActorCritic(cfg)
+    ckpt = tmp_path / "mini_v1.pt"
+    torch.save({"storm_config": cfg.__dict__, "wm_state_dict": wm.state_dict(), "ac_state_dict": ac.state_dict()}, ckpt)
+    onnx_path = tmp_path / "mini_v1.onnx"
+    export_storm_onnx(onnx_path, checkpoint_path=ckpt)
+
+    adapter = PolicyRuntimeAdapter(onnx_path=onnx_path, shadow_mode=False, delegate_confirmed_fall=True)
+    # 1) Qwen PersonArray + affectionate body stroke -> rich "love" expression & "flap" gesture
+    adapter.ingest_person_array(
+        now_sec=10.0,
+        frame_id="camera_color_optical_frame",
+        people=[{"person_id": "grandpa_1", "id_confidence": 0.92, "x": 0.1, "y": 0.0, "z": 1.4, "face_emotion": "happy", "valence": 0.8, "action": "smile"}],
+    )
+    adapter.aggregator.emotion.intimacy = 0.8
+    adapter.ingest_touch(now_sec=10.0, part="body", gesture="stroke")
+    adapter.ingest_utterance(now_sec=10.0, text="모비야 반가워")
+    obs, _ = adapter.aggregator.build_observation(10.0)
+    assert obs[30] == 1.0  # Qwen action "smile" one-hot
+    assert obs[36] == 1.0  # Touch.STROKE
+    assert obs[38] == 1.0  # Positive utterance
+    cmd_happy = adapter.step(now_sec=10.0)
+    assert cmd_happy.esp32_expression in ESP32_FACES
+    assert cmd_happy.esp32_expression == "love"
+    assert cmd_happy.robot_gesture == "flap"
+
+    # 2) FallEvent.CONFIRMED -> yields cleanly to team's fall_response.py (no competing action)
+    adapter.ingest_fall_event(now_sec=11.0, level="confirmed", confidence=0.95, person_id="grandpa_1", xyz=(0.0, 0.2, 1.5))
+    cmd_fall = adapter.step(now_sec=11.0)
+    assert cmd_fall.yielded_to_fall_response is True
+    assert cmd_fall.robot_action_type == ""
+    assert "YIELD_TO_FALL_RESPONSE" in cmd_fall.override_reason
 
 
 def test_visualizer_session_and_gif_export(tmp_path: Path) -> None:

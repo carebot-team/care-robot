@@ -422,16 +422,29 @@ function toPx(wx, wy, half) {
 }
 
 function drawFace(expr) {
+  const e = (expr || "neutral").toLowerCase();
   const svg = document.getElementById("espFace");
   let eyes = '<circle cx="38" cy="36" r="7" fill="#38bdf8"/><circle cx="82" cy="36" r="7" fill="#38bdf8"/>';
   let mouth = '<path d="M44 62 Q60 66 76 62" stroke="#e2e8f0" stroke-width="4" fill="none" stroke-linecap="round"/>';
-  if (expr === "HAPPY") {
+  if (e === "love") {
+    eyes = '<text x="38" y="44" font-size="22" text-anchor="middle" fill="#f43f5e">♥</text><text x="82" y="44" font-size="22" text-anchor="middle" fill="#f43f5e">♥</text>';
+    mouth = '<path d="M40 58 Q60 76 80 58" stroke="#f43f5e" stroke-width="4.5" fill="none" stroke-linecap="round"/>';
+  } else if (e === "wink") {
+    eyes = '<path d="M28 38 Q38 26 48 38" stroke="#38bdf8" stroke-width="5" fill="none" stroke-linecap="round"/><circle cx="82" cy="36" r="7" fill="#38bdf8"/>';
+    mouth = '<path d="M42 58 Q60 74 78 58" stroke="#22c55e" stroke-width="4.5" fill="none" stroke-linecap="round"/>';
+  } else if (e === "happy" || e === "excited" || e === "playful") {
     eyes = '<path d="M28 38 Q38 26 48 38" stroke="#38bdf8" stroke-width="5" fill="none" stroke-linecap="round"/><path d="M72 38 Q82 26 92 38" stroke="#38bdf8" stroke-width="5" fill="none" stroke-linecap="round"/>';
     mouth = '<path d="M40 58 Q60 76 80 58" stroke="#22c55e" stroke-width="4.5" fill="none" stroke-linecap="round"/>';
-  } else if (expr === "WORRIED" || expr === "SAD") {
+  } else if (e === "sleepy") {
+    eyes = '<path d="M28 38 L48 38 M72 38 L92 38" stroke="#94a3b8" stroke-width="4" stroke-linecap="round"/>';
+    mouth = '<circle cx="60" cy="64" r="5" stroke="#94a3b8" stroke-width="3" fill="none"/>';
+  } else if (e === "confused" || e === "working_hard") {
+    eyes = '<circle cx="38" cy="34" r="7" fill="#38bdf8"/><circle cx="82" cy="40" r="5" fill="#38bdf8"/>';
+    mouth = '<path d="M44 64 Q54 58 64 64 T80 62" stroke="#cbd5e1" stroke-width="3.5" fill="none" stroke-linecap="round"/>';
+  } else if (e === "worried" || e === "sad" || e === "cry") {
     eyes = '<circle cx="38" cy="38" r="6" fill="#f59e0b"/><circle cx="82" cy="38" r="6" fill="#f59e0b"/><path d="M26 24 L46 30 M94 24 L74 30" stroke="#f59e0b" stroke-width="3.5" stroke-linecap="round"/>';
     mouth = '<path d="M42 68 Q60 56 78 68" stroke="#f59e0b" stroke-width="4" fill="none" stroke-linecap="round"/>';
-  } else if (expr === "ALERT") {
+  } else if (e === "surprised" || e === "angry" || e === "alert") {
     eyes = '<path d="M30 28 L46 44 M46 28 L30 44" stroke="#ef4444" stroke-width="4.5" stroke-linecap="round"/><path d="M74 28 L90 44 M90 28 L74 44" stroke="#ef4444" stroke-width="4.5" stroke-linecap="round"/>';
     mouth = '<ellipse cx="60" cy="64" rx="10" ry="8" stroke="#ef4444" stroke-width="4" fill="none"/>';
   }

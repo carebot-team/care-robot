@@ -1,12 +1,22 @@
-"""Shared schemas, state aggregation, and safety shield for sim and ROS 2 deployment."""
+"""Shared schemas, state aggregation, and safety shield aligned with care_interfaces v1."""
 
 from rl_training.common.safety_shield import SafetyShield
 from rl_training.common.schema import (
+    BODY_EVENT_KINDS,
     CONT_ACTION_DIM,
     DEPTH_GRID_SIZE,
+    EMOTION_MOODS,
+    ESP32_FACES,
+    INTERACTION_STATES,
     NUM_INTENTS,
+    QWEN_ACTIONS,
+    QWEN_EMOTIONS,
+    ROBOT_ACTION_TYPES,
+    ROBOT_GAZES,
+    ROBOT_GESTURES,
     STATE_DIM,
     TOTAL_ACTION_DIM,
+    TOUCH_GESTURES,
     CameraPerceptionPacket,
     EmotionInternalState,
     Esp32FacePacket,
@@ -16,16 +26,28 @@ from rl_training.common.schema import (
     RobotCommand,
     RpiBasePacket,
     Stm32BodyPacket,
+    camera_optical_to_polar,
+    classify_utterance_sentiment,
     decode_raw_action,
 )
 from rl_training.common.state_aggregator import StateAggregator
 
 __all__ = [
+    "BODY_EVENT_KINDS",
     "CONT_ACTION_DIM",
     "DEPTH_GRID_SIZE",
+    "EMOTION_MOODS",
+    "ESP32_FACES",
+    "INTERACTION_STATES",
     "NUM_INTENTS",
+    "QWEN_ACTIONS",
+    "QWEN_EMOTIONS",
+    "ROBOT_ACTION_TYPES",
+    "ROBOT_GAZES",
+    "ROBOT_GESTURES",
     "STATE_DIM",
     "TOTAL_ACTION_DIM",
+    "TOUCH_GESTURES",
     "CameraPerceptionPacket",
     "EmotionInternalState",
     "Esp32FacePacket",
@@ -37,5 +59,7 @@ __all__ = [
     "SafetyShield",
     "StateAggregator",
     "Stm32BodyPacket",
+    "camera_optical_to_polar",
+    "classify_utterance_sentiment",
     "decode_raw_action",
 ]

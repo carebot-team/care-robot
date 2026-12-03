@@ -19,6 +19,7 @@ use <parts/11_body_sheet.scad>
 use <parts/12_head_sheet.scad>
 use <parts/13_battery_clip.scad>
 use <parts/14_board_stand.scad>
+use <parts/15_nucleo_tray.scad>
 
 show_items = true;   // 장비 상자
 show_tb    = true;   // 와플 파이
@@ -109,7 +110,8 @@ items = concat(plates, supports, [
     BX("08a 스피커 받침 앞", place(spk_bracket_boxes()[0], [spk_front, 0, spk_cz], 1), m_spk_bracket * 0.7, "khaki", 0, "스피커", true),
     BX("08a 스피커 받침 발", place(spk_bracket_boxes()[1], [spk_front, 0, spk_cz], 1), m_spk_bracket * 0.3, "khaki", 2, "스피커", true),
     // 3층: Nucleo(뒤), 어깨 1축 서보 2개(눕힘, 등 맞댐)
-    B("Nucleo + MPU-6050", [xb + gap + nucleo_size[1] / 2, 0], layer_top(3), [nucleo_size[1], nucleo_size[0], nucleo_size[2]], m_nucleo, "white", 3),
+    B("Nucleo + MPU-6050", [xb + gap + nucleo_size[1] / 2, 0], layer_top(3) + nucleo_z0(), [nucleo_size[1], nucleo_size[0], nucleo_size[2]], m_nucleo, "white", 3, "nucleo"),
+    BX("15 Nucleo 받침", place(nucleo_tray_box(), [xb, 0, layer_top(3)], 1), m_nucleo_tray, "khaki", 3, "nucleo", true),   // 껍데기: 기둥 위 보드와 겹침은 정상
     // 어깨 (부품 05, 그림은 show_parts). 껍데기 부품 안의 서보는 같은 그룹
     for (s = [-1, 1]) let(g = s > 0 ? "어깨 L" : "어깨 R", n = s > 0 ? " L" : " R") each [
         B(str("어깨 1축 서보", n), [shoulder_x, s * sh_pitch_y], layer_top(3) + sh_base_t, [sts_l, sts_h, sts_w], m_sts, "black", 3, g),
@@ -148,13 +150,14 @@ items = concat(plates, supports, [
 // ---------- 그리기 ----------
 if (show_tb) dummy_waffle_pi();
 if (show_items)
-    for (it = items) if (it[5] != "virtual" && it[5] != "tb" && !(show_parts && (it[5] == "neck" || search("어깨", it[5]) != [] || search("08", it[0]) != [] || it[0] == "09 USB 허브 거치대" || it[5] == "배터리클립" || it[0] == "14 보드 세움 받침" || it[5] == "커버" || it[5] == "시트" || it[0] == "마이크 XVF3800" || (it[5] == "head" && (search("목", it[0]) != [] || it[0] == "06 머리 프레임" || it[0] == "12 머리 뒤 시트" || it[0] == "화면" || it[0] == "D435")))))
+    for (it = items) if (it[5] != "virtual" && it[5] != "tb" && !(show_parts && (it[5] == "neck" || search("어깨", it[5]) != [] || search("08", it[0]) != [] || it[0] == "09 USB 허브 거치대" || it[5] == "배터리클립" || it[0] == "14 보드 세움 받침" || it[0] == "15 Nucleo 받침" || it[5] == "커버" || it[5] == "시트" || it[0] == "마이크 XVF3800" || (it[5] == "head" && (search("목", it[0]) != [] || it[0] == "06 머리 프레임" || it[0] == "12 머리 뒤 시트" || it[0] == "화면" || it[0] == "D435")))))
         color(it[4], it[6] ? 0.25 : undef) translate(it[1]) cube(it[2]);
 if (show_parts) {
     if (show_sheet) color("white", 0.35) sheet_3d();
     color("khaki") for (cl = clips_list()) clip_placed(cl);
     translate([0, 0, layer_top(1)]) color("khaki") battery_clips_assembled(xb);
     translate([xf, 0, layer_top(2)]) color("khaki") board_stand();
+    translate([xb, 0, layer_top(3)]) color("khaki") nucleo_tray();
     translate([xf, 0, 0]) { color("khaki", 0.5) front_cover(); color("khaki") cover_anchors_assembled(); }
     translate(hub_o) color("khaki") hub_holder();
     translate([spk_front, 0, spk_cz]) color("khaki") spk_bracket();

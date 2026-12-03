@@ -174,7 +174,7 @@ m_mt65 = 335;  m_lb012 = 106;  m_orin = 250;  m_hub = 110;  m_adapter = 15;  // 
 m_nucleo = 45; m_mpr121 = 5;   m_speaker = 60; m_xvf = 120;  m_screen = 70;  // 스피커·XVF·화면 [가정]
 m_d435 = 72;   m_sts = 55;     m_wires = 150;  m_power_misc = 40;           // 서보 55g [확정], 배선 [가정]
 m_head_frame = 80; m_neck_bracket = 40; m_shoulder_bracket = 40; m_arm = 30; // 출력 부품 [가정]
-m_orin_spacer = 30; m_shoulder_cradle = 20; m_spk_bracket = 20; m_mic_holder = 20; m_mic_retainer = 12; m_hub_holder = 25; m_front_cover = 95; m_cover_anchor = 3; m_body_sheet = 85; m_sheet_clip = 4; m_head_sheet = 25; m_battery_clip = 6; m_board_stand = 12;   // 시트: PP 1mm 0.9g/cm3 x 485x153 - 구멍 [가정]
+m_orin_spacer = 30; m_shoulder_cradle = 20; m_spk_bracket = 20; m_mic_holder = 20; m_mic_retainer = 12; m_hub_holder = 25; m_front_cover = 95; m_cover_anchor = 3; m_body_sheet = 85; m_sheet_clip = 4; m_head_sheet = 25; m_battery_clip = 6; m_board_stand = 12; m_nucleo_tray = 15;   // 시트: PP 1mm 0.9g/cm3 x 485x153 - 구멍 [가정]
 
 // 판정 기준 (계획 페이지)
 tip_min_deg       = 15;   // 넘어가는 각도 최소

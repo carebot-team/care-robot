@@ -27,6 +27,10 @@ FACE_ID_VOTE_FRAMES = 7  # 얼굴 ID는 최근 7회 결과를 모아서 판단
 FACE_ID_MIN_VOTES = 5    # 같은 ID가 5표 이상일 때만 최종 확정
 FACE_ID_NO_FACE_CLEAR = 5  # 얼굴 없음이 5회 연속이면 확정 ID 해제
 REGISTER_GAP_SEC = 0.6   # 얼굴 등록: 장과 장 사이 간격
+FACE_DISPLAY_WINDOW_S = 0.7
+FACE_DISPLAY_HOLD_S = 1.0
+FACE_DISPLAY_NORMAL_GRACE_S = 0.5
+FACE_DISPLAY_MIN_SCORE = 0.60
 
 # 공용 Person.action 값과 모비 내부에서만 사용하는 세부 동작.
 EMOTIONS = ["happy", "sad", "angry", "surprised", "neutral", "unknown"]
@@ -238,6 +242,65 @@ class IdentityVote:
         if count >= FACE_ID_MIN_VOTES:
             self.stable = next(result for result_label, result in reversed(self.votes) if result_label == winner)
         return self.stable
+
+
+def face_is_in_frame(face, width, height):
+    x, y, box_width, box_height = face[:4]
+    right, bottom = x + box_width, y + box_height
+    if not (0 < x < right < width and 0 < y < bottom < height):
+        return False
+    # YuNet 순서: 오른쪽 눈, 왼쪽 눈, 코 끝.
+    return all(x < face[i] < right and y < face[i + 1] < bottom for i in (4, 6, 8))
+
+
+class FaceDisplay:
+    """대시보드에 표시할 표정에만 최근 모델 점수를 적용한다."""
+
+    def __init__(self):
+        self.samples = deque()
+        self.label = ""
+        self.confirmed_at = float("-inf")
+        self.normal_at = float("-inf")
+
+    def update(self, now, scores, *, face_present, baseline_state, delta):
+        baseline_ready = delta is not None and math.isfinite(delta)
+        baseline_normal = baseline_ready and baseline_state == "평소" and delta > FER_DOWN
+        recent_normal = now - self.normal_at < FACE_DISPLAY_NORMAL_GRACE_S
+        if not face_present or not scores:
+            self.samples.clear()
+            self.confirmed_at = float("-inf")
+            if face_present and baseline_normal and recent_normal:
+                return "평소"
+            self.normal_at = float("-inf")
+            return "표정 확인 어려움" if face_present else ""
+
+        while self.samples and now - self.samples[0][0] > FACE_DISPLAY_WINDOW_S:
+            self.samples.popleft()
+
+        self.samples.append((now, scores))
+        if len(self.samples) >= 2:
+            recent = [sample for _, sample in self.samples]
+            averages = {label: fmean(sample.get(label, 0.0) for sample in recent) for label in scores}
+            winner = max(averages, key=averages.get)
+            # 점수가 아주 높은 결과 하나로 화면이 바뀌는 것을 막는다.
+            wins = sum(max(sample, key=sample.get) == winner for sample in recent)
+            if averages[winner] >= FACE_DISPLAY_MIN_SCORE and wins >= 2:
+                self.label = winner
+                self.confirmed_at = now
+
+        label = self.label if now - self.confirmed_at < FACE_DISPLAY_HOLD_S else ""
+        if label == "슬픔":
+            if not baseline_ready:
+                label = ""
+            elif delta > FER_DOWN:
+                label = "평소"
+        if not label and baseline_normal:
+            if len(self.samples) >= 2:
+                label = "평소"
+            elif recent_normal:
+                return "평소"
+        self.normal_at = now if label == "평소" else float("-inf")
+        return label or "표정 확인 어려움"
 
 
 def check_registration(user_id, name, samples, has_user_id):

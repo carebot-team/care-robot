@@ -2,13 +2,17 @@
 """Run the existing Orin robot with Whisper and spoken command clarification."""
 
 import argparse
+import base64
 import importlib
+import json
+import os
 import re
 import time
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
+from urllib.request import Request, urlopen
 
 from stt_command_preview import (
     CLOCK_TIME,
@@ -167,25 +171,68 @@ def choose_reply(text, retry):
     return None
 
 
+STT_MAX_SAMPLES = 16000 * 12
+STT_MAX_HINT_CHARS = 512
+
+
 class WhisperEngine:
-    def __init__(self, model):
+    def __init__(self, model, *, remote_url=None, log_transcript=True):
+        self.remote_url = (os.environ.get("STT_URL", "") if remote_url is None else remote_url).strip()
+        self.log_transcript = log_transcript
+        self.last_remote_warning = float("-inf")
+        if self.remote_url:
+            print("[Whisper] 외부 STT 사용 · 오린 로컬 모델 미로드", flush=True)
+            return
         try:
             from faster_whisper import WhisperModel
         except ImportError as error:
-            raise SystemExit("Orin pyvenv에 faster-whisper가 필요합니다.") from error
+            raise SystemExit("현재 Python 환경에 faster-whisper가 필요합니다.") from error
         self.model = WhisperModel(model, device="cpu", compute_type="int8")
 
     def transcribe(self, audio, hint=None):
         started = time.monotonic()
+        if self.remote_url:
+            text = self.transcribe_remotely(audio, hint)
+        else:
+            text = self.transcribe_locally(audio, hint)
+        if self.log_transcript:
+            stage = "문맥 재인식" if hint else "기본 인식"
+            backend = "외부 STT" if self.remote_url else "Whisper"
+            print(f"  [{backend} {stage} {time.monotonic() - started:.2f}s] {text}", flush=True)
+        return text
+
+    def transcribe_locally(self, audio, hint):
         segments, _ = self.model.transcribe(
             audio, language="ko", task="transcribe", beam_size=1,
             temperature=0.0, condition_on_previous_text=False,
             without_timestamps=True, vad_filter=False, initial_prompt=hint,
         )
-        text = " ".join(segment.text.strip() for segment in segments).strip()
-        stage = "문맥 재인식" if hint else "기본 인식"
-        print(f"  [Whisper {stage} {time.monotonic() - started:.2f}s] {text}", flush=True)
-        return text
+        return " ".join(segment.text.strip() for segment in segments).strip()
+
+    def transcribe_remotely(self, audio, hint):
+        import numpy as np
+
+        samples = np.asarray(audio, dtype="<f4")
+        if samples.ndim != 1 or not 0 < samples.size <= STT_MAX_SAMPLES:
+            raise ValueError("외부 STT에는 12초 이하의 16kHz 단일 채널 음성이 필요합니다.")
+        body = json.dumps({
+            "audio_f32le": base64.b64encode(samples.tobytes()).decode("ascii"),
+            "hint": hint,
+        }).encode("utf-8")
+        try:
+            request = Request(f"{self.remote_url.rstrip('/')}/transcribe", data=body,
+                              headers={"Content-Type": "application/json"})
+            with urlopen(request, timeout=8.0) as response:
+                result = json.loads(response.read(65536))
+            if not isinstance(result, dict) or not isinstance(result.get("text"), str):
+                raise ValueError("외부 STT 응답에 텍스트가 없습니다.")
+            return result["text"].strip()
+        except (OSError, ValueError) as error:
+            now = time.monotonic()
+            if now - self.last_remote_warning >= 15.0:
+                print(f"[외부 STT] 받아쓰기 요청 실패 · {error}", flush=True)
+                self.last_remote_warning = now
+            return ""
 
 
 def install_whisper(runtime, engine, audio_only=False):
@@ -301,18 +348,28 @@ def main():
     if args.wav and (args.wav.suffix.lower() != ".wav" or not args.wav.is_file()):
         parser.error(f"WAV 파일을 확인해 주세요: {args.wav}")
     runtime = importlib.import_module("robot_runtime")
-    print(f"[Whisper] {args.model} 모델 로딩 중...", flush=True)
+    remote_url = os.environ.get("STT_URL", "").strip()
+    print("[Whisper] 외부 STT 설정 중..." if remote_url else
+          f"[Whisper] {args.model} 모델 로딩 중...", flush=True)
     load_started = time.monotonic()
     engine = WhisperEngine(args.model)
-    print(f"[Whisper] 모델 로딩 완료 ({time.monotonic() - load_started:.2f}s)", flush=True)
+    if args.check and remote_url:
+        try:
+            with urlopen(f"{remote_url.rstrip('/')}/health", timeout=3.0) as response:
+                status = json.loads(response.read(1024))
+            if status != {"status": "ok"}:
+                raise ValueError("외부 STT 서버가 준비되지 않았습니다.")
+        except (OSError, ValueError) as error:
+            raise SystemExit(f"외부 STT 서버 확인 실패: {error}") from error
+    backend = "외부 STT (로컬 모델 미사용)" if remote_url else f"Whisper {args.model} / CPU INT8"
+    print(f"[Whisper] {backend} 준비 ({time.monotonic() - load_started:.2f}s)", flush=True)
     transcribe_turn = install_whisper(runtime, engine, audio_only=args.wav is not None)
     if args.check:
-        print(f"Whisper {args.model} / CPU INT8 준비 완료")
         return
     if args.wav:
         run_wav(runtime, transcribe_turn, args.wav)
         return
-    print(f"STT: Whisper {args.model} / CPU INT8")
+    print(f"STT: {backend}")
     runtime.main()
 
 

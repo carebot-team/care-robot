@@ -113,9 +113,9 @@ class DashboardState:
             self.frame_ready.notify_all()
 
     def update_face_emotion(self, emotion):
-        """Set the dashboard label from a fresh face model result."""
+        """Set the dashboard label already confirmed by the ROS 2 face tracker."""
         with self.lock:
-            self._update_face_emotion(emotion, present=bool(emotion))
+            self.data["face_emotion"] = emotion or "얼굴 안 보임"
 
     def _update_face_emotion(self, emotion, *, present):
         current = self.data["face_emotion"]

@@ -1,0 +1,248 @@
+"""ROS 없이 시험할 수 있는 /perception/people 계산 함수 모음.
+
+판단 규칙은 voice_vision_chat_moonshine.py(11/18~11/19 결정)와 같다.
+- face_emotion: Qwen 표정 5회 다수결이 주 판단. 표정 모델(HSEmotion)은 평소 대비 상태로 확인만 한다.
+- Qwen이 판단하지 못하면 unknown (12/02 결정: 표정 모델 혼자서는 단정하지 않음)
+- action: Qwen 동작, 사람이 보인 최근 3회 다수결
+"""
+
+from collections import Counter, deque
+from statistics import fmean, median
+import json
+import math
+
+# ----- voice_vision_chat_moonshine.py와 같은 값 -----
+VOTE_FRAMES = 5          # 사람 유무·감정에 쓰는 최근 판단 개수
+ACTION_VOTE_FRAMES = 3   # 짧은 행동은 최근 3회만 따로 다수결
+VOTE_MIN_FRAMES = 3      # 시작 직후 최소 3회는 본 다음 상태를 확정
+FER_EVERY_SEC = 1.0      # 표정 점수를 평소 기준에 넣는 주기(초)
+FER_BASE_SEC = 600       # 평소 기준값 = 최근 10분 긍정·부정의 중앙값
+FER_MIN_BASE = 15        # 기준값을 낼 최소 기록 수 (약 15초)
+FER_AVG_SEC = 10         # 지금 값 = 최근 10초 평균
+FER_UP = 0.25            # 평소보다 이만큼 높으면 "밝아짐"
+FER_DOWN = -0.15         # 평소보다 이만큼 낮은 상태가
+FER_DOWN_HOLD = 20       #   이 시간(초) 넘게 이어지면 "가라앉음"
+FER_STRICT = True        # 표정 모델이 판단 못 할 때도 Qwen 혼자 본 슬픔·화남을 안 믿음
+FACE_ID_VOTE_FRAMES = 7  # 얼굴 ID는 최근 7회 결과를 모아서 판단
+FACE_ID_MIN_VOTES = 5    # 같은 ID가 5표 이상일 때만 최종 확정
+FACE_ID_NO_FACE_CLEAR = 5  # 얼굴 없음이 5회 연속이면 확정 ID 해제
+REGISTER_GAP_SEC = 0.6   # 얼굴 등록: 장과 장 사이 간격
+
+# Qwen 값 목록 = 팀 Person.msg 값 목록 (그대로 보낼 수 있음)
+EMOTIONS = ["happy", "sad", "angry", "surprised", "neutral", "unknown"]
+ACTIONS = ["smile", "cover_face", "hug", "clap", "none", "other"]
+JUDGE_PROMPT = "\n".join([
+    "사진을 보고 JSON으로만 답해. 다른 말은 쓰지 마.",
+    "- person: 사진 속 사람 수 (숫자)",
+    f"- emotion: {', '.join(EMOTIONS)} 중 하나",
+    f"- action: {', '.join(ACTIONS)} 중 하나",
+    "- event: one sentence describing what is visible in the photo (English)",
+])
+
+
+def clip_valence(value):
+    """표정 점수를 -1~+1로 자른다. 계산 못 했으면 0 (Person.msg 약속)."""
+    if value is None:
+        return 0.0
+    try:
+        value = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+    if not math.isfinite(value):
+        return 0.0
+    return max(-1.0, min(1.0, value))
+
+
+def id_confidence(score):
+    """SFace 코사인 유사도(-1~1) → 0~1. 없으면 0."""
+    if score is None or not math.isfinite(score):
+        return 0.0
+    return max(0.0, min(1.0, float(score)))
+
+
+def face_center_depth(depth_image, box, depth_scale, window=5):
+    """얼굴 상자 중심 주변 window×window 픽셀의 Depth 중앙값(m). 유효 값이 없으면 None."""
+    import numpy as np
+
+    height, width = depth_image.shape[:2]
+    x, y, w, h = (float(v) for v in box[:4])
+    cx, cy = int(round(x + w / 2)), int(round(y + h / 2))
+    if not (0 <= cx < width and 0 <= cy < height):
+        return None
+    half = window // 2
+    patch = depth_image[max(0, cy - half):cy + half + 1, max(0, cx - half):cx + half + 1]
+    values = patch.astype(np.float64).ravel() * depth_scale
+    values = values[np.isfinite(values) & (values > 0)]
+    if values.size == 0:
+        return None
+    return float(np.median(values))
+
+
+def deproject(u, v, depth_m, fx, fy, cx, cy):
+    """픽셀(u, v)과 깊이(m) → 카메라 광학 좌표 (x 오른쪽, y 아래, z 앞), 단위 m."""
+    return ((u - cx) * depth_m / fx, (v - cy) * depth_m / fy, depth_m)
+
+
+def parse_judge(text):
+    """Qwen 대답(JSON 글자) → {"person", "emotion", "action"}. 읽을 수 없으면 None. (기존 judge()와 같음)"""
+    try:
+        data = json.loads(text)
+    except (TypeError, json.JSONDecodeError):
+        return None
+    if isinstance(data, dict) and len(data) == 1 and isinstance(next(iter(data.values())), dict):
+        data = next(iter(data.values()))
+    if not isinstance(data, dict):
+        return None
+    try:
+        person = int(data.get("person", 0))
+    except (TypeError, ValueError):
+        person = 0
+    emotion = str(data.get("emotion", "unknown")).strip().lower()
+    action = str(data.get("action", "none")).strip().lower()
+    if person == 0:
+        emotion, action = "unknown", "none"
+    return {
+        "person": person,
+        "emotion": emotion if emotion in EMOTIONS else "unknown",
+        "action": action if action in ACTIONS else "other",
+    }
+
+
+def stable_state(recent):
+    """최근 Qwen 판단(최대 VOTE_FRAMES개) → 항목별 다수결. 기존 StateTracker.stable()과 같음.
+
+    반환: None(아직 확실하지 않음) 또는 {"present", "emotion", "action"}
+    """
+    recent = list(recent)[-VOTE_FRAMES:]
+    if len(recent) < VOTE_MIN_FRAMES:
+        return None
+    present_votes = [j["person"] > 0 for j in recent]
+    present, present_count = Counter(present_votes).most_common(1)[0]
+    if present_count < (len(present_votes) // 2 + 1):
+        return None
+    if not present:
+        return {"present": False, "emotion": "unknown", "action": "none"}
+
+    visible = [(j["emotion"], j["action"]) for j in recent if j["person"] > 0]
+    emotion_votes = [emotion for emotion, _ in visible]
+    emotion, emotion_count = Counter(emotion_votes).most_common(1)[0]
+    if emotion_count < (len(emotion_votes) // 2 + 1):
+        emotion = "unknown"
+    action_votes = [action for _, action in visible[-ACTION_VOTE_FRAMES:]]
+    action, action_count = Counter(action_votes).most_common(1)[0]
+    if action_count < (len(action_votes) // 2 + 1):
+        action = "none"
+    return {"present": True, "emotion": emotion, "action": action}
+
+
+class FaceBaseline:
+    """표정 모델 valence의 평소 대비 상태. 기존 Observer.face_step()과 같은 규칙.
+
+    상태: "얼굴 안 보임" | "기준 재는 중" | "평소" | "밝아짐" | "가라앉음"
+    """
+
+    def __init__(self):
+        self.values = deque()        # (시각, valence)
+        self.down_since = None
+        self.last_add = float("-inf")
+        self.state = "얼굴 안 보임"
+        self.base = self.avg = self.delta = None   # 대시보드 표시용
+
+    def update(self, now, face_found, valence):
+        """얼굴 분석 결과 하나를 넣는다. FER_EVERY_SEC보다 자주 들어오면 기준에는 넣지 않는다."""
+        if now - self.last_add < FER_EVERY_SEC:
+            return self.state
+        self.last_add = now
+        if face_found and valence is not None and math.isfinite(valence):
+            self.values.append((now, valence))
+        while self.values and now - self.values[0][0] > FER_BASE_SEC:
+            self.values.popleft()
+        if not face_found:
+            self.state = "얼굴 안 보임"
+        elif len(self.values) < FER_MIN_BASE:
+            self.state = "기준 재는 중"
+        else:
+            base = median(v for _, v in self.values)
+            avg = fmean(v for t, v in self.values if now - t <= FER_AVG_SEC)
+            delta = avg - base
+            self.base, self.avg, self.delta = base, avg, delta
+            if delta >= FER_UP:
+                self.state, self.down_since = "밝아짐", None
+            elif delta <= FER_DOWN:
+                self.down_since = self.down_since or now
+                self.state = "가라앉음" if now - self.down_since >= FER_DOWN_HOLD else "평소"
+            else:
+                self.state, self.down_since = "평소", None
+        return self.state
+
+
+def vlm_dark_doubtful(emotion, face_state):
+    """Qwen은 슬픔·화남이라는데 표정 모델은 평소·밝아짐이면 True. 기존 vlm_dark_doubtful()과 같음."""
+    if emotion not in ("sad", "angry"):
+        return False
+    if face_state == "가라앉음":
+        return False
+    if face_state in ("평소", "밝아짐"):
+        return True
+    return FER_STRICT
+
+
+def final_emotion_action(stable, face_state):
+    """Person.face_emotion, Person.action에 넣을 값.
+
+    Qwen이 판단하지 못했거나(stable None·사람 없음 판단) → unknown / other
+    Qwen 슬픔·화남을 표정 모델이 뒷받침하지 않으면 → unknown
+    """
+    if stable is None or not stable["present"]:
+        return "unknown", "other"
+    emotion = "unknown" if vlm_dark_doubtful(stable["emotion"], face_state) else stable["emotion"]
+    return emotion, stable["action"]
+
+
+class IdentityVote:
+    """얼굴 ID 다수결. 기존 Observer.vote_identity()와 같은 규칙.
+
+    raw: compare_embedding() 결과 {"user_id", "matched", "score"}, 얼굴이 없으면 {"score": None}
+    반환: 확정된 결과(같은 형식) 또는 None(아직 확실하지 않음)
+    """
+
+    def __init__(self):
+        self.votes = deque(maxlen=FACE_ID_VOTE_FRAMES)
+        self.no_face = 0
+        self.stable = None
+
+    def clear(self):
+        self.votes.clear()
+        self.no_face = 0
+        self.stable = None
+
+    def add(self, raw):
+        if raw is None:
+            return self.stable
+        if raw.get("score") is None:
+            self.no_face += 1
+            if self.no_face >= FACE_ID_NO_FACE_CLEAR:
+                self.votes.clear()
+                self.stable = None
+            return self.stable
+        self.no_face = 0
+        label = raw["user_id"] if raw["matched"] else "__unknown__"
+        self.votes.append((label, raw))
+        winner, count = Counter(label for label, _ in self.votes).most_common(1)[0]
+        if count >= FACE_ID_MIN_VOTES:
+            self.stable = next(result for result_label, result in reversed(self.votes) if result_label == winner)
+        return self.stable
+
+
+def check_registration(user_id, name, samples, has_user_id):
+    """얼굴 등록 요청 검사 (기존 begin_registration과 같은 규칙). 문제가 없으면 (user_id, name, samples)."""
+    import re
+
+    user_id, name = str(user_id).strip(), str(name).strip()
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", user_id):
+        raise ValueError("ID는 영문, 숫자, _, -만 사용")
+    if not name or len(name) > 30:
+        raise ValueError("이름은 1~30자로 입력")
+    if has_user_id(user_id):
+        raise FileExistsError(f"이미 등록된 ID: {user_id}")
+    return user_id, name, max(5, min(30, int(samples) or 15))

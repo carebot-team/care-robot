@@ -112,7 +112,29 @@ class DashboardState:
             self.frame_number += 1
             self.frame_ready.notify_all()
 
-    def update_face(self, identity, face):
+    def update_face_emotion(self, emotion):
+        """Set the dashboard label from a fresh face model result."""
+        with self.lock:
+            self._update_face_emotion(emotion, present=bool(emotion))
+
+    def _update_face_emotion(self, emotion, *, present):
+        current = self.data["face_emotion"]
+        if not present:
+            self.data["face_emotion"] = "얼굴 안 보임"
+            self.face_emotion_pending_since = None
+        elif emotion:
+            confirmed = current in ("판단 중", "얼굴 안 보임") or emotion == self.face_emotion_candidate
+            if not confirmed and emotion != current:
+                now = time.monotonic()
+                if self.face_emotion_pending_since is None:
+                    self.face_emotion_pending_since = now
+                confirmed = now - self.face_emotion_pending_since >= 2.0
+            if confirmed:
+                self.data["face_emotion"] = emotion
+                self.face_emotion_pending_since = None
+        self.face_emotion_candidate = emotion
+
+    def update_face(self, identity, face, *, update_emotion=True):
         with self.lock:
             if identity is None:
                 identity_state = "사용자 확인 중"
@@ -128,22 +150,8 @@ class DashboardState:
                 similarity = _number(identity.get("score"))
 
             face = face or {}
-            emotion = face.get("emotion")
-            current = self.data["face_emotion"]
-            if not face:
-                self.data["face_emotion"] = "얼굴 안 보임"
-                self.face_emotion_pending_since = None
-            elif emotion:
-                confirmed = current in ("판단 중", "얼굴 안 보임") or emotion == self.face_emotion_candidate
-                if not confirmed and emotion != current:
-                    now = time.monotonic()
-                    if self.face_emotion_pending_since is None:
-                        self.face_emotion_pending_since = now
-                    confirmed = now - self.face_emotion_pending_since >= 2.0
-                if confirmed:
-                    self.data["face_emotion"] = emotion
-                    self.face_emotion_pending_since = None
-            self.face_emotion_candidate = emotion
+            if update_emotion:
+                self._update_face_emotion(face.get("emotion"), present=bool(face))
 
             values = {
                 "identity_state": identity_state,

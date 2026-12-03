@@ -9,6 +9,7 @@ __pycache__/
 *.py[cod]
 /pyvenv/
 /logs/
+/orin/logs/
 .env
 .env.*
 /env

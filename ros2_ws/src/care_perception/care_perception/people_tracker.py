@@ -1,0 +1,400 @@
+"""D435 영상 → 등록 얼굴·표정·위치·동작 → /perception/people (팀 토픽 약속 v1).
+
+- 얼굴 신원: ~/brain/face_identity.py (YuNet + SFace)
+- 표정: Qwen 표정 5회 다수결이 주 판단, ~/brain/face_emotion.py(HSEmotion)의 평소 대비 상태로 확인
+       (둘이 맞지 않거나 Qwen이 판단 못 하면 unknown) — 기존 대화 코드와 같은 규칙
+- 위치: 얼굴 중심의 정렬된 Depth → 카메라 광학 좌표 (m)
+- 동작: Qwen 동작, 사람이 보인 최근 3회 다수결
+  Qwen은 이 노드만 부른다. 대화 쪽은 이 토픽을 구독해서 쓴다.
+"""
+
+import base64
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+import threading
+import json
+import math
+from pathlib import Path
+import site
+import sys
+import time
+import urllib.request
+
+import message_filters
+import rclpy
+from rclpy.action import ActionServer, CancelResponse, GoalResponse
+from rclpy.callback_groups import ReentrantCallbackGroup
+from rclpy.executors import MultiThreadedExecutor
+from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
+from sensor_msgs.msg import CameraInfo, Image
+from std_msgs.msg import String
+
+from care_interfaces.msg import Person, PersonArray
+from care_interfaces.action import RegisterFace
+from care_perception.people_utils import (
+    FER_EVERY_SEC, JUDGE_PROMPT, REGISTER_GAP_SEC, VOTE_FRAMES, FaceBaseline, IdentityVote, check_registration,
+    clip_valence, deproject, face_center_depth, final_emotion_action, id_confidence, parse_judge, stable_state,
+)
+from care_perception.realsense_fall import read_image
+
+
+class PeopleTracker(Node):
+    def __init__(self):
+        super().__init__("people_tracker")
+        self.declare_parameter("runtime_dir", str(Path.home() / "brain"))
+        self.declare_parameter("python_site_packages", "")
+        self.declare_parameter("color_topic", "/camera/camera/color/image_raw")
+        self.declare_parameter("depth_topic", "/camera/camera/aligned_depth_to_color/image_raw")
+        self.declare_parameter("info_topic", "/camera/camera/color/camera_info")
+        self.declare_parameter("rate_hz", 5.0)            # 팀 약속: 계속, 5Hz
+        self.declare_parameter("max_age_s", 1.0)          # 이보다 오래된 얼굴 분석은 보내지 않음 (카메라 멈춤 표시)
+        self.declare_parameter("use_vlm", True)
+        self.declare_parameter("vlm_url", "http://127.0.0.1:8080/v1/chat/completions")
+        self.declare_parameter("vlm_timeout_s", 15.0)
+        self.declare_parameter("vlm_gap_s", 0.5)          # 판단 사이 쉬는 시간
+        self.declare_parameter("vlm_max_age_s", 20.0)     # 마지막 Qwen 판단이 이보다 오래되면 unknown/other
+
+        runtime = Path(self.get_parameter("runtime_dir").value).expanduser()
+        site_packages = self.get_parameter("python_site_packages").value
+        if site_packages:
+            venv = str(Path(site_packages).expanduser())
+            # 시스템 OpenCV(4.6)는 YuNet/SFace를 못 써서 cv2만 pyvenv(OpenCV 5)에서 가져온다.
+            # numpy는 ROS 메시지가 맞춰 빌드된 시스템 버전(1.26)을 먼저 불러 고정한다.
+            import numpy  # noqa: F401
+            sys.path.insert(0, venv)
+            try:
+                import cv2  # noqa: F401
+            finally:
+                sys.path.remove(venv)
+            site.addsitedir(venv)   # 나머지(hsemotion, onnxruntime)는 기존처럼 뒤에서 찾음
+        for name in ("face_identity.py", "face_emotion.py"):
+            if not (runtime / name).is_file():
+                raise FileNotFoundError(f"기존 얼굴 코드를 찾을 수 없습니다: {runtime / name}")
+        sys.path.insert(0, str(runtime))
+        import cv2
+        import numpy as np
+        import face_emotion
+        import face_identity
+
+        self.cv2, self.np = cv2, np
+        self.face_emotion = face_emotion
+        self.normalize = face_identity._normalize
+        self.identity = face_identity.FaceIdentity()
+        self.get_logger().info(f"등록된 얼굴 {self.identity.profile_count}명")
+        self.votes = IdentityVote()                 # 얼굴 ID 다수결 (기존 대화 코드와 같음)
+        self.last_vote_at = float("-inf")           # 기존 face_step처럼 1초에 한 표만
+        self.registration = None                    # 진행 중인 얼굴 등록
+        self.registration_lock = threading.Lock()
+        # 등록은 끝날 때까지 기다리므로 영상 처리와 다른 콜백 그룹에서 처리한다 (등록 중에도 /perception/people 계속 발행)
+        # Reentrant: 등록이 도는 동안에도 취소 요청과 다른 요청(busy 응답)을 받을 수 있게
+        self.register_server = ActionServer(
+            self, RegisterFace, "/perception/register_face", execute_callback=self.execute_register,
+            goal_callback=self.accept_goal, cancel_callback=self.accept_cancel,
+            callback_group=ReentrantCallbackGroup())
+
+        self.camera_info = None
+        self.frame = None              # (color, depth, info) 가장 최근 프레임
+        self.frame_seq = 0
+        self.done_seq = 0
+        self.face_pool = ThreadPoolExecutor(max_workers=1)
+        self.vlm_pool = ThreadPoolExecutor(max_workers=1)
+        self.face_future = None
+        self.vlm_future = None
+        self.latest = None             # (header, people[dict], jpeg, 받은 시각)
+        self.judgments = deque(maxlen=VOTE_FRAMES)
+        self.baseline = FaceBaseline()
+        self.last_judgment_at = float("-inf")
+        self.next_vlm_at = 0.0
+        self.last_vlm_error = float("-inf")
+        self.last_face_error = float("-inf")
+        self.last_summary = None
+
+        self.publisher = self.create_publisher(PersonArray, "/perception/people", 10)
+        self.face_display = self.create_publisher(String, "/perception/face_display", 1)
+        self.create_subscription(
+            CameraInfo, self.get_parameter("info_topic").value, self.on_info, qos_profile_sensor_data
+        )
+        color = message_filters.Subscriber(
+            self, Image, self.get_parameter("color_topic").value, qos_profile=qos_profile_sensor_data
+        )
+        depth = message_filters.Subscriber(
+            self, Image, self.get_parameter("depth_topic").value, qos_profile=qos_profile_sensor_data
+        )
+        self.sync = message_filters.ApproximateTimeSynchronizer([color, depth], queue_size=3, slop=0.035)
+        self.sync.registerCallback(self.on_frames)
+        self.create_timer(1.0 / float(self.get_parameter("rate_hz").value), self.tick)
+        vlm = "켜짐" if self.get_parameter("use_vlm").value else "꺼짐"
+        self.get_logger().info(f"D435 영상 대기 중 · Qwen 동작 판단 {vlm}")
+
+    # ---------- 입력 ----------
+    def on_info(self, info):
+        self.camera_info = info
+
+    def on_frames(self, color, depth):
+        info = self.camera_info
+        if info is None or (color.width, color.height) != (depth.width, depth.height):
+            return
+        self.frame = (color, depth, info)
+        self.frame_seq += 1
+
+    # ---------- 얼굴 분석 (작업 스레드) ----------
+    def analyze_face(self, color, depth, info):
+        np, cv2 = self.np, self.cv2
+        if color.encoding not in ("rgb8", "bgr8"):
+            raise ValueError(f"지원하지 않는 컬러 인코딩: {color.encoding}")
+        pixels = read_image(np, color, np.dtype("u1"), 3)
+        image = np.ascontiguousarray(pixels if color.encoding == "bgr8" else pixels[:, :, ::-1])
+        ok, buffer = cv2.imencode(".jpg", image)
+        if not ok:
+            raise ValueError("JPEG 변환 실패")
+        jpeg = buffer.tobytes()
+        # 기존 앱처럼 얼굴 ID도 표정 모델과 같은 JPEG 그림으로 본다 (compare_jpeg와 같은 입력)
+        image = cv2.imdecode(buffer, cv2.IMREAD_COLOR)
+
+        face = self.identity._biggest_face(image)
+        embedding = None
+        if face is not None:
+            aligned = self.identity.recognizer.alignCrop(image, face)
+            embedding = self.normalize(self.identity.recognizer.feature(aligned))
+        self.registration_step(embedding, time.monotonic())
+        stable = None
+        if self.identity.profile_count:
+            stable = self.votes.stable
+            now = time.monotonic()
+            if now - self.last_vote_at >= FER_EVERY_SEC:   # 기존 앱처럼 1초에 한 번만 투표 (7표 ≈ 7초)
+                self.last_vote_at = now
+                raw = self.identity.compare_embedding(embedding) if embedding is not None else {"score": None}
+                stable = self.votes.add(raw)
+        if face is None:
+            return [], jpeg
+
+        person = {"person_id": Person.UNKNOWN_ID, "id_confidence": 0.0}
+        if stable and stable["matched"]:
+            person = {"person_id": stable["user_id"], "id_confidence": id_confidence(stable["score"])}
+
+        emotion = self.face_emotion.analyze(jpeg)
+        person["display_emotion"] = (emotion.get("emotion") or "") if emotion else ""
+        person["raw_valence"] = emotion["valence"] if emotion else None
+        person["valence"] = clip_valence(person["raw_valence"])
+
+        spec = {"16UC1": ("u2", 0.001), "32FC1": ("f4", 1.0)}.get(depth.encoding)
+        position = (math.nan, math.nan, math.nan)
+        if spec is not None:
+            dtype = np.dtype((">" if depth.is_bigendian else "<") + spec[0])
+            depth_m = face_center_depth(read_image(np, depth, dtype), face, spec[1])
+            if depth_m is not None and min(info.k[0], info.k[4]) > 0:
+                x, y, w, h = (float(v) for v in face[:4])
+                position = deproject(x + w / 2, y + h / 2, depth_m, info.k[0], info.k[4], info.k[2], info.k[5])
+        person["position"] = position
+        return [person], jpeg
+
+    # ---------- 얼굴 등록 액션 (기존 begin_registration / registration_step과 같은 규칙) ----------
+    def accept_goal(self, _goal):
+        return GoalResponse.ACCEPT        # 형식 검사·중복 등록은 실행하면서 reason으로 알려 준다
+
+    def accept_cancel(self, _goal_handle):
+        return CancelResponse.ACCEPT
+
+    def finish_register(self, goal_handle, success, reason, message):
+        result = RegisterFace.Result()
+        result.success, result.reason, result.message = success, reason, message
+        if reason == RegisterFace.Result.CANCELED:
+            goal_handle.canceled()
+        elif success:
+            goal_handle.succeed()
+        else:
+            goal_handle.abort()
+        log = self.get_logger().info if success else self.get_logger().warning
+        log(f"얼굴 등록 결과 · {reason} · {message}")
+        return result
+
+    def execute_register(self, goal_handle):
+        goal = goal_handle.request
+        try:
+            user_id, name, samples = check_registration(
+                goal.user_id, goal.name, goal.samples, self.identity.has_user_id)
+        except FileExistsError as error:
+            return self.finish_register(goal_handle, False, RegisterFace.Result.DUPLICATE_ID, str(error))
+        except ValueError as error:
+            return self.finish_register(goal_handle, False, RegisterFace.Result.INVALID_INPUT, str(error))
+        registration = {"user_id": user_id, "name": name, "samples": samples, "embeddings": [],
+                        "next_at": 0.0, "done": threading.Event(), "result": None, "face_visible": False}
+        with self.registration_lock:
+            if self.registration is not None:
+                return self.finish_register(goal_handle, False, RegisterFace.Result.BUSY, "다른 얼굴 등록이 진행 중")
+            self.registration = registration
+        self.get_logger().info(f"얼굴 등록 시작 · {user_id} / {name} · {samples}장")
+
+        def stop():
+            with self.registration_lock:
+                if self.registration is registration:
+                    self.registration = None
+
+        deadline = time.monotonic() + samples * REGISTER_GAP_SEC + 30
+        sent = None
+        while not registration["done"].wait(timeout=0.2):
+            if goal_handle.is_cancel_requested:
+                stop()
+                return self.finish_register(goal_handle, False, RegisterFace.Result.CANCELED, "등록 취소")
+            feedback = (len(registration["embeddings"]), samples, registration["face_visible"])
+            if feedback != sent:
+                message = RegisterFace.Feedback()
+                message.collected, message.target, message.face_visible = feedback
+                goal_handle.publish_feedback(message)
+                sent = feedback
+            if time.monotonic() > deadline:
+                stop()
+                return self.finish_register(goal_handle, False, RegisterFace.Result.NO_FACE,
+                                            "시간 안에 얼굴이 충분히 보이지 않음")
+        return self.finish_register(goal_handle, *registration["result"])
+
+    def registration_step(self, embedding, now):
+        """얼굴 분석 스레드에서 매 프레임 부른다. 0.6초마다 한 장씩 모아 평균 특징값을 저장."""
+        with self.registration_lock:
+            registration = self.registration
+            if registration is None or now < registration["next_at"]:
+                return
+            registration["next_at"] = now + REGISTER_GAP_SEC
+            registration["face_visible"] = embedding is not None
+            if embedding is None:
+                return
+            registration["embeddings"].append(embedding)
+            if len(registration["embeddings"]) < registration["samples"]:
+                return
+            self.registration = None
+        try:
+            self.identity.save_profile(registration["embeddings"], user_id=registration["user_id"],
+                                       name=registration["name"])
+            registration["result"] = (True, RegisterFace.Result.OK,
+                                      f"등록 완료: {registration['user_id']} / {registration['name']}")
+        except Exception as error:
+            registration["result"] = (False, RegisterFace.Result.SAVE_FAILED,
+                                      f"등록 실패: {type(error).__name__}: {error}")
+        self.votes.clear()
+        registration["done"].set()
+
+    # ---------- 동작 판단 (Qwen, 작업 스레드) ----------
+    def judge(self, jpeg):
+        content = [
+            {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + base64.b64encode(jpeg).decode()}},
+            {"type": "text", "text": JUDGE_PROMPT},
+        ]
+        body = {"messages": [{"role": "user", "content": content}], "max_tokens": 120,
+                "temperature": 0.2, "response_format": {"type": "json_object"}}
+        request = urllib.request.Request(
+            self.get_parameter("vlm_url").value, data=json.dumps(body).encode(),
+            headers={"Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(request, timeout=float(self.get_parameter("vlm_timeout_s").value)) as reply:
+            return parse_judge(json.load(reply)["choices"][0]["message"]["content"])
+
+    def current_stable(self, now):
+        """Qwen 판단 다수결. 꺼져 있거나 오래됐으면 None (판단 불가)."""
+        if not self.get_parameter("use_vlm").value:
+            return None
+        if now - self.last_judgment_at > float(self.get_parameter("vlm_max_age_s").value):
+            return None
+        return stable_state(self.judgments)
+
+    # ---------- 5Hz 주기 ----------
+    def tick(self):
+        now = time.monotonic()
+        self.collect_face(now)
+        self.collect_vlm(now)
+        if self.face_future is None and self.frame is not None and self.frame_seq != self.done_seq:
+            self.done_seq = self.frame_seq
+            color, depth, info = self.frame
+            self.face_future = self.face_pool.submit(self.analyze_face, color, depth, info)
+            self.face_future.header = color.header
+        if (self.get_parameter("use_vlm").value and self.vlm_future is None
+                and self.latest is not None and now >= self.next_vlm_at):
+            self.vlm_future = self.vlm_pool.submit(self.judge, self.latest[2])
+        self.publish(now)
+
+    def collect_face(self, now):
+        if self.face_future is None or not self.face_future.done():
+            return
+        future, self.face_future = self.face_future, None
+        try:
+            people, jpeg = future.result()
+        except Exception as error:  # 한 프레임 실패해도 노드는 계속
+            if now - self.last_face_error >= 5:
+                self.get_logger().warning(f"얼굴 분석 오류 · {error}")
+                self.last_face_error = now
+            return
+        self.latest = (future.header, people, jpeg, now)
+        self.face_display.publish(String(data=people[0]["display_emotion"] if people else ""))
+        valence = people[0]["raw_valence"] if people else None
+        self.baseline.update(now, bool(people), valence)
+
+    def collect_vlm(self, now):
+        if self.vlm_future is None or not self.vlm_future.done():
+            return
+        future, self.vlm_future = self.vlm_future, None
+        self.next_vlm_at = now + float(self.get_parameter("vlm_gap_s").value)
+        try:
+            result = future.result()
+        except Exception as error:  # Qwen 꺼짐·시간 초과: action만 other로, 나머지는 계속
+            if now - self.last_vlm_error >= 30:
+                self.get_logger().warning(f"Qwen 동작 판단 실패 · action=other로 보냄 · {error}")
+                self.last_vlm_error = now
+            self.next_vlm_at = now + 5.0
+            return
+        if result is not None:
+            self.judgments.append(result)
+            self.last_judgment_at = now
+
+    def publish(self, now):
+        if self.latest is None or now - self.latest[3] > float(self.get_parameter("max_age_s").value):
+            return  # 최신 분석이 없으면 보내지 않음 → 받는 쪽이 "인식 멈춤"으로 판단
+        header, people, _, _ = self.latest
+        stable = self.current_stable(now)
+        emotion, action = final_emotion_action(stable, self.baseline.state)
+        if not people and stable is not None and stable["present"]:
+            # 얼굴은 안 보이지만 Qwen은 사람을 봄 (예: 손으로 얼굴 가림) → 신원·표정·위치는 모름으로 보냄
+            # 표정 모델은 "얼굴 안 보임" → 기존 규칙대로 Qwen의 슬픔·화남은 unknown, 나머지는 Qwen 판단
+            # 신원은 기존 앱처럼 확정 ID가 아직 살아 있으면(얼굴 없음 5회 전) 그대로 쓴다
+            person_id, confidence = Person.UNKNOWN_ID, 0.0
+            voted = self.votes.stable if self.identity.profile_count else None
+            if voted and voted["matched"]:
+                person_id, confidence = voted["user_id"], id_confidence(voted["score"])
+            people = [{"person_id": person_id, "id_confidence": confidence,
+                       "valence": 0.0, "position": (math.nan, math.nan, math.nan)}]
+
+        message = PersonArray()
+        message.header = header
+        for item in people:
+            person = Person()
+            person.person_id = item["person_id"]
+            person.id_confidence = float(item["id_confidence"])
+            person.position.x, person.position.y, person.position.z = (float(v) for v in item["position"])
+            person.face_emotion = emotion
+            person.valence = float(item["valence"])
+            person.action = action
+            message.people.append(person)
+        self.publisher.publish(message)
+
+        summary = tuple((p.person_id, p.face_emotion, p.action) for p in message.people)
+        if summary != self.last_summary:
+            text = ", ".join(f"{pid} / {emo} / {act}" for pid, emo, act in summary) or "사람 없음"
+            self.get_logger().info(f"사람 인식 · {text} · 표정 모델 {self.baseline.state}")
+            self.last_summary = summary
+
+
+def main():
+    rclpy.init()
+    node = None
+    try:
+        node = PeopleTracker()
+        executor = MultiThreadedExecutor(num_threads=4)   # 얼굴 등록이 도는 동안에도 영상 처리·발행 계속
+        executor.add_node(node)
+        executor.spin()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        if node is not None:
+            node.face_pool.shutdown(wait=False, cancel_futures=True)
+            node.vlm_pool.shutdown(wait=False, cancel_futures=True)
+            node.destroy_node()
+        rclpy.try_shutdown()

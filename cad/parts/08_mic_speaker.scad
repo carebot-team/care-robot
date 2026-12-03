@@ -1,17 +1,17 @@
-// 08 마이크·스피커 거치대 (PLA): 08a 스피커 받침 1개 + 08b 마이크 받침 1개
+// 08 마이크·스피커 거치대 (PLA): 08a 스피커 받침 1개 + 08b 마이크 받침 1개 + 08c 마이크 누름 고리 1개
 //
 // 08a 스피커 받침: 스피커가 층 틈(45mm)에 서서 들어가지 않아(몸체 높이 49.6) 2층 앞 끝 바깥에 앞을 보게 세운다.
 //   앞판 창에 스피커 몸체를 뒤로 끼우고, 위아래 귀를 앞판 앞면에 M3x10 + 너트로. 양 옆벽이 뒤로 이어져 2층 윗면에 발로 고정 (M3 2개).
 //   스피커 몸체 뒤 끝은 층 앞 끝(판 귀 포함)보다 spk_tab_clear 앞. 케이블은 아래로 나와 몸통 안쪽으로.
 // 08b 마이크 받침: XVF3800 케이스(원형)를 맨 위층에 수평으로. 가장자리 턱에 얹고 아래는 비움 (마이크 구멍이 로고 면이라 어느 면이 위든 가리지 않게).
-//   위에서는 몸통 외피의 원형 구멍이 누른다 (Notion 계획: 케이스 윗면이 바깥으로 드러남). 포트 쪽 벽은 터서 케이블이 나감.
+//   위에서는 08c 누름 고리가 케이스 가장자리를 누른다 (케이스 윗면은 바깥으로 드러남). 포트 쪽 벽은 터서 케이블이 나감.
 //
 // 08a 좌표: 스피커 앞면 가운데 = 원점, x 앞, y 왼쪽, z 위. 조립에서 2층 앞 끝 앞에
 // 08b 좌표: 케이스 가운데 아래 = 원점 (판 윗면), z 위. 포트는 -x 쪽 (뒤)
 include <../params.scad>
 use <../lib/common.scad>
 
-part = "print";      // "print" = 출력 배치, "spk" = 08a 조립 자세, "mic" = 08b
+part = "print";      // "print" = 출력 배치, "spk" = 08a 조립 자세, "mic" = 08b + 08c
 show_dummy = false;
 
 c = fit_clear;
@@ -100,19 +100,56 @@ module mic_holder() {
     }
 }
 
+// ---------- 08c 마이크 누름 고리 ----------
+// 08b에 얹은 케이스를 위에서 누른다 (윗면 외피 없이). 케이스 윗면 가장자리 ret_lip만 덮고 가운데는 비움.
+// 치마가 08b 벽 위에 얹혀 높이가 정해지고, 다리 4개가 08b 날개 위로 내려와 같은 M3 볼트로 함께 조인다 (M3x20).
+ret_t    = 2;                  // 윗판 두께
+ret_lip  = 2.5;                // 케이스 위를 덮는 폭 (마이크 구멍 위치 [실측], 가장자리에 있으면 줄임)
+case_top = mic_gap + xvf_case_h;            // 케이스 윗면 (판 윗면 위)
+ret_r_out = mic_r_in + mic_wall;
+function mic_retainer_top() = case_top + 0.2 + ret_t;   // 고리 윗면 높이 (판 윗면 위)
+
+module mic_retainer() {
+    zw = mic_gap + mic_wall_up;             // 08b 벽 윗면
+    difference() {
+        union() {
+            // 윗판 고리 + 치마 (08b 벽 위 → 케이스 윗면 위)
+            translate([0, 0, zw]) difference() {
+                cylinder(r = ret_r_out, h = case_top + 0.2 + ret_t - zw, $fn = 120);
+                translate([0, 0, -1]) cylinder(r = mic_r_in, h = case_top + 0.2 - zw + 1, $fn = 120);
+                translate([0, 0, -1]) cylinder(r = xvf_case_d / 2 - ret_lip, h = 50, $fn = 120);
+            }
+            // 다리: 고리 → 08b 날개 위 (날개 윗면 z 3)
+            for (p = mic_tab_pts) hull() {
+                translate([p[0], p[1], 3]) cylinder(r = 5, h = 3);
+                translate(concat(p * (ret_r_out - 3) / norm(p), [3])) cylinder(r = 4, h = case_top + 0.2 + ret_t - 3);
+            }
+        }
+        // 케이스·08b 벽 자리 (다리 안쪽)
+        translate([0, 0, -1]) cylinder(r = ret_r_out + 0.3, h = mic_gap + mic_wall_up + 1, $fn = 120);
+        translate([0, 0, mic_gap]) cylinder(r = mic_r_in, h = case_top + 0.2 - mic_gap, $fn = 120);
+        // 포트 쪽 트임 (08b와 같은 각도)
+        translate([0, 0, mic_gap]) rotate([0, 0, 180 - mic_port_ang / 2]) rotate_extrude(angle = mic_port_ang, $fn = 120) translate([mic_r_in - 1, 0]) square([mic_wall + 2, 50]);
+        // 날개 M3 (08b와 같은 긴 홈)
+        for (p = mic_tab_pts) translate([p[0], p[1], 0]) slot(m3_hole, 6);
+    }
+}
+
 module mic_speaker_print() {
     // 08a: 앞판 앞면이 바닥 (x → -z)
     translate([0, 0, x_pl1]) rotate([0, 90, 0]) spk_bracket();
     // 08b
     translate([140, 0, 0]) mic_holder();
+    // 08c: 윗판이 바닥 (뒤집어서)
+    translate([140, 130, mic_retainer_top()]) rotate([180, 0, 0]) mic_retainer();
 }
 
 if (part == "print") mic_speaker_print();
 else if (part == "spk") spk_bracket();
-else mic_holder();
+else { mic_holder(); color("khaki") mic_retainer(); }
 if (show_dummy && part == "spk") {
     color("black", 0.7) translate([-sp_d, -sp_w / 2, -sp_h / 2]) cube([sp_d, sp_w, sp_h]);
     color("black", 0.7) for (s = [-1, 1]) translate([spk_ear_x[0], -4, s > 0 ? sp_h / 2 : -spk_ear_len / 2]) cube([spk_ear_x[1] - spk_ear_x[0], 8, (spk_ear_len - sp_h) / 2]);
 }
 if (show_dummy && part == "mic") color("dimgray", 0.7) translate([0, 0, mic_gap]) cylinder(d = xvf_case_d, h = xvf_case_h);
-echo(str("08a 스피커 받침: 귀 M3x10 + 너트 2개, 발 M3x16 + 너트 2개 / 08b 마이크 받침: 지름 ", 2 * (mic_r_in + mic_wall), ", 높이 ", mic_gap + mic_wall_up, "mm, M3x16 + 너트 4개"));
+echo(str("08a 스피커 받침: 귀 M3x10 + 너트 2개, 발 M3x16 + 너트 2개 / 08b 마이크 받침: 지름 ", 2 * (mic_r_in + mic_wall), ", 높이 ", mic_gap + mic_wall_up, "mm / 08c 누름 고리와 함께 M3x20 + 너트 4개"));

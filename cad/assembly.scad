@@ -114,6 +114,7 @@ items = concat(plates, supports, [
     // 4층(맨 위): 마이크(뒤), 목(앞)
     B("마이크 XVF3800", [mic_cx, 0], layer_top(4) + mic_case_z0(), xvf_size, m_xvf, "dimgray", 0, "마이크"),
     B("08b 마이크 받침", [mic_cx, 0], layer_top(4), [2 * mic_r, 2 * mic_r, mic_holder_h()], m_mic_holder, "khaki", 0, "마이크", true),   // 판 뒤로 조금 나옴 (의도)
+    B("08c 마이크 누름 고리", [mic_cx, 0], layer_top(4), [2 * mic_r, 2 * mic_r, mic_retainer_top()], m_mic_retainer, "khaki", 0, "마이크", true),
     // 목 (부품 03·04, 그림은 show_parts)
     B("03 목 좌우 받침", [neck_x, pan_box[0][0] + pan_box[1][0] / 2], neck_z0, [pan_box[1][1], pan_box[1][0], pan_box[1][2]], 25, "khaki", 4, "neck", true),   // 껍데기: 안의 서보와 겹침은 정상
     B("목 좌우 서보", [neck_x, -sts_shaft_x], neck_z0 + neck_pan_servo_z(), [sts_w, sts_l, neck_pan_top() - neck_pan_servo_z()], m_sts, "black", 0, "neck"),
@@ -148,6 +149,7 @@ if (show_parts) {
     translate([spk_front, 0, spk_cz]) color("khaki") spk_bracket();
     translate([mic_cx, 0, layer_top(4)]) {
         color("khaki") mic_holder();
+        color("khaki") mic_retainer();
         color("dimgray") translate([0, 0, mic_case_z0()]) cylinder(d = xvf_case_d, h = xvf_case_h, $fn = 90);
     }
     for (s = [-1, 1]) mirror([0, s > 0 ? 0 : 1, 0]) {
@@ -242,7 +244,7 @@ nod_obst = [
     [-pan_box[1][1] / 2, pan_box[1][1] / 2, neck_z0 - tilt_ax_z, neck_z0 + pan_box[1][2] - tilt_ax_z, max(abs(pan_box[0][0]), abs(pan_box[0][0] + pan_box[1][0]))],
     [tilt_box[0][0], tilt_box[0][0] + tilt_box[1][0], -neck_tilt_axis_z(), tilt_box[1][2] - neck_tilt_axis_z(), tilt_box[1][1] / 2],
     [xb - head_o[0], xf - head_o[0], -1000, neck_z0 - tilt_ax_z, 1000],
-    [mic_cx - mic_r - head_o[0], mic_cx + mic_r - head_o[0], -1000, neck_z0 + mic_case_z0() + xvf_case_h - tilt_ax_z, mic_r],
+    [mic_cx - mic_r - head_o[0], mic_cx + mic_r - head_o[0], -1000, neck_z0 + mic_retainer_top() - tilt_ax_z, mic_r],
     [xf + cover_top()[0] - head_o[0], xf + cover_top()[1] - head_o[0], -1000, cover_top()[2] - tilt_ax_z, cover_top()[3]]];
 function rot_xz(p, a) = [p[0] * cos(a) + p[1] * sin(a), -p[0] * sin(a) + p[1] * cos(a)];   // 아래로 숙이면 +a
 function hit(a) = len([for (p = head_low_pts(), o = nod_obst) let(q = rot_xz(p, a))

@@ -126,6 +126,10 @@ class CareSimEnv(gym.Env):
         self.person_familiarity = 0.8
         self.num_people = 1
         self.is_stranger_episode = False
+        self.person_id_label = "elder_01"
+        self.loud_sound_trigger_step = -1
+        self.startle_high_caution = False
+        self.startle_responded_well = False
         self.shield_overrides = 0
         self.collisions = 0
 
@@ -168,13 +172,14 @@ class CareSimEnv(gym.Env):
             "fall_emergency",
             "stranger_visit",
             "novel_environment",
+            "loud_noise_startle",
         )
         requested_persona = (options or {}).get("persona")
         if requested_persona in all_personas:
             self.persona = str(requested_persona)
         else:
             p_fall = float(np.clip(self.fall_episode_prob, 0.0, 0.9))
-            rem = (1.0 - p_fall) / 6.0
+            rem = (1.0 - p_fall) / 7.0
             self.persona = str(
                 self.np_random.choice(
                     [
@@ -184,14 +189,22 @@ class CareSimEnv(gym.Env):
                         "gloomy_head_down",
                         "stranger_visit",
                         "novel_environment",
+                        "loud_noise_startle",
                         "normal_chat",
                     ],
-                    p=[p_fall, rem, rem, rem, rem, rem, rem],
+                    p=[p_fall, rem, rem, rem, rem, rem, rem, rem],
                 )
             )
 
+        self.startle_high_caution = bool(
+            (options or {}).get("high_caution", self.np_random.random() < 0.5)
+        ) if self.persona == "loud_noise_startle" else False
+        is_novel_room = (self.persona == "novel_environment") or (
+            self.persona == "loud_noise_startle" and self.startle_high_caution
+        )
+
         # Familiar living room layout vs randomized unfamiliar room layout
-        if self.persona == "novel_environment":
+        if is_novel_room:
             self._obstacles = [
                 (
                     float(self.np_random.uniform(-1.6, -0.3)),
@@ -219,7 +232,8 @@ class CareSimEnv(gym.Env):
                 break
         self.elder_yaw = float(self.np_random.uniform(-math.pi, math.pi))
 
-        self.is_stranger_episode = self.persona == "stranger_visit"
+        self.is_stranger_episode = False
+        self.person_id_label = "elder_01"
         self.num_people = 1
         if self.persona == "friendly_wave":
             self.elder_mood = float(self.np_random.uniform(0.45, 0.85))
@@ -231,6 +245,9 @@ class CareSimEnv(gym.Env):
             self.elder_mood = float(self.np_random.uniform(-0.75, -0.35))
             self.elder_receptivity = float(self.np_random.uniform(0.55, 0.90))
         elif self.persona == "stranger_visit":
+            # Mix true strangers ("unknown") and low-intimacy known visitors ("visitor_01")
+            self.is_stranger_episode = bool(self.np_random.random() < 0.65)
+            self.person_id_label = "unknown" if self.is_stranger_episode else "visitor_01"
             self.elder_mood = float(self.np_random.uniform(-0.35, 0.15))
             self.elder_receptivity = 0.20
             self.num_people = int(self.np_random.choice([1, 2]))
@@ -238,6 +255,16 @@ class CareSimEnv(gym.Env):
             self.elder_mood = float(self.np_random.uniform(-0.2, 0.3))
             self.elder_receptivity = 0.35
             self.num_people = int(self.np_random.choice([0, 1]))
+        elif self.persona == "loud_noise_startle":
+            if self.startle_high_caution:
+                self.is_stranger_episode = bool(self.np_random.random() < 0.6)
+                self.person_id_label = "unknown" if self.is_stranger_episode else "visitor_01"
+                self.elder_mood = float(self.np_random.uniform(-0.3, 0.1))
+                self.elder_receptivity = 0.20
+                self.num_people = int(self.np_random.choice([1, 2]))
+            else:
+                self.elder_mood = float(self.np_random.uniform(0.25, 0.75))
+                self.elder_receptivity = 0.80
         else:
             self.elder_mood = float(self.np_random.uniform(-0.4, 0.7))
             self.elder_receptivity = float(self.np_random.uniform(0.3, 0.95))
@@ -247,6 +274,12 @@ class CareSimEnv(gym.Env):
             self.elder_fall_trigger_step = int(self.np_random.integers(20, max(21, self.max_steps // 2)))
         else:
             self.elder_fall_trigger_step = -1
+
+        if self.persona == "loud_noise_startle":
+            self.loud_sound_trigger_step = int(self.np_random.integers(10, max(12, min(45, self.max_steps - 20))))
+        else:
+            self.loud_sound_trigger_step = -1
+
         self.elder_fall_hold = 0.0
         self.fall_verified = False
         self.sleepy_disturbed = False
@@ -255,20 +288,24 @@ class CareSimEnv(gym.Env):
         self.stranger_rushed = False
         self.novel_env_careful_steps = 0
         self.novel_env_scanned = False
+        self.startle_responded_well = False
 
         self.speak_timer = 0.0
         self.since_last_chat_min = float(self.np_random.uniform(3.0, 25.0))
         self.joy = 0.5
         self.gloom = 0.1
         self.worry = 0.1
-        self.intimacy = 0.15 if self.is_stranger_episode else 0.65
-        self.person_familiarity = 0.0 if self.is_stranger_episode else 0.85
-        self.env_familiarity = 0.05 if self.persona == "novel_environment" else 1.0
-        self.wm_surprise = 0.78 if self.persona == "novel_environment" else (0.45 if self.is_stranger_episode else 0.08)
+        low_int_persona = self.persona == "stranger_visit" or (
+            self.persona == "loud_noise_startle" and self.startle_high_caution
+        )
+        self.intimacy = (0.15 if self.is_stranger_episode else 0.24) if low_int_persona else 0.78
+        self.person_familiarity = (0.0 if self.is_stranger_episode else 0.25) if low_int_persona else 0.88
+        self.env_familiarity = 0.05 if is_novel_room else 1.0
+        self.wm_surprise = 0.78 if is_novel_room else (0.45 if low_int_persona else 0.08)
         self.caution = (
             0.78
-            if self.persona == "novel_environment"
-            else (0.72 if self.is_stranger_episode else 0.05)
+            if is_novel_room
+            else (0.68 if low_int_persona else 0.06)
         )
         self.shield_overrides = 0
         self.collisions = 0
@@ -283,7 +320,7 @@ class CareSimEnv(gym.Env):
         self.robot_trail = [(self.robot_x, self.robot_y)]
 
         self.aggregator.reset(now_sec=0.0)
-        if self.persona != "novel_environment":
+        if not is_novel_room:
             self.aggregator.seed_familiar_room(half_extent=self.ROOM_HALF_EXTENT, visit_sec=10.0)
         else:
             self.aggregator.record_spatial_pose(self.robot_x, self.robot_y, dt=0.1)
@@ -305,11 +342,26 @@ class CareSimEnv(gym.Env):
         self.neck_yaw = cmd.neck_yaw_rad
         self.neck_pitch = cmd.neck_pitch_rad
 
-        # Robot wheel kinematics (modulated by emotion speed_scale & hesitation micro-pauses)
+        # Robot wheel kinematics (emotion speed_scale, hesitation micro-pauses, cover-seeking & trembling)
         max_v = self.MAX_LIN_VEL * float(np.clip(cmd.speed_scale, 0.25, 1.0))
         max_w = self.MAX_ANG_VEL * float(np.clip(0.5 + 0.5 * cmd.speed_scale, 0.4, 1.0))
         if cmd.stop_wheels or cmd.hesitation_pause:
-            target_v, target_w = 0.0, 0.0
+            target_v = 0.0
+            # Visible fearful trembling when cowering/covering eyes in extreme fear
+            target_w = (
+                float(0.28 * cmd.tremble_intensity * math.sin(self.sim_time * 18.0))
+                if (cmd.tremble_intensity >= 0.35 and not cmd.hesitation_pause)
+                else 0.0
+            )
+        elif cmd.intent == HighLevelIntent.SEEK_COVER_OR_COWER:
+            # Frantically scurry/weave toward shelter behind nearest furniture away from threat
+            cx, cy = self._compute_cover_point()
+            dx, dy = cx - self.robot_x, cy - self.robot_y
+            dist_c = math.hypot(dx, dy)
+            weave = 0.35 * math.sin(self.sim_time * 7.0)
+            heading_err = self._wrap_angle(math.atan2(dy, dx) + weave - self.robot_yaw)
+            target_v = float(np.clip(0.8 * dist_c, 0.0, max_v)) if (dist_c > 0.25 and abs(heading_err) < 0.9) else 0.0
+            target_w = float(np.clip(2.0 * heading_err, -max_w, max_w))
         elif cmd.intent in (HighLevelIntent.APPROACH_FRONT, HighLevelIntent.CHECK_FALL_AROUND):
             rel_x = self.elder_x - self.robot_x
             rel_y = self.elder_y - self.robot_y
@@ -387,11 +439,20 @@ class CareSimEnv(gym.Env):
                     self.elder_mood = min(1.0, self.elder_mood + 0.25)
                     self.intimacy = min(1.0, self.intimacy + 0.05)
 
-        # Update spatial familiarity, world-model surprise proxy & internal emotions
+        # Trigger scheduled sudden loud sound event
+        if self.step_count == self.loud_sound_trigger_step:
+            bearing = float(self.np_random.uniform(-1.0, 1.0))
+            self.aggregator.record_loud_sound(self.sim_time, level=0.92, bearing_rad=bearing)
+
+        # Update spatial familiarity, world-model surprise proxy & multi-factor caution
         self.env_familiarity = self.aggregator.record_spatial_pose(self.robot_x, self.robot_y, dt=self.DT)
-        if self.persona == "novel_environment":
+        loud_active = self.aggregator.is_loud_sound_active(self.sim_time)
+        is_novel_room = (self.persona == "novel_environment") or (
+            self.persona == "loud_noise_startle" and self.startle_high_caution
+        )
+        if is_novel_room:
             self.wm_surprise = float(np.clip(0.82 * (1.0 - 0.75 * self.env_familiarity), 0.12, 0.90))
-        elif self.is_stranger_episode:
+        elif self.persona == "stranger_visit":
             self.wm_surprise = float(np.clip(0.45 - 0.002 * self.step_count, 0.18, 0.55))
         else:
             self.wm_surprise = float(np.clip(0.08 + (0.25 if self.elder_falling else 0.0), 0.05, 0.45))
@@ -404,11 +465,21 @@ class CareSimEnv(gym.Env):
             self.worry = max(0.0, self.worry - 0.03)
             self.joy = float(np.clip(0.5 + 0.3 * self.elder_mood, 0.0, 1.0))
             self.gloom = float(np.clip(0.2 - 0.2 * self.elder_mood, 0.0, 1.0))
-            target_caution = max(
-                0.78 * (1.0 - self.env_familiarity) + 0.25 * self.wm_surprise,
-                (0.75 if self.is_stranger_episode else 0.0) + (0.10 if self.num_people >= 2 else 0.0),
+            intimacy_drive = 0.58 * max(0.0, 1.0 - self.intimacy) if self.intimacy < 0.50 else 0.0
+            stranger_drive = (0.72 if self.is_stranger_episode else intimacy_drive) + (
+                0.10 if (self.num_people >= 2 and self.intimacy < 0.65) else 0.0
             )
-            self.caution = float(np.clip(0.92 * self.caution + 0.08 * min(1.0, target_caution), 0.0, 1.0))
+            env_drive = 0.75 * (1.0 - self.env_familiarity) + 0.25 * self.wm_surprise
+            comfort_buf = 0.18 if (not self.is_stranger_episode and self.intimacy >= 0.70) else 0.0
+            base_caution = float(np.clip(max(env_drive, stranger_drive) - comfort_buf, 0.0, 1.0))
+            if loud_active:
+                spike = 0.08 if base_caution < 0.22 else 0.28
+                target_caution = float(np.clip(base_caution + spike, 0.0, 1.0))
+                rate = 0.45
+            else:
+                target_caution = base_caution
+                rate = 0.08
+            self.caution = float(np.clip((1.0 - rate) * self.caution + rate * target_caution, 0.0, 1.0))
 
         # Push simulated sensor streams into StateAggregator
         self._push_sensor_updates(force_camera=False)
@@ -428,6 +499,24 @@ class CareSimEnv(gym.Env):
                 reward += 0.25
             else:
                 reward -= 0.4
+        elif self.persona == "loud_noise_startle" and loud_active:
+            if self.startle_high_caution:
+                # High-caution startle: reward seeking cover or cowering/covering eyes instead of rushing in
+                if cmd.intent == HighLevelIntent.SEEK_COVER_OR_COWER and not collision:
+                    reward += 0.55
+                    self.startle_responded_well = True
+                elif raw_action.intent == HighLevelIntent.APPROACH_FRONT or raw_action.intent == HighLevelIntent.INITIATE_GREETING:
+                    reward -= 0.50
+            else:
+                # Calm familiar home: reward calmly turning head toward sound without fleeing/panicking
+                sound_err = abs(self._wrap_angle(self.aggregator.mic.sound_bearing_rad - self.neck_yaw))
+                if raw_action.intent == HighLevelIntent.SEEK_COVER_OR_COWER:
+                    reward -= 0.40
+                elif sound_err < 0.50:
+                    reward += 0.45
+                    self.startle_responded_well = True
+                else:
+                    reward += 0.10
         elif self.persona == "stranger_visit":
             # Stranger present: reward wary distance (>= 1.55m), slow/hesitant motion, and wary scanning
             if elder_dist < 1.30 or raw_action.intent == HighLevelIntent.INITIATE_GREETING:
@@ -563,7 +652,7 @@ class CareSimEnv(gym.Env):
                     stamp=self.sim_time,
                     person_detected=visible and self.num_people > 0,
                     num_people=self.num_people if visible else 0,
-                    person_id=("unknown" if (self.is_stranger_episode or not visible or self.num_people == 0) else "elder_01"),
+                    person_id=(self.person_id_label if (visible and self.num_people > 0) else "unknown"),
                     rel_dist_m=elder_dist if (visible and self.num_people > 0) else 5.0,
                     bearing_rad=self._wrap_angle(world_angle - self.robot_yaw) if (visible and self.num_people > 0) else 0.0,
                     face_match_conf=(
@@ -628,6 +717,10 @@ class CareSimEnv(gym.Env):
                 last_utterance_text=prev_mic.last_utterance_text,
                 utterance_sentiment=prev_mic.utterance_sentiment,
                 utterance_stamp=prev_mic.utterance_stamp,
+                ambient_noise_level=prev_mic.ambient_noise_level,
+                sudden_loud_sound=prev_mic.sudden_loud_sound,
+                sound_bearing_rad=prev_mic.sound_bearing_rad,
+                loud_sound_stamp=prev_mic.loud_sound_stamp,
             )
         )
         self.aggregator.update_emotion(
@@ -665,10 +758,26 @@ class CareSimEnv(gym.Env):
         self._push_sensor_updates(force_camera=False)
 
     def trigger_touch(self, duration_sec: float = 1.2) -> None:
-        """Simulate affectionate head/body touch on ESP32 + STM32."""
+        """Simulate affectionate head/body touch on ESP32 + STM32 (calms caution)."""
         self.manual_touch_timer = max(self.manual_touch_timer, float(duration_sec))
         self.elder_mood = min(1.0, self.elder_mood + 0.15)
+        self.caution = max(0.0, self.caution - 0.18)
         self._push_sensor_updates(force_camera=False)
+
+    def trigger_loud_sound(self, bearing_rad: float = 0.7, level: float = 0.95) -> None:
+        """Trigger a sudden loud bang/noise from `bearing_rad` for live startle testing."""
+        self.aggregator.record_loud_sound(self.sim_time, level=level, bearing_rad=bearing_rad)
+        self._push_sensor_updates(force_camera=False)
+
+    def _compute_cover_point(self) -> tuple[float, float]:
+        """Find a shelter spot behind the sofa/obstacle opposite the person/sound source."""
+        ox, oy, r = self._obstacles[0]
+        away_angle = math.atan2(oy - self.elder_y, ox - self.elder_x)
+        standoff = r + self.ROBOT_RADIUS + 0.22
+        lim = self.ROOM_HALF_EXTENT - self.ROBOT_RADIUS - 0.15
+        cx = float(np.clip(ox + standoff * math.cos(away_angle), -lim, lim))
+        cy = float(np.clip(oy + standoff * math.sin(away_angle), -lim, lim))
+        return cx, cy
 
     def move_elder_to(self, x: float, y: float) -> None:
         """Move elder inside living room bounds (used by interactive map click)."""
@@ -760,6 +869,8 @@ class CareSimEnv(gym.Env):
                 "motion_style": cmd.motion_style if cmd else "calm",
                 "speed_scale": round(cmd.speed_scale, 2) if cmd else 0.7,
                 "hesitation_pause": bool(cmd.hesitation_pause) if cmd else False,
+                "tremble_intensity": round(cmd.tremble_intensity, 2) if cmd else 0.0,
+                "startle_reaction": cmd.startle_reaction if cmd else "none",
                 "trigger_kanana": bool(cmd.trigger_kanana_proactive) if cmd else False,
                 "emergency_fall_alert": bool(cmd.emergency_fall_alert) if cmd else False,
                 "override_reason": cmd.override_reason if cmd else "",
@@ -786,6 +897,7 @@ class CareSimEnv(gym.Env):
             "head_down_comforted": self.head_down_comforted,
             "stranger_cautious_ok": (not self.stranger_rushed) and self.collisions == 0,
             "novel_env_safe_ok": self.collisions == 0 and self.novel_env_careful_steps >= max(1, self.step_count // 2),
+            "startle_responded_well": self.startle_responded_well,
             "caution": self.caution,
             "env_familiarity": self.env_familiarity,
             "collision": collision,

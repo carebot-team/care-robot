@@ -349,25 +349,57 @@ class PolicyRuntimeAdapter:
         rpi.lin_vel_mps = lin_vel
         rpi.ang_vel_rps = ang_vel
 
+    def ingest_audio_level(self, now_sec: float, level: float, bearing_rad: float = 0.0) -> None:
+        """Ingest microphone ambient RMS / sudden loud sound spike (bang/clap/shout)."""
+        self.aggregator.record_loud_sound(now_sec, level=level, bearing_rad=bearing_rad)
+
     def _update_caution_dynamics(self, now_sec: float) -> None:
-        """Update internal fear/caution axis from strangers, crowds, novel rooms & WM surprise."""
+        """Multi-factor vigilance/caution model: environment, WM surprise, stranger, low intimacy, crowd & noise."""
         cam = self.aggregator.camera
+        mic = self.aggregator.mic
         emo = self.aggregator.emotion
         emo.stamp = now_sec
+
         is_stranger = cam.person_detected and (cam.person_id == "unknown" or cam.face_match_conf < 0.45)
         novelty_drive = 0.55 * (1.0 - emo.env_familiarity) + 0.45 * emo.wm_surprise
+
         social_drive = 0.0
-        if is_stranger:
-            social_drive = 0.65 + (0.15 if cam.num_people >= 2 else 0.0)
-            if cam.face_emotion == "angry" or cam.valence < -0.3:
+        comfort_buffer = 0.0
+        if cam.person_detected:
+            # Even a recognized person with low intimacy elevates wariness; strangers start higher
+            intimacy_gap = float(np.clip(1.0 - emo.intimacy, 0.0, 1.0))
+            if is_stranger:
+                social_drive = 0.62 + 0.15 * intimacy_gap
+            elif emo.intimacy < 0.50:
+                social_drive = 0.55 * intimacy_gap
+            # Multiple unfamiliar / low-intimacy people increase pressure
+            if cam.num_people >= 2 and emo.intimacy < 0.65:
+                social_drive += 0.12 * min(3, cam.num_people - 1)
+            # Negative facial emotion or scolding utterance raises caution
+            if cam.face_emotion == "angry" or cam.valence < -0.35:
                 social_drive += 0.20
             elif cam.qwen_action in ("smile", "wave") and cam.valence > 0.2:
-                social_drive -= 0.20
-        elif cam.person_detected and cam.face_emotion == "angry":
-            social_drive = 0.45
+                social_drive -= 0.15
+            # Trusted, familiar elder nearby provides an emotional safety buffer
+            if (not is_stranger) and emo.intimacy >= 0.70 and cam.rel_dist_m <= 2.2 and cam.valence >= 0.0:
+                comfort_buffer = 0.22 * float(np.clip((emo.intimacy - 0.60) / 0.40, 0.0, 1.0))
 
-        target_caution = float(np.clip(max(novelty_drive, social_drive), 0.0, 1.0))
-        rate = 0.22 if target_caution > emo.caution else 0.06
+        utt_fresh = (now_sec - mic.utterance_stamp) <= self.aggregator.UTTERANCE_DECAY_SEC
+        if utt_fresh and mic.utterance_sentiment < -0.5:
+            social_drive += 0.12
+
+        base_caution = float(np.clip(max(novelty_drive, social_drive) - comfort_buffer, 0.0, 1.0))
+
+        # Sudden loud sound: tiny ripple when relaxed (Lv 0 orient), sharp spike when already wary (Lv 2/3)
+        loud_active = self.aggregator.is_loud_sound_active(now_sec)
+        if loud_active:
+            spike = 0.08 if base_caution < 0.22 else (0.18 + 0.22 * mic.ambient_noise_level)
+            target_caution = float(np.clip(base_caution + spike, 0.0, 1.0))
+            rate = 0.55 if target_caution > emo.caution else 0.08
+        else:
+            target_caution = base_caution
+            rate = 0.24 if target_caution > emo.caution else 0.06
+
         emo.caution = float(np.clip((1.0 - rate) * emo.caution + rate * target_caution, 0.0, 1.0))
 
     def step(self, now_sec: float) -> RobotCommand:
@@ -486,6 +518,7 @@ class CarePolicyNode(Node):  # pragma: no cover - requires ROS 2 Jazzy + care_in
         self.create_subscription(Odometry, "/odom", self._on_odom, 10)
         self.create_subscription(InteractionState, "/interaction/state", self._on_interaction, state_qos)
         self.create_subscription(Utterance, "/interaction/heard", self._on_heard, 10)
+        self.create_subscription(String, "/audio/noise_event", self._on_noise_event, 10)
 
         self.pub_emotion = self.create_publisher(EmotionState, "/emotion/state", 10)
         self.pub_expression = self.create_publisher(Expression, "/robot/expression", state_qos)
@@ -555,6 +588,18 @@ class CarePolicyNode(Node):  # pragma: no cover - requires ROS 2 Jazzy + care_in
     def _on_heard(self, msg: Any) -> None:
         self.adapter.ingest_utterance(self._now_sec(), text=msg.text)
 
+    def _on_noise_event(self, msg: Any) -> None:
+        try:
+            payload = json.loads(msg.data)
+        except json.JSONDecodeError:
+            return
+        if isinstance(payload, dict) and "level" in payload:
+            self.adapter.ingest_audio_level(
+                self._now_sec(),
+                level=float(payload.get("level", 0.0)),
+                bearing_rad=float(payload.get("bearing_rad", 0.0)),
+            )
+
     def _on_nav_result(self, msg: Any) -> None:
         self.adapter.ingest_navigation_result(self._now_sec(), result=msg.result)
 
@@ -589,6 +634,8 @@ class CarePolicyNode(Node):  # pragma: no cover - requires ROS 2 Jazzy + care_in
                 "motion_style": cmd.motion_style,
                 "speed_scale": round(cmd.speed_scale, 2),
                 "hesitation_pause": cmd.hesitation_pause,
+                "tremble_intensity": round(cmd.tremble_intensity, 2),
+                "startle_reaction": cmd.startle_reaction,
                 "caution": round(emo.caution, 3),
                 "env_familiarity": round(emo.env_familiarity, 3),
                 "wm_surprise": round(emo.wm_surprise, 3),

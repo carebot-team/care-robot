@@ -17,9 +17,9 @@ BODY_EVENT_KINDS = ("none", "lifted", "put_down", "tilted")
 INTERACTION_STATES = ("idle", "listening", "thinking", "speaking")
 EMOTION_MOODS = ("neutral", "happy", "excited", "sad", "sulky", "worried")  # Matches ROBOT_MOOD_KO
 ROBOT_ACTION_TYPES = ("greet", "check_on", "approach", "patrol", "stop")
-ROBOT_GESTURES = ("none", "nod", "shake", "wave", "flap", "droop")
+ROBOT_GESTURES = ("none", "nod", "shake", "wave", "flap", "droop", "flinch", "cover_eyes", "tremble")
 ROBOT_GAZES = ("follow", "search", "hold")
-MOTION_STYLES = ("hesitant", "cautious", "calm", "eager", "urgent")
+MOTION_STYLES = ("cowering", "startled_flee", "hesitant", "cautious", "calm", "eager", "urgent")
 ESP32_FACES = (
     "neutral",
     "happy",
@@ -40,21 +40,22 @@ ESP32_FACES = (
     "cool",
 )
 
-STATE_DIM = 49  # 43 core/Qwen/Touch/Utterance + 6 social/familiarity/surprise/caution
+STATE_DIM = 52  # 49 core/Qwen/Touch/Utterance/Social/Familiarity/Caution + 3 acoustic startle
 DEPTH_GRID_SIZE = 64
-NUM_INTENTS = 5
+NUM_INTENTS = 6  # WAIT, APPROACH, OBSERVE, GREET, CHECK_FALL, SEEK_COVER_OR_COWER
 CONT_ACTION_DIM = 5  # dist_offset, neck_yaw, neck_pitch, expressiveness, motion_speed_scale
-TOTAL_ACTION_DIM = NUM_INTENTS + CONT_ACTION_DIM  # 10
+TOTAL_ACTION_DIM = NUM_INTENTS + CONT_ACTION_DIM  # 11
 
 
 class HighLevelIntent(IntEnum):
-    """Discrete high-level care behaviors output by STORM / PPO."""
+    """Discrete high-level care & self-preservation behaviors output by STORM / PPO."""
 
     WAIT = 0
     APPROACH_FRONT = 1
     KEEP_DISTANCE_OBSERVE = 2
     INITIATE_GREETING = 3
     CHECK_FALL_AROUND = 4
+    SEEK_COVER_OR_COWER = 5
 
 
 @dataclass
@@ -120,7 +121,7 @@ class RpiBasePacket:
 
 @dataclass
 class MicInteractionPacket:
-    """Whisper + Kanana + Typecast (/interaction/state & /interaction/heard)."""
+    """Whisper + Kanana + Typecast (/interaction/state, /interaction/heard & mic RMS startle)."""
 
     stamp: float = 0.0
     interaction_state: str = "idle"  # idle, listening, thinking, speaking
@@ -130,6 +131,10 @@ class MicInteractionPacket:
     last_utterance_text: str = ""
     utterance_sentiment: float = 0.0  # -1.0 refusal/negative, 0.0 neutral, +1.0 call/positive
     utterance_stamp: float = -100.0
+    ambient_noise_level: float = 0.0  # 0.0 quiet room .. 1.0 very loud bang/clap/shout
+    sudden_loud_sound: bool = False
+    sound_bearing_rad: float = 0.0  # direction of sudden loud sound relative to robot yaw
+    loud_sound_stamp: float = -100.0
 
 
 @dataclass
@@ -186,14 +191,16 @@ class RobotCommand:
     emotion_mood: str = "neutral"  # neutral, happy, excited, sad, sulky, worried
     emotion_intensity: float = 0.5
     yielded_to_fall_response: bool = False
-    # Emotion-modulated locomotion style (feeds Nav2 speed_limit & future TD-MPC2 controller)
+    # Emotion-modulated locomotion & startle/cowering expression (Nav2 / 6-DOF servos / TD-MPC2)
     speed_scale: float = 0.7
-    motion_style: str = "calm"  # hesitant, cautious, calm, eager, urgent
+    motion_style: str = "calm"  # cowering, startled_flee, hesitant, cautious, calm, eager, urgent
     hesitation_pause: bool = False
+    tremble_intensity: float = 0.0  # 0.0 calm .. 1.0 visible fearful trembling
+    startle_reaction: str = "none"  # none, curious_orient, wary_check, startled_seek_cover, cower_cover_eyes
 
 
 def decode_raw_action(vec: np.ndarray) -> PolicyAction:
-    """Convert a 10-dim normalized policy vector [-1, 1]^10 into a structured PolicyAction."""
+    """Convert an 11-dim normalized policy vector [-1, 1]^11 into a structured PolicyAction."""
     arr = np.asarray(vec, dtype=np.float32).reshape(-1)
     if arr.shape[0] != TOTAL_ACTION_DIM:
         raise ValueError(f"Expected action vector of length {TOTAL_ACTION_DIM}, got {arr.shape[0]}")

@@ -386,7 +386,20 @@ class GazeboCareEnv(gym.Env):
         max_v = self.MAX_LIN_VEL * float(np.clip(cmd.speed_scale, 0.25, 1.0))
         max_w = self.MAX_ANG_VEL * float(np.clip(0.5 + 0.5 * cmd.speed_scale, 0.4, 1.0))
         if cmd.stop_wheels or cmd.hesitation_pause:
-            lin_x, ang_z = 0.0, 0.0
+            lin_x = 0.0
+            ang_z = (
+                float(0.28 * cmd.tremble_intensity * math.sin(self.sim_time * 18.0))
+                if (cmd.tremble_intensity >= 0.35 and not cmd.hesitation_pause)
+                else 0.0
+            )
+        elif cmd.intent == HighLevelIntent.SEEK_COVER_OR_COWER:
+            # Scurry away toward the sofa cover corner with startled weave
+            ox, oy, _ = self._obstacles[0]
+            dx, dy = (ox - 0.5) - telem.robot_x, (oy + 0.3) - telem.robot_y
+            weave = 0.35 * math.sin(self.sim_time * 7.0)
+            heading_err = self._wrap_angle(math.atan2(dy, dx) + weave - telem.robot_yaw)
+            lin_x = float(np.clip(0.6 * math.hypot(dx, dy), 0.0, max_v)) if abs(heading_err) < 0.9 else 0.0
+            ang_z = float(np.clip(1.8 * heading_err, -max_w, max_w))
         elif cmd.intent in (HighLevelIntent.APPROACH_FRONT, HighLevelIntent.CHECK_FALL_AROUND):
             dx = self.elder_x - telem.robot_x
             dy = self.elder_y - telem.robot_y

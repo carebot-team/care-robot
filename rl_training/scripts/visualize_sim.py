@@ -110,6 +110,16 @@ class SimSession:
             yaw_delta = float(np.clip((bearing - neck_yaw) * 3.0, -1.0, 1.0))
 
         caution = float(obs[47]) if obs.shape[0] > 47 else 0.0
+        loud_active = (obs[50] > 0.5) if obs.shape[0] > 50 else False
+        sound_bearing = float(obs[51] * math.pi) if obs.shape[0] > 51 else 0.0
+        if fall_prob < 0.6 and loud_active:
+            if caution >= 0.55:
+                intent = HighLevelIntent.SEEK_COVER_OR_COWER
+                yaw_delta = float(math.sin(self.env.sim_time * 5.0))
+            else:
+                intent = HighLevelIntent.KEEP_DISTANCE_OBSERVE
+                yaw_delta = float(np.clip((sound_bearing - neck_yaw) * 3.0, -1.0, 1.0))
+
         act[int(intent)] = 1.0
         act[NUM_INTENTS + 0] = 0.8 if caution >= 0.55 else dist_off
         act[NUM_INTENTS + 1] = yaw_delta

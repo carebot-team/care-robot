@@ -232,8 +232,8 @@ def test_care_sim_interactive_hooks_and_render_state() -> None:
 def test_care_interfaces_v1_qwen_kanana_and_fall_delegation(tmp_path: Path) -> None:
     from rl_training.common.schema import EMOTION_MOODS, ESP32_FACES, classify_utterance_sentiment
 
-    assert STATE_DIM == 49
-    assert TOTAL_ACTION_DIM == 10
+    assert STATE_DIM == 52
+    assert TOTAL_ACTION_DIM == 11
     assert set(EMOTION_MOODS) == {"neutral", "happy", "excited", "sad", "sulky", "worried"}
     assert classify_utterance_sentiment("모비야 고마워!") > 0
     assert classify_utterance_sentiment("좀 쉴게 조용히 해줘") < 0
@@ -339,7 +339,66 @@ def test_familiarity_stranger_wm_surprise_and_hesitant_motion(tmp_path: Path) ->
     assert cmd_wary.trigger_kanana_proactive is False
     assert "STRANGER_CAUTIOUS_HOLD" in cmd_wary.override_reason
 
-    # 2) Verify new CareSimEnv personas (stranger_visit & novel_environment)
+    # 2) Low-intimacy KNOWN person (not a stranger) still elevates caution vs trusted elder comfort buffer
+    adapter.aggregator.seed_familiar_room()
+    adapter.aggregator.emotion.wm_surprise = 0.0
+    adapter.aggregator.emotion.caution = 0.0
+    adapter.aggregator.person_memory["acquaintance_01"] = {"intimacy": 0.15, "familiarity": 0.30}
+    adapter.ingest_person_array(
+        now_sec=3.0,
+        frame_id="camera_color_optical_frame",
+        people=[{"person_id": "acquaintance_01", "id_confidence": 0.90, "x": 0.0, "y": 0.0, "z": 1.6, "face_emotion": "neutral", "valence": 0.0, "action": "none"}],
+    )
+    obs_acq, _ = adapter.aggregator.build_observation(3.0)
+    assert obs_acq[44] == 0.0  # recognized ID, not unknown stranger
+    for i in range(8):
+        adapter.step(now_sec=3.1 + i * 0.1)
+    assert adapter.aggregator.emotion.caution >= 0.35  # low intimacy still creates wariness
+
+    # 3) Same sudden loud sound produces 4 distinct reactions depending on caution level
+    shield = SafetyShield()
+    agg = StateAggregator()
+    agg.reset(now_sec=0.0)
+    agg.seed_familiar_room()
+    agg.update_rpi(RpiBasePacket(stamp=5.0, min_lidar_dist_m=1.5))
+    agg.record_loud_sound(now_sec=5.0, level=0.95, bearing_rad=0.8)
+
+    # Lv 0 (Calm): curious orient toward sound without panicking
+    agg.update_emotion(EmotionInternalState(stamp=5.1, caution=0.10, neck_yaw_rad=0.0))
+    cmd_lv0 = shield.filter(PolicyAction(intent=HighLevelIntent.WAIT), agg)
+    assert cmd_lv0.startle_reaction == "curious_orient"
+    assert cmd_lv0.motion_style == "calm"
+    assert cmd_lv0.esp32_expression == "confused"
+    assert cmd_lv0.neck_yaw_rad > 0.10  # turned toward +0.8 rad sound
+    assert cmd_lv0.intent != HighLevelIntent.SEEK_COVER_OR_COWER
+
+    # Lv 1 (Slightly wary): brief flinch + cautious check
+    agg.update_emotion(EmotionInternalState(stamp=5.1, caution=0.40, neck_yaw_rad=0.0))
+    cmd_lv1 = shield.filter(PolicyAction(intent=HighLevelIntent.WAIT), agg)
+    assert cmd_lv1.startle_reaction == "wary_check"
+    assert cmd_lv1.motion_style == "cautious"
+    assert cmd_lv1.robot_gesture == "flinch"
+
+    # Lv 2 (High vigilance): startled flinch & frantic retreat to seek cover
+    agg.update_emotion(EmotionInternalState(stamp=5.1, caution=0.68, neck_yaw_rad=0.0))
+    cmd_lv2 = shield.filter(PolicyAction(intent=HighLevelIntent.WAIT), agg)
+    assert cmd_lv2.startle_reaction == "startled_seek_cover"
+    assert cmd_lv2.motion_style == "startled_flee"
+    assert cmd_lv2.intent == HighLevelIntent.SEEK_COVER_OR_COWER
+    assert cmd_lv2.stop_wheels is False
+    assert cmd_lv2.robot_gaze == "search"
+
+    # Lv 3 (Extreme fear): cower in place, cover eyes & tremble visibly
+    agg.update_emotion(EmotionInternalState(stamp=5.1, caution=0.90, neck_yaw_rad=0.0))
+    cmd_lv3 = shield.filter(PolicyAction(intent=HighLevelIntent.WAIT), agg)
+    assert cmd_lv3.startle_reaction == "cower_cover_eyes"
+    assert cmd_lv3.motion_style == "cowering"
+    assert cmd_lv3.stop_wheels is True
+    assert cmd_lv3.robot_gesture in ("cover_eyes", "tremble")
+    assert cmd_lv3.tremble_intensity >= 0.60
+    assert cmd_lv3.esp32_expression == "cry"
+
+    # 4) Verify new CareSimEnv personas (stranger_visit, novel_environment, loud_noise_startle)
     for persona in ("stranger_visit", "novel_environment"):
         env = CareSimEnv(use_depth_cnn=False, max_steps=20)
         obs_p, info_p = env.reset(seed=21, options={"persona": persona})
@@ -349,7 +408,22 @@ def test_familiarity_stranger_wm_surprise_and_hesitant_motion(tmp_path: Path) ->
         _, _, _, _, info_step = env.step(np.zeros((TOTAL_ACTION_DIM,), dtype=np.float32))
         assert "stranger_cautious_ok" in info_step and "novel_env_safe_ok" in info_step
         snap = env.get_render_state()
-        assert snap["command"]["motion_style"] in ("hesitant", "cautious", "calm", "eager", "urgent")
+        assert snap["command"]["motion_style"] in (
+            "cowering", "startled_flee", "hesitant", "cautious", "calm", "eager", "urgent"
+        )
+
+    for high_caut in (False, True):
+        env_s = CareSimEnv(use_depth_cnn=False, max_steps=30)
+        env_s.reset(seed=33, options={"persona": "loud_noise_startle", "high_caution": high_caut})
+        env_s.trigger_loud_sound(bearing_rad=0.6, level=0.95)
+        obs_s, _, _, _, info_s = env_s.step(np.zeros((TOTAL_ACTION_DIM,), dtype=np.float32))
+        assert obs_s[50] == 1.0  # sudden_loud_sound active
+        assert "startle_responded_well" in info_s
+        snap_s = env_s.get_render_state()
+        if high_caut:
+            assert snap_s["command"]["startle_reaction"] in ("startled_seek_cover", "cower_cover_eyes")
+        else:
+            assert snap_s["command"]["startle_reaction"] == "curious_orient"
 
 
 def test_visualizer_session_and_gif_export(tmp_path: Path) -> None:

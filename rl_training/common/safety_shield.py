@@ -89,18 +89,98 @@ class SafetyShield:
         # Derive internal EmotionState (mood, intensity) & rich 17-face ESP32 expression
         mood, intensity, face, gesture, gaze = self._map_rich_expression(action, agg)
 
-        # Emotion-modulated locomotion style (hesitant/cautious when scared or in novel room)
+        # 4-level vigilance/caution & acoustic startle behavioral spectrum
+        now_t = max(emo.stamp, mic.stamp)
         caution = float(np.clip(emo.caution, 0.0, 1.0))
         is_stranger = cam.person_detected and (cam.person_id == "unknown" or cam.face_match_conf < 0.45)
+        low_intimacy_person = cam.person_detected and (emo.intimacy < 0.35)
+        loud_active = agg.is_loud_sound_active(now_t)
+        loud_age = max(0.0, now_t - mic.loud_sound_stamp) if loud_active else 99.0
+
         speed_scale = float(np.clip(action.motion_speed_scale, 0.25, 1.0))
         motion_style = "calm"
         hesitation_pause = False
+        tremble_intensity = 0.0
+        startle_reaction = "none"
 
-        if caution >= 0.60:
+        if loud_active:
+            if caution < 0.28:
+                # Lv 0 (Calm): casually orient head toward sound direction without panicking
+                startle_reaction = "curious_orient"
+                motion_style = "calm"
+                face, gesture, gaze = "confused", "nod", "hold"
+                sound_step = float(
+                    np.clip(mic.sound_bearing_rad - emo.neck_yaw_rad, -self.NECK_MAX_SLEW_RAD, self.NECK_MAX_SLEW_RAD)
+                )
+                desired_yaw = emo.neck_yaw_rad + sound_step
+            elif caution < 0.55:
+                # Lv 1 (Slightly Wary): brief flinch + check sound direction while stepping cautiously
+                startle_reaction = "wary_check"
+                motion_style = "cautious"
+                speed_scale = min(speed_scale, 0.50)
+                target_dist_m = max(target_dist_m, 1.55)
+                mood, intensity = "worried", max(intensity, 0.55)
+                face = "surprised" if loud_age < 0.7 else "confused"
+                gesture = "flinch" if loud_age < 0.7 else "droop"
+                gaze = "search"
+                sound_step = float(
+                    np.clip(mic.sound_bearing_rad - emo.neck_yaw_rad, -self.NECK_MAX_SLEW_RAD, self.NECK_MAX_SLEW_RAD)
+                )
+                desired_yaw = emo.neck_yaw_rad + sound_step
+            elif caution < 0.80:
+                # Lv 2 (High Caution): startled flinch + frantic scatter to seek cover (sofa/wall)
+                startle_reaction = "startled_seek_cover"
+                motion_style = "startled_flee"
+                intent = HighLevelIntent.SEEK_COVER_OR_COWER
+                stop_wheels = False
+                trigger_kanana = False
+                speed_scale = 0.75
+                target_dist_m = max(target_dist_m, 2.0)
+                tremble_intensity = float(np.clip(0.35 + 0.45 * (caution - 0.55), 0.35, 0.65))
+                mood, intensity = "worried", float(np.clip(max(caution, 0.80), 0.75, 1.0))
+                face = "surprised" if loud_age < 0.6 else "worried"
+                gesture = "flinch" if loud_age < 0.8 else "droop"
+                gaze = "search"
+                scan_target = 0.75 * math.sin(now_t * 5.0)
+                desired_yaw = emo.neck_yaw_rad + float(
+                    np.clip(scan_target - emo.neck_yaw_rad, -self.NECK_MAX_SLEW_RAD, self.NECK_MAX_SLEW_RAD)
+                )
+                overrides.append("LOUD_SOUND_SEEK_COVER")
+            else:
+                # Lv 3 (Extreme Fear): cower in place, cover eyes with both arms & visibly tremble
+                startle_reaction = "cower_cover_eyes"
+                motion_style = "cowering"
+                intent = HighLevelIntent.SEEK_COVER_OR_COWER
+                stop_wheels = True
+                trigger_kanana = False
+                speed_scale = 0.25
+                tremble_intensity = float(np.clip((caution - 0.60) / 0.40, 0.60, 1.0))
+                mood, intensity = "worried", 1.0
+                face = "cry" if caution >= 0.88 else "worried"
+                gesture = "cover_eyes" if (int(round(now_t * 10.0)) % 20) < 12 else "tremble"
+                gaze = "hold"
+                desired_pitch = emo.neck_pitch_rad + float(
+                    np.clip(-0.35 - emo.neck_pitch_rad, -self.NECK_MAX_SLEW_RAD, self.NECK_MAX_SLEW_RAD)
+                )
+                overrides.append("EXTREME_FEAR_COWER")
+        elif caution >= 0.82 or (intent == HighLevelIntent.SEEK_COVER_OR_COWER and caution >= 0.70):
+            # Extreme ambient fear even without a bang: cower / cover eyes & tremble
+            motion_style = "cowering"
+            stop_wheels = caution >= 0.82
+            trigger_kanana = False
+            speed_scale = min(speed_scale, 0.30)
+            target_dist_m = max(target_dist_m, 1.95)
+            tremble_intensity = float(np.clip((caution - 0.60) / 0.40, 0.40, 0.90))
+            mood, intensity = "worried", float(np.clip(caution, 0.80, 1.0))
+            face = "cry" if caution >= 0.90 else "worried"
+            gesture = "cover_eyes" if (int(round(now_t * 10.0)) % 20) < 12 else "tremble"
+            gaze = "search"
+        elif caution >= 0.55:
+            # Lv 2 ambient vigilance: hesitant tiptoeing, micro-pauses, wide buffer & wary glancing
             motion_style = "hesitant"
             speed_scale = min(speed_scale, float(np.clip(0.55 - 0.30 * caution, 0.25, 0.45)))
             target_dist_m = max(target_dist_m, 1.75)
-            # Periodic hesitant micro-pause (0.5s every 1.5s) while glancing around warily
+            tremble_intensity = float(np.clip((caution - 0.55) * 0.75, 0.0, 0.28))
             hesitation_pause = (int(round(emo.stamp * 10.0)) % 15) >= 10
             if hesitation_pause:
                 stop_wheels = True
@@ -109,9 +189,10 @@ class SafetyShield:
                 np.clip(scan_target - emo.neck_yaw_rad, -self.NECK_MAX_SLEW_RAD, self.NECK_MAX_SLEW_RAD)
             )
             desired_yaw = 0.35 * desired_yaw + 0.65 * (emo.neck_yaw_rad + scan_step)
-        elif caution >= 0.35:
+        elif caution >= 0.28:
+            # Lv 1 mild wariness (e.g., low-intimacy acquaintance or mildly unfamiliar corner)
             motion_style = "cautious"
-            speed_scale = min(speed_scale, 0.62)
+            speed_scale = min(speed_scale, 0.65)
             target_dist_m = max(target_dist_m, 1.45)
         elif mood == "excited" or (speed_scale >= 0.80 and caution < 0.25):
             motion_style = "eager"
@@ -126,6 +207,8 @@ class SafetyShield:
         if is_body_hazard:
             stop_wheels = True
             hesitation_pause = False
+            tremble_intensity = 0.0
+            startle_reaction = "none"
             servo_torque_enable = False
             trigger_kanana = False
             intent = HighLevelIntent.WAIT
@@ -134,13 +217,15 @@ class SafetyShield:
             motion_style, speed_scale = "calm", 0.25
             overrides.append("STM32_LIFT_OR_TILT")
 
-        # Priority 1: Camera YOLO Fall detection
+        # Priority 1: Camera YOLO Fall detection (care duty overrides fear/startle)
         elif (
             cam.fall_level in ("suspect", "confirmed")
             or cam.fall_prob >= self.FALL_PROB_THRESH
             or cam.fall_hold_sec >= self.FALL_HOLD_THRESH_SEC
         ):
             hesitation_pause = False
+            tremble_intensity = 0.0
+            startle_reaction = "none"
             motion_style = "urgent"
             speed_scale = max(float(np.clip(action.motion_speed_scale, 0.25, 1.0)), 0.90)
             if self.delegate_confirmed_fall and cam.fall_level == "confirmed":
@@ -177,7 +262,7 @@ class SafetyShield:
                 intent = HighLevelIntent.KEEP_DISTANCE_OBSERVE
             overrides.append("RPI_LIDAR_MIN_DIST")
 
-        # Priority 3: Mic / Kanana speaking, listening, thinking lock, cooldown, sleepy, or wary stranger
+        # Priority 3: Mic / Kanana speaking, listening, thinking lock, cooldown, sleepy, or wary person
         mic_busy = (
             mic.is_speaking
             or mic.is_listening
@@ -187,7 +272,7 @@ class SafetyShield:
             trigger_kanana = False
             intent = HighLevelIntent.WAIT
             overrides.append("ELDER_SLEEPY_QUIET")
-        elif trigger_kanana and is_stranger and caution >= 0.65 and cam.qwen_action not in ("wave", "smile"):
+        elif trigger_kanana and (is_stranger or low_intimacy_person) and caution >= 0.60 and cam.qwen_action not in ("wave", "smile"):
             trigger_kanana = False
             intent = HighLevelIntent.KEEP_DISTANCE_OBSERVE
             overrides.append("STRANGER_CAUTIOUS_HOLD")
@@ -230,6 +315,8 @@ class SafetyShield:
             speed_scale=speed_scale,
             motion_style=motion_style,
             hesitation_pause=hesitation_pause,
+            tremble_intensity=tremble_intensity,
+            startle_reaction=startle_reaction,
         )
 
     def _map_rich_expression(
@@ -332,6 +419,8 @@ class SafetyShield:
             return "stop" if stop_wheels else "approach"
         if intent == HighLevelIntent.KEEP_DISTANCE_OBSERVE:
             return "patrol" if (not person_detected and not stop_wheels) else "stop"
+        if intent == HighLevelIntent.SEEK_COVER_OR_COWER:
+            return "stop" if stop_wheels else "patrol"
         return "stop"
 
     @staticmethod

@@ -17,14 +17,14 @@
 ```text
 [D435 카메라 / YOLO] ──┐
 [STM32 몸통터치/IMU] ──┼─▶ StateAggregator (10 Hz 비동기 화이트보드)
-[ESP32 머리터치]     ──┤    · 49차원 정규화 상태벡터 (Qwen 9종·주변인원·낯선사람·공간친숙도·WM놀람도·경계심)
+[ESP32 머리터치]     ──┤    · 52차원 정규화 상태벡터 (Qwen 9종·인원·친밀도·공간친숙도·WM놀람도·경계심·돌발소음)
 [RPi 터틀봇 / LiDAR] ──┤    · 64x64 로컬 깊이/점유 격자 (멀티모달 옵션)
 [마이크 / 카나나 상태] ─┘
                                 │
                                 ▼
              ★ 월드모델(STORM / TD-MPC2) + 강화학습(Actor-Critic) ★
-              · STORM: 과거 기억 요약 + 실시간 예측 놀람도(KL Surprise) + 10D 행동(속도배율 포함)
-              · TD-MPC2: 감정·경계 스타일과 충돌비용을 반영한 연속 주행·서보 계획 (Safe-MPPI)
+              · STORM: 과거 기억 + 실시간 예측 놀람도(KL Surprise) + 11D 행동(은신/웅크리기·속도배율 포함)
+              · TD-MPC2: 4단계 경계·감정 스타일(`hesitant`/`startled_flee`/`cowering`)과 안전비용 반영 연속 제어
                                 │
                                 ▼
              🛡️ SafetyShield (100% 고정 우선순위 안전 브레이크 + ESP32 17종 표정 매퍼)
@@ -53,13 +53,13 @@ rl_training/
 ├─ MODEL_SPEC.md                # 모델 사양 및 ROS 2 / STM32 / ESP32 / RPi / Mic 통합 계약서
 ├─ pyproject.toml               # Python 패키지 의존성 정의
 ├─ configs/
-│  ├─ dev_1660.yaml             # 로컬 개발/스모크용 (GTX 1660 6GB, FP16, 49D 벡터)
+│  ├─ dev_1660.yaml             # 로컬 개발/스모크용 (GTX 1660 6GB, FP16, 52D 벡터)
 │  ├─ train_4060.yaml           # 중급 본학습용 (RTX 4060 8GB, BF16, 64x64 Depth CNN, batch 16)
 │  └─ train_4070s.yaml          # 주력 고속 본학습용 (RTX 4070 Super 12GB, BF16, Depth CNN, batch 32)
 ├─ common/
-│  ├─ schema.py                 # 보드/센서별 패킷 스키마 및 49D 관측 / 10D 행동(속도배율) 규격
-│  ├─ state_aggregator.py       # 비동기 화이트보드 + 사람별 친밀도 메모리 + 공간 친숙도 맵
-│  └─ safety_shield.py          # 0~4순위 안전 브레이크 + 경계심 기반 쭈뼛쭈뼛(`hesitant`) 이동 변조
+│  ├─ schema.py                 # 보드/센서별 패킷 스키마 및 52D 관측 / 11D 행동 · 9종 몸짓 규격
+│  ├─ state_aggregator.py       # 비동기 화이트보드 + 사람별 친밀도 메모리 + 공간 친숙도 + 돌발소음 감지
+│  └─ safety_shield.py          # 0~4순위 안전 브레이크 + 4단계 경계·돌발반응(소리확인/쭈뼛/대피/눈가리고떨기)
 ├─ envs/
 │  ├─ care_sim_env.py           # 초고속 2D 가상 거실 Gymnasium 환경 (인터랙티브 이벤트 지원)
 │  └─ gazebo_care_env.py        # 3D Gazebo Harmonic + ROS 2 Jazzy 연동 Gymnasium 환경
@@ -80,7 +80,7 @@ rl_training/
 ├─ scripts/
 │  ├─ check_env.py              # GPU CUDA (FP32/FP16) 및 ONNX 런타임 점검
 │  ├─ visualize_sim.py          # 실시간 2D 시뮬레이터 뷰어 (웹 브라우저 / Tkinter / GIF)
-│  ├─ eval_storm.py             # 7대 돌봄·경계 시나리오(낙상·졸음·손짓·위로·낯선사람·낯선환경·일반) 성적표 평가
+│  ├─ eval_storm.py             # 8대 돌봄·경계·돌발반응 시나리오 성적표 평가 (Random 대비)
 │  ├─ train_gazebo_demo.py      # 3D Gazebo 실시간 STORM 학습 데모
 │  └─ setup_wsl_ros2_gazebo.sh  # Ubuntu 24.04 (WSL2) ROS 2 Jazzy + Gazebo + 통합 venv 설치
 └─ tests/
@@ -119,7 +119,7 @@ rl_training\.venv\Scripts\python.exe rl_training\scripts\visualize_sim.py --mode
 |---|---|---|---|
 | **설정 파일** | `configs/dev_1660.yaml` | `configs/train_4060.yaml` | `configs/train_4070s.yaml` |
 | **자동 정밀도** | `float16` (`sm_75` 자동 폴백) | **`bfloat16` 네이티브 (`sm_89`)** | **`bfloat16` 네이티브 (`sm_89`), batch 32** |
-| **관측 / 크기** | 49차원 벡터, `d_model=256`, `16x16` | 49차원 + **`64x64` Depth CNN**, `d_model=512`, `32x32` | 49차원 + **`64x64` Depth CNN**, `d_model=512`, `32x32` |
+| **관측 / 크기** | 52차원 벡터, `d_model=256`, `16x16` | 52차원 + **`64x64` Depth CNN**, `d_model=512`, `32x32` | 52차원 + **`64x64` Depth CNN**, `d_model=512`, `32x32` |
 
 ```powershell
 # 1) RTX 4070 Super(또는 4060) STORM 풀학습 + 주기적 평가(*_best.pt 자동 저장) + ONNX 자동 추출
@@ -127,7 +127,7 @@ rl_training\.venv\Scripts\python.exe rl_training\algorithms\train_storm.py `
   --config rl_training\configs\train_4070s.yaml --total-steps 200000 --eval-every 10000 --auto-export-onnx `
   --log-dir rl_training\runs\storm_4070s --save-path rl_training\checkpoints\storm_4070s.pt
 
-# 2) 학습 결과 7대 돌봄·경계 시나리오 성적표 확인 (Random 대비 비교)
+# 2) 학습 결과 8대 돌봄·경계·돌발반응 시나리오 성적표 확인 (Random 대비 비교)
 rl_training\.venv\Scripts\python.exe rl_training\scripts\eval_storm.py `
   --checkpoint rl_training\checkpoints\storm_4070s_best.pt --episodes-per-persona 5
 
@@ -166,7 +166,7 @@ rl_training\.venv\Scripts\python.exe -m pytest rl_training\tests -v
 
 ## 6. 팀 협업 연동 현황 및 후속 권고 사항 (Qwen · Kanana · `care_interfaces`)
 
-PR `#9`(`a0abd78`)에서 핵심 연동 2건이 이미 `main`에 반영되었으며, 우리 `rl_training/` 코드(`STATE_DIM=49`, `TOTAL_ACTION_DIM=10`, `EMOTION_MOODS` 6종, `/perception/scene_context`·`/odom` 구독, 실시간 WM 놀람도 + 경계 이동)도 최신 `main`과 100% 정렬을 마쳤습니다.
+PR `#9`(`a0abd78`)에서 핵심 연동 2건이 이미 `main`에 반영되었으며, 우리 `rl_training/` 코드(`STATE_DIM=52`, `TOTAL_ACTION_DIM=11`, `EMOTION_MOODS` 6종, `ROBOT_GESTURES` 9종, `/perception/scene_context`·`/odom`·`/audio/noise_event` 구독, 4단계 경계·돌발소음 반응)도 최신 `main`과 100% 정렬을 마쳤습니다.
 
 ### ✅ 반영 완료 (PR `#9` → 양측 정렬 완료)
 1. **Kanana 말투에 `/emotion/state` 반영 완료**: `conversation.py`가 `/emotion/state`(6종: `neutral`, `happy`, `excited`, `sad`, `sulky`, `worried`)를 구독해 Kanana `[참고]`에 반영합니다. 우리 `care_policy_node.py`도 6종 `mood`를 1 Hz로 발행해 3초 신선도 조건을 만족합니다. *(STORM이 선제 발화를 지휘할 때는 `conversation.py`를 `proactive:=false`로 실행)*

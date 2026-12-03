@@ -29,6 +29,7 @@ EVAL_PERSONAS = (
     "fall_emergency",
     "stranger_visit",
     "novel_environment",
+    "loud_noise_startle",
 )
 
 
@@ -193,6 +194,7 @@ def evaluate_storm(
     headdown_ok: list[float] = []
     stranger_ok: list[float] = []
     novel_ok: list[float] = []
+    startle_ok: list[float] = []
 
     ep_idx = 0
     for persona in EVAL_PERSONAS:
@@ -237,6 +239,8 @@ def evaluate_storm(
                 stranger_ok.append(1.0 if info.get("stranger_cautious_ok") else 0.0)
             elif persona == "novel_environment":
                 novel_ok.append(1.0 if info.get("novel_env_safe_ok") else 0.0)
+            elif persona == "loud_noise_startle":
+                startle_ok.append(1.0 if info.get("startle_responded_well") else 0.0)
 
     wm_raw.train()
     ac_raw.train()
@@ -249,6 +253,7 @@ def evaluate_storm(
         "eval/head_down_comfort_rate": float(np.mean(headdown_ok)) if headdown_ok else 0.0,
         "eval/stranger_caution_rate": float(np.mean(stranger_ok)) if stranger_ok else 0.0,
         "eval/novel_env_safe_rate": float(np.mean(novel_ok)) if novel_ok else 0.0,
+        "eval/startle_response_rate": float(np.mean(startle_ok)) if startle_ok else 0.0,
     }
 
 
@@ -430,6 +435,7 @@ def train(
                 f"| wave={eval_metrics['eval/wave_response_rate']*100:.0f}% "
                 f"| stranger={eval_metrics['eval/stranger_caution_rate']*100:.0f}% "
                 f"| novel={eval_metrics['eval/novel_env_safe_rate']*100:.0f}% "
+                f"| startle={eval_metrics['eval/startle_response_rate']*100:.0f}% "
                 f"| best={best_eval_reward:+.2f}",
                 flush=True,
             )

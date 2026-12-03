@@ -1,4 +1,4 @@
-"""Non-blocking Fixed-Tick Whiteboard state aggregator (49D care_interfaces v1 aligned)."""
+"""Non-blocking Fixed-Tick Whiteboard state aggregator (52D care_interfaces v1 aligned)."""
 
 from __future__ import annotations
 
@@ -29,6 +29,7 @@ class StateAggregator:
     """
 
     UTTERANCE_DECAY_SEC = 15.0
+    LOUD_SOUND_DECAY_SEC = 3.0
     SPATIAL_CELL_M = 0.50
 
     def __init__(self) -> None:
@@ -108,6 +109,21 @@ class StateAggregator:
         self.emotion.wm_surprise = float(np.clip((1.0 - alpha) * self.emotion.wm_surprise + alpha * clipped, 0.0, 1.0))
         return self.emotion.wm_surprise
 
+    def record_loud_sound(self, now_sec: float, level: float = 0.90, bearing_rad: float = 0.0) -> None:
+        """Record a sudden loud acoustic event (bang/clap/shout) from microphone RMS."""
+        self.mic.stamp = now_sec
+        self.mic.ambient_noise_level = float(np.clip(level, 0.0, 1.0))
+        if level >= 0.65:
+            self.mic.sudden_loud_sound = True
+            self.mic.sound_bearing_rad = float(bearing_rad)
+            self.mic.loud_sound_stamp = now_sec
+
+    def is_loud_sound_active(self, now_sec: float) -> bool:
+        """True while inside the post-bang startle/orient window (default 3.0s)."""
+        return bool(
+            self.mic.sudden_loud_sound and 0.0 <= (now_sec - self.mic.loud_sound_stamp) <= self.LOUD_SOUND_DECAY_SEC
+        )
+
     def update_camera(self, pkt: CameraPerceptionPacket) -> None:
         grid = np.asarray(pkt.depth_grid, dtype=np.float32)
         if grid.shape == (DEPTH_GRID_SIZE, DEPTH_GRID_SIZE):
@@ -146,7 +162,7 @@ class StateAggregator:
         self.emotion = pkt
 
     def build_observation(self, now_sec: float) -> tuple[np.ndarray, np.ndarray]:
-        """Snapshot the whiteboard at `now_sec` into (state_vec[49], depth_grid[1,64,64])."""
+        """Snapshot the whiteboard at `now_sec` into (state_vec[52], depth_grid[1,64,64])."""
         cam_age = max(0.0, now_sec - self.camera.stamp) if self._has_camera else 10.0
         cam_age_norm = float(np.clip(cam_age / 10.0, 0.0, 1.0))
 
@@ -197,6 +213,15 @@ class StateAggregator:
                 and (self.camera.person_id == "unknown" or self.camera.face_match_conf < 0.45)
             )
             else 0.0
+        )
+
+        # Acoustic startle context (loud sound active window + direction)
+        loud_active = self.is_loud_sound_active(now_sec)
+        noise_level = float(np.clip(self.mic.ambient_noise_level, 0.0, 1.0)) if loud_active else float(
+            np.clip(self.mic.ambient_noise_level * 0.25, 0.0, 1.0)
+        )
+        sound_bearing_norm = (
+            float(np.clip(self.mic.sound_bearing_rad / math.pi, -1.0, 1.0)) if loud_active else 0.0
         )
 
         obs = np.array(
@@ -251,6 +276,10 @@ class StateAggregator:
                 float(np.clip(self.emotion.wm_surprise, 0.0, 1.0)),
                 float(np.clip(self.emotion.caution, 0.0, 1.0)),
                 float(np.clip(self.emotion.person_familiarity, 0.0, 1.0)),
+                # [49..51] Acoustic startle (ambient noise, sudden loud sound active, sound direction)
+                noise_level,
+                1.0 if loud_active else 0.0,
+                sound_bearing_norm,
             ],
             dtype=np.float32,
         )

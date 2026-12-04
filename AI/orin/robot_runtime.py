@@ -1488,6 +1488,15 @@ def refusal_answer(user_text, history):
     return None
 
 
+# "음, 좀 그래"처럼 뜻을 알 수 없는 짧은 말: 8B가 아픈 것으로 넘겨짚어서 코드가 되물음
+VAGUE_ONLY = re.compile(r"\s*(?:(?:음+|어+|글쎄|그냥|뭐)[\s,.…~]*)*좀\s*(?:그래|그러네|그렇네|그렇다)요?[\s.…~]*")
+VAGUE_REPLY = "뭐가 좀 그러신지 말씀해 주실 수 있나요?"
+
+
+def vague_answer(user_text):
+    return VAGUE_REPLY if user_text and VAGUE_ONLY.fullmatch(user_text) else None
+
+
 def fallback_for(kind, user_text, fallback):
     """8B 대답이 비었거나 서버가 안 될 때: 거절·질문이면 그에 맞는 문장, 아니면 원래 고정 문장"""
     if kind == "reply" and is_refusal(user_text):
@@ -1562,7 +1571,8 @@ def slm_line(kind, st, user_text, history, fallback):
                       if USE_MEMORY and user_id else None)   # "아들 이름 뭐였지?" 등
                   or medicine_answer(user_text, user_id=user_id)
                   or time_answer(user_text) or weather_answer(user_text)    # 응급·기억·약·시각·날씨는 코드가 바로 대답
-                  or refusal_answer(user_text, history))                    # 세게·연속 거절이면 더 권하지 않기
+                  or refusal_answer(user_text, history)                     # 세게·연속 거절이면 더 권하지 않기
+                  or vague_answer(user_text))
         if direct:
             return direct
     system = SLM_SYSTEM_FT if SLM_FINETUNED else SLM_SYSTEM

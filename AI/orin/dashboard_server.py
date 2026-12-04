@@ -79,6 +79,7 @@ class DashboardState:
             "mic_status": "준비 중",
             "user_text": "",
             "ai_text": "",
+            "fall_status": "",
             "conversation_enabled": True,
             "admin_available": bool(self.admin_pin or self.admin_pin_hash),
             "registration": {"active": False, "progress": 0, "total": 0, "message": ""},
@@ -195,6 +196,10 @@ class DashboardState:
             pose.update(values)
             self.data["pose"] = pose
             self.data["updated_at"] = time.time()
+
+    def update_fall_status(self, status):
+        with self.lock:
+            self.data["fall_status"] = status
 
     def update_dialogue(self, user_text=None, ai_text=None):
         with self.lock:

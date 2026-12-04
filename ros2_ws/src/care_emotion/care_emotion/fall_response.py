@@ -1,7 +1,7 @@
 """Coordinate one fall response at a time using the shared topics.
 
 check_reply=True(실물): "괜찮으세요?" 다음 /interaction/heard를 보고 판단한다.
-  괜찮아요 → 표정·LED 되돌림 / 도와주세요·무응답 → 걱정 표정 유지 + [모의] 가족 알림 (실제 발송 없음)
+  답변 판정 및 재질문을 관리하고 그 결과를 대화 노드에 보낸다.
 check_reply=False(Gazebo): 말하기가 끝나면 바로 되돌림 (대답은 fall_check_in의 모의 응답이 처리)
 """
 
@@ -39,6 +39,7 @@ class FallResponse(Node):
         self.blocked_person = ""
         self.blocked_until = 0
         self.phase_deadline = None
+        self.retried = False
         self.create_subscription(Utterance, "/interaction/heard", self.on_heard, 10)
         self.create_timer(0.5, self.check_timeout, clock=Clock(clock_type=ClockType.STEADY_TIME))
         self.publish_expression("neutral", Expression.GAZE_HOLD)
@@ -95,16 +96,22 @@ class FallResponse(Node):
         self.phase_deadline = time.monotonic() + timeout
 
     def request_check_on(self):
-        action = RobotAction()
-        action.header.stamp = self.get_clock().now().to_msg()
-        action.type = RobotAction.CHECK_ON
-        action.action_id = self.action_id
-        action.target_person_id = self.person_id
         self.set_phase("check_requested", 20.0)
-        self.actions.publish(action)
+        self.publish_action(RobotAction.CHECK_ON)
         self.get_logger().info("안부 묻기 요청")
 
+    def publish_action(self, action_type):
+        action = RobotAction()
+        action.header.stamp = self.get_clock().now().to_msg()
+        action.type = action_type
+        action.action_id = self.action_id
+        action.target_person_id = self.person_id
+        self.actions.publish(action)
+
     def on_interaction(self, status):
+        check_reply = self.get_parameter("check_reply").value
+        if check_reply and status.action_id != self.action_id:
+            return
         if (
             self.phase == "check_requested"
             and status.state == InteractionState.SPEAKING
@@ -112,23 +119,29 @@ class FallResponse(Node):
         ):
             self.set_phase("speaking", 20.0)
         elif self.phase == "speaking" and status.state != InteractionState.SPEAKING:
-            if not self.get_parameter("check_reply").value:
+            if not check_reply:
                 self.finish()
                 return
-            # 대화 노드는 말한 뒤 바로 듣기(listening)로 넘어간다 → 대답을 기다린다
+            if status.state != InteractionState.LISTENING:
+                return
             timeout = float(self.get_parameter("reply_timeout_s").value)
             self.set_phase("awaiting_reply", timeout)
             self.get_logger().info(f"대답 기다림 · 최대 {timeout:.0f}초")
 
     def on_heard(self, utterance):
-        if self.phase != "awaiting_reply":
+        if self.phase != "awaiting_reply" or utterance.action_id != self.action_id:
+            return
+        if time.monotonic() >= self.phase_deadline:
+            self.check_timeout()
             return
         verdict = classify(utterance.text)
         if verdict == "ok":
             self.get_logger().info(f"[대답] 괜찮음 · 가족 알림 없음 · \"{utterance.text}\"")
+            self.publish_action(RobotAction.FALL_OK)
             self.finish()
-        elif verdict == "help":
+        elif verdict in ("help", "urgent"):
             self.get_logger().warning(f"[모의] 가족 알림 발생 · 도움 요청 · \"{utterance.text}\"")
+            self.publish_action(RobotAction.FALL_URGENT if verdict == "urgent" else RobotAction.FALL_HELP)
             self.finish(keep_alert=True)
         else:
             self.get_logger().info(f"[대답] 판단 못 함, 계속 기다림 · \"{utterance.text}\"")
@@ -136,13 +149,19 @@ class FallResponse(Node):
     def check_timeout(self):
         if self.phase_deadline is None or time.monotonic() < self.phase_deadline:
             return
+        if self.phase == "awaiting_reply" and not self.retried:
+            self.retried = True
+            self.request_check_on()
+            return
         if self.phase == "approaching":
             action = RobotAction()
             action.header.stamp = self.get_clock().now().to_msg()
             action.type = RobotAction.STOP
             action.action_id = self.action_id
             self.actions.publish(action)
-        reason = "대상자 무응답" if self.phase == "awaiting_reply" else f"{self.phase} 시간 초과"
+        if self.get_parameter("check_reply").value:
+            self.publish_action(RobotAction.FALL_NO_RESPONSE)
+        reason = "응답 없음 · 사람 확인 필요" if self.phase == "awaiting_reply" else f"{self.phase} 시간 초과"
         self.get_logger().warning(f"[모의] 가족 알림 발생 · {reason}")
         self.finish(keep_alert=True)
 
@@ -151,6 +170,7 @@ class FallResponse(Node):
         self.blocked_until = self.get_clock().now().nanoseconds + 15_000_000_000
         self.phase = "idle"
         self.phase_deadline = None
+        self.retried = False
         self.action_id = 0
         self.person_id = ""
         if not keep_alert:

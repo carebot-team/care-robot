@@ -4,4 +4,3 @@
 std_msgs/Header header
 string person_id                # 말한 사람. 모르면 "unknown"
 string text                     # 인식된 문장
-uint32 action_id                # 낙상 확인 요청 번호. 일반 대화는 0

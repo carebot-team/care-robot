@@ -124,10 +124,10 @@ care-robot/
 | `BodyEvent` | `kind` | lifted, put_down, tilted |
 | `EmotionState` | `mood`, `intensity`, `person_id`, `intimacy` | mood 처음 값: neutral, happy, sulky, worried |
 | `Expression` | `face`, `gesture`, `gaze`, `target_person_id` | face: `face_ui.h` 표정 이름 소문자 / gesture: none, nod, shake, wave, flap, droop / gaze: follow, search, hold |
-| `RobotAction` | `action_id`, `type`, `target_person_id`, `target_point` | type: greet, check_on, fall_ok, fall_help, fall_urgent, fall_no_response, approach, patrol, stop |
+| `RobotAction` | `action_id`, `type`, `target_person_id`, `target_point` | type: greet, check_on, approach, patrol, stop |
 | `NavigationResult` | `action_id`, `result`, `message` | result: succeeded, failed, canceled |
-| `InteractionState` | `state`, `person_id`, `action_id` | idle, listening, thinking, speaking |
-| `Utterance` | `person_id`, `text`, `action_id` | |
+| `InteractionState` | `state`, `person_id` | idle, listening, thinking, speaking |
+| `Utterance` | `person_id`, `text` | |
 
 ### 4.3.1 액션
 

@@ -38,12 +38,6 @@ from care_interaction.people_state import PeopleState, person_dict
 from care_perception.people_utils import SCENE_ACTIONS, SCENE_EVENT_MAX_CHARS
 
 
-FALL_RESULTS = {
-    RobotAction.FALL_OK: "다행이에요. 불편한 곳이 생기면 바로 말씀해 주세요.",
-    RobotAction.FALL_HELP: "가까운 분에게 도움을 요청해 주세요.",
-    RobotAction.FALL_URGENT: None,  # 기존 런타임의 119 안내를 사용
-    RobotAction.FALL_NO_RESPONSE: None,
-}
 EMOTION_MAX_AGE_S = 3.0
 
 
@@ -53,7 +47,7 @@ class Conversation(Node):
         self.declare_parameter("runtime_dir", str(Path.home() / "brain"))   # robot_runtime.py가 있는 폴더
         self.declare_parameter("python_site_packages", "")
         self.declare_parameter("whisper_model", "small")
-        self.declare_parameter("check_on_text", "괜찮으세요? 다치거나 아픈 곳이 있나요?")
+        self.declare_parameter("check_on_text", "괜찮으세요?")
         self.declare_parameter("people_max_age_s", 2.0)   # /perception/people이 이보다 오래 끊기면 관찰 없음으로 대화
         self.declare_parameter("proactive", True)         # 먼저 말 걸기
         self.declare_parameter("dashboard", True)         # 기존 웹 대시보드 (포트는 robot_runtime.DASHBOARD_PORT)
@@ -131,7 +125,7 @@ class Conversation(Node):
                 self.get_logger().warning(f"관찰 기록 오류 · {error}")
 
     def on_action(self, action):
-        if action.type in (RobotAction.CHECK_ON, RobotAction.GREET) or action.type in FALL_RESULTS:
+        if action.type in (RobotAction.CHECK_ON, RobotAction.GREET):
             self.actions.put(action)
 
     def on_emotion(self, message):
@@ -164,26 +158,23 @@ class Conversation(Node):
             goal, feedback_callback=lambda message: on_feedback(message.feedback))
 
     # ---------- ROS 출력 ----------
-    def publish_state(self, state, person_id=None, action_id=0):
+    def publish_state(self, state, person_id=None):
         if person_id is not None:
             self.person_id = person_id or Person.UNKNOWN_ID
-        state_key = (state, self.person_id, action_id)
-        if state_key == self.state_value:
+        if state == self.state_value:
             return
         message = InteractionState()
         message.header.stamp = self.get_clock().now().to_msg()
         message.state = state
         message.person_id = self.person_id
-        message.action_id = action_id
         self.state_pub.publish(message)
-        self.state_value = state_key
+        self.state_value = state
 
-    def publish_heard(self, text, action_id=0):
+    def publish_heard(self, text):
         message = Utterance()
         message.header.stamp = self.get_clock().now().to_msg()
         message.person_id = self.person_id
         message.text = text
-        message.action_id = action_id
         self.heard_pub.publish(message)
 
     # ---------- 대화 ----------
@@ -213,18 +204,18 @@ class Conversation(Node):
             return st
         return dict(st, action=action or st["action"], event=event, qwen_scene=bool(event))
 
-    def say(self, kind, st, user_text, history, opener=None, line=None, person_id=None, action_id=0):
+    def say(self, kind, st, user_text, history, opener=None, line=None, person_id=None):
         rt = self.rt
         if person_id is None:
             person_id = rt.current_user_id(st)
-        self.publish_state(InteractionState.THINKING, person_id, action_id)
+        self.publish_state(InteractionState.THINKING, person_id)
         t0 = time.time()
         if line is None:
             # 이미지 대신 b"": REPLY_MODE="slm"(Kanana)은 사진을 쓰지 않는다. None이면 고정 문장으로 바뀐다
             prompt_state = self.with_scene_context(st, person_id)
             prompt_state = self.with_robot_emotion(prompt_state, person_id)
             line = rt.make_line(kind, prompt_state, user_text, b"", history, opener=opener)
-        self.publish_state(InteractionState.SPEAKING, action_id=action_id)
+        self.publish_state(InteractionState.SPEAKING)
         self.mouth.say(line)
         if self.dashboard:
             self.dashboard.state.update_dialogue(ai_text=line)
@@ -241,7 +232,6 @@ class Conversation(Node):
         histories = {}
         last_opener = last_talk = last_trend_opener = 0.0
         last_by_key = {}
-        fall_action = None
         new_log = not self.log_path.exists()
         log = open(self.log_path, "a", newline="", encoding="utf-8-sig")
         writer = csv.writer(log)
@@ -269,33 +259,11 @@ class Conversation(Node):
                     st = self.observation()
                     key, history = session(st)
                     if action.type == RobotAction.CHECK_ON:
-                        fall_action = action
-                        if self.dashboard:
-                            self.dashboard.state.update_fall_status("")
                         line, t_line = self.say("check_on", st, "", history,
                                                 line=self.get_parameter("check_on_text").value,
-                                                person_id=action.target_person_id,
-                                                action_id=action.action_id)
-                        self.get_logger().info(f"낙상 안부 · {line}")
-                    elif action.type in FALL_RESULTS:
-                        if fall_action is not None and fall_action.action_id != action.action_id:
-                            continue
-                        fall_action = None
-                        if action.type == RobotAction.FALL_NO_RESPONSE:
-                            if self.dashboard:
-                                self.dashboard.state.update_fall_status("응답 없음 · 사람 확인 필요")
-                            continue
-                        line = rt.FALL_HELP_REPLY if action.type == RobotAction.FALL_URGENT else FALL_RESULTS[action.type]
-                        if self.dashboard and action.type != RobotAction.FALL_OK:
-                            self.dashboard.state.update_fall_status("도움 필요")
-                        line, t_line = self.say("fall_result", st, "", history, line=line,
                                                 person_id=action.target_person_id)
-                        write("낙상응답", st, "", line, t_line)
-                        last_talk = time.time()
-                        continue
+                        self.get_logger().info(f"낙상 안부 · {line}")
                     else:
-                        if fall_action is not None:
-                            continue
                         line, t_line = self.say("opener", st, "", history, opener="appear")
                     history.append({"role": "assistant", "content": line})
                     histories[key] = history[-rt.HISTORY_TURNS * 2:]
@@ -303,13 +271,12 @@ class Conversation(Node):
                     last_opener = last_talk = time.time()
 
                 # 1) 먼저 말 걸기 (기존 main()과 같은 규칙)
-                can_open = fall_action is None and self.get_parameter("proactive").value
-                pending = self.people.take_pending() if can_open else None
+                pending = self.people.take_pending() if self.get_parameter("proactive").value else None
                 st_now = self.observation()
                 if pending and pending[0] in ("sad", "angry") and rt.vlm_dark_doubtful(st_now):
                     pending = None
                 now = time.time()
-                if (can_open and rt.USE_TREND and not pending
+                if (self.get_parameter("proactive").value and rt.USE_TREND and not pending
                         and now - last_trend_opener > rt.TREND_OPENER_GAP
                         and now - last_opener > rt.PROACTIVE_COOLDOWN and now - last_talk > rt.QUIET_AFTER_TALK):
                     if st_now and st_now.get("trend") and st_now["trend"][0] == "down":
@@ -330,31 +297,27 @@ class Conversation(Node):
                     write("먼저말걸기", st, "", line, t_line)
                     last_opener = time.time()
 
-                # 일시정지 중에도 낙상 확인 답변은 듣는다.
-                if fall_action is None and self.dashboard and not self.dashboard.state.conversation_enabled():
+                # 2) 듣기 (대시보드에서 대화를 멈췄으면 쉬기 — 기존과 같음)
+                if self.dashboard and not self.dashboard.state.conversation_enabled():
                     self.dashboard.state.update_mic("대화 일시정지")
                     self.publish_state(InteractionState.IDLE)
                     time.sleep(0.2)
                     continue
-                listener_person = fall_action.target_person_id if fall_action else rt.current_user_id(self.observation())
-                action_id = fall_action.action_id if fall_action else 0
-                self.publish_state(InteractionState.LISTENING, listener_person, action_id)
+                self.publish_state(InteractionState.LISTENING, rt.current_user_id(self.observation()))
                 if self.dashboard:
                     self.dashboard.state.update_mic("듣는 중")
                 try:
                     user_text = self.ear.listen()
                 finally:
-                    if self.dashboard and (fall_action or self.dashboard.state.conversation_enabled()):
+                    if self.dashboard and self.dashboard.state.conversation_enabled():
                         self.dashboard.state.update_mic("대기 중")
                 if not user_text:
                     continue
-                self.publish_heard(user_text, action_id)
+                self.publish_heard(user_text)
                 if self.dashboard:
                     self.dashboard.state.update_dialogue(user_text=user_text)
 
-                if fall_action is not None:
-                    continue
-
+                # 3) 대답
                 st = self.observation()
                 key, history = session(st)
                 line, t_line = self.say("reply", st, user_text, history)

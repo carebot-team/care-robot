@@ -142,9 +142,11 @@ spk_ear_hole  = 3.5;   // 귀 구멍 지름 [도면]
 spk_ear_len   = 65.5;  // 귀 포함 높이 [도면]
 spk_ear_x     = [-7.0, -3.2];  // 귀가 있는 깊이 (앞면에서 뒤로, 3.8 두께) [도면 해석, 실측]
 spk_cable_len = 150;   // [도면]
-xvf_size    = [102, 102, 10];  // XVF3800 케이스판 상자 (지름 102 원형으로 봄) [가정] 판매처 102x102x10
-xvf_case_d  = 102;     // 케이스 지름 [가정] 보드는 Ø100 [도면 respeaker_xvf3800_2d_mechanical_drawing]
-xvf_case_h  = 10;      // [판매처]
+xvf_case_d  = 116.7;   // XVF3800 케이스 지름 (아랫판 바깥) [Seeed STEP 1-down.stp]. 판매처 102x102x10은 틀림
+xvf_case_h  = 17.0;    // 케이스 높이: 아랫판 바닥(고무발 뺌) → 위 케이스 윗면 [Seeed STEP 1-down/1-up]
+xvf_size    = [xvf_case_d, xvf_case_d, xvf_case_h];   // 조립 상자
+xvf_jst     = [-43.65, 13.7];  // 스피커 JST(PH 2핀, 보드 아랫면에 세움) 위치 [STEP x, z] (케이스 가운데 기준) [Seeed 보드 STEP]
+xvf_mount_h = 6;       // 18b 스페이서 높이: 케이스 바닥 → 4층 윗면 (JST 선이 바닥 구멍에서 옆으로 꺾여 나감)
 // 보드 구멍 4개 66 x 66 정사각, USB-C·3.5mm 잭은 가장자리 한 곳에 모여 있음 [도면]. 마이크 구멍은 로고가 있는 면 [위키]
 screen_size = [106.1, 67.8, 8.8]; // ESP32-S3-Touch-LCD-4.3 유리 외곽 x 높이 x 전체 두께 [도면]
 // 화면 보드 상세: Waveshare 문서 docs.waveshare.com/ESP32-S3-Touch-LCD-4.3 치수도 (터치판). [도면] = 이 그림
@@ -174,7 +176,7 @@ m_mt65 = 335;  m_lb012 = 106;  m_orin = 250;  m_hub = 110;  m_adapter = 15;  // 
 m_nucleo = 45; m_mpr121 = 5;   m_speaker = 60; m_xvf = 120;  m_screen = 70;  // 스피커·XVF·화면 [가정]
 m_d435 = 72;   m_sts = 55;     m_wires = 150;  m_power_misc = 40;           // 서보 55g [확정], 배선 [가정]
 m_head_frame = 80; m_neck_bracket = 40; m_shoulder_bracket = 40; m_arm = 30; // 출력 부품 [가정]
-m_orin_spacer = 30; m_shoulder_cradle = 20; m_spk_bracket = 20; m_mic_holder = 20; m_mic_retainer = 12; m_hub_holder = 25; m_front_cover = 95; m_cover_anchor = 3; m_body_sheet = 85; m_sheet_clip = 4; m_head_sheet = 25; m_battery_clip = 6; m_board_stand = 6; m_adapter_mount = 12; m_power_holder = 8; m_nucleo_tray = 15;   // 시트: PP 1mm 0.9g/cm3 x 485x153 - 구멍 [가정]
+m_orin_spacer = 30; m_shoulder_cradle = 20; m_spk_bracket = 20; m_mic_spacer = 4; m_hub_holder = 25; m_front_cover = 95; m_cover_anchor = 3; m_body_sheet = 85; m_sheet_clip = 4; m_head_sheet = 25; m_battery_clip = 6; m_board_stand = 6; m_adapter_mount = 12; m_power_holder = 8; m_nucleo_tray = 15;   // 시트: PP 1mm 0.9g/cm3 x 485x153 - 구멍 [가정]
 
 // 판정 기준 (계획 페이지)
 tip_min_deg       = 15;   // 넘어가는 각도 최소

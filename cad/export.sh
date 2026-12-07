@@ -8,6 +8,7 @@ command -v "$OPENSCAD" >/dev/null 2>&1 || OPENSCAD="/c/Program Files/OpenSCAD/op
 mkdir -p stl
 for f in $(ls parts/*.scad test/*.scad | grep -v 12_head_sheet); do   # 12는 2D 전개도라 아래에서 DXF로
   name="$(basename "$f" .scad)"
+  if [ "$name" = 18_mic_case ] && [ ! -f vendor/xvf3800_case_down.stl ]; then echo "== 18 건너뜀: python cad/tools/fetch_xvf_case.py 먼저"; continue; fi
   for c in ${CLEARS:-0.3}; do
     suffix=""; [ -n "${CLEARS:-}" ] && suffix="_c${c/./}"
     echo "== $name$suffix"

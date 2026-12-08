@@ -7,7 +7,7 @@ Windows PC에서 카나나 대화 서버와 Whisper 음성 인식 서버를 실�
 
 ## Windows 카나나 서버
 
-Windows x64와 NVIDIA GPU 환경을 기준으로 합니다. 카나나 1.5 8B Instruct를 `llama-server.exe`로 실행하고, 팀에서 따로 전달한 v8 LoRA를 적용합니다.
+Windows x64와 NVIDIA GPU 환경을 기준으로 합니다. 카나나 1.5 8B Instruct를 `llama-server.exe`로 실행하고, 팀에서 따로 전달한 v9e LoRA를 적용합니다.
 
 ### 1. llama.cpp 실행 파일 받기
 
@@ -40,9 +40,9 @@ $python = '.\.venv\Scripts\python.exe'
 & .\runtime\llama-quantize.exe .\models\kanana-1.5-8b-f16.gguf .\models\kanana-1.5-8b-q4km.gguf Q4_K_M
 ```
 
-### 3. v8 LoRA를 넣고 서버 켜기
+### 3. v9e LoRA를 넣고 서버 켜기
 
-팀에서 별도로 받은 `kanana-8b-care-lora-v8.gguf`를 `models`에 넣습니다. 실행에 쓰이는 경로는 다음과 같습니다.
+팀에서 별도로 받은 `kanana-8b-care-lora-v9e.gguf`를 `models`에 넣습니다. 실행에 쓰이는 경로는 다음과 같습니다.
 
 ```text
 start-kanana.cmd
@@ -51,7 +51,7 @@ runtime/
   … DLL 파일
 models/
   kanana-1.5-8b-q4km.gguf
-  kanana-8b-care-lora-v8.gguf
+  kanana-8b-care-lora-v9e.gguf
 ```
 
 ```powershell
@@ -97,7 +97,7 @@ Jetson Orin의 ROS 2가 마이크와 RealSense 카메라를 읽습니다. **Wind
 | ROS 2 Jazzy | Orin에 설치. `colcon`으로 이 저장소의 ROS 2 워크스페이스를 빌드합니다. |
 | Orin용 `llama-server` | `~/llama.cpp/build/bin/llama-server` |
 | Qwen3-VL 모델과 이미지 프로젝터 | `~/models/qwen3vl-4b.gguf`, `~/models/qwen3vl-4b-mmproj.gguf` |
-| 카나나 1.5 8B Instruct + v8 LoRA | **Windows 서버 PC**에 설치. 별도로 전달받은 v8을 적용한 카나나 서버의 LAN 주소와 포트 `8081`을 확인 |
+| 카나나 1.5 8B Instruct + v9e LoRA | **Windows 서버 PC**에 설치. 별도로 전달받은 v9e를 적용한 카나나 서버의 LAN 주소와 포트 `8081`을 확인 |
 | RealSense와 USB 마이크 | Orin에 연결. RealSense Python 모듈 `pyrealsense2`를 Orin 가상환경에서 불러올 수 있어야 함 |
 | Typecast와 스피커 | Typecast API 키를 Orin 설정에 넣고, 스피커를 PipeWire 출력 장치로 선택. 앱은 `pw-play`로 재생 |
 
@@ -203,7 +203,7 @@ Python 코드, 설치 목록, 대시보드 웹 파일은 `orin/` 폴더에 있�
 | `stt_server.py` | Windows에서 Whisper `small`을 CPU INT8로 실행하고 `127.0.0.1:8082`에서 음성 인식 요청을 받습니다. |
 | `../ros2_ws/start-mobi-ros.sh` | Orin에서 외부 STT 주소로 `http://127.0.0.1:18083`을 설정하고 ROS 2를 시작합니다. |
 | `robot-start.sh` | 단독 앱의 점검과 WAV 시험에 사용합니다. `~/pyvenv`와 로컬 설정을 불러오고 `--check`, `--model`, `--wav` 인자를 Whisper 실행 코드에 전달합니다. |
-| `start-kanana.cmd` | Windows에서 카나나 기본 모델과 v8 LoRA를 확인하고 `8081`에서 대화 서버를 실행합니다. `--check`로 모델 경로와 서버 실행 파일 버전을 확인합니다. |
+| `start-kanana.cmd` | Windows에서 카나나 기본 모델과 v9e LoRA를 확인하고 `8081`에서 대화 서버를 실행합니다. `--check`로 모델 경로와 서버 실행 파일 버전을 확인합니다. |
 | `start-qwen.sh` | Orin의 `llama-server`, Qwen GGUF, 이미지 프로젝터 경로를 확인하고 `8080`에서 비전 서버를 실행합니다. 이미 포트를 쓰는 서버가 있으면 중복 실행을 막습니다. |
 | `orin/requirements.txt` | 공유 코드에서 직접 사용하는 Whisper, OpenCV, HSEmotion, ONNX Runtime 등 Python 패키지 목록입니다. RealSense와 TensorRT는 Orin 환경에서 준비합니다. |
 | `orin/voice_vision_chat_whisper.py` | `STT_URL`이 설정되면 녹음한 음성을 외부 Whisper에 보내고 전사 결과를 받습니다. 복약이나 가족 연락처럼 문맥이 중요한 경우에는 필요에 따라 다시 인식하거나 확인 질문으로 연결합니다. |
@@ -230,6 +230,6 @@ Python 코드, 설치 목록, 대시보드 웹 파일은 `orin/` 폴더에 있�
 
 ## 별도로 관리하는 파일
 
-v8 LoRA는 별도로 전달합니다. API 키, 얼굴 등록 데이터와 기억 DB는 각 장비에서 관리합니다.
+v9e LoRA는 별도로 전달합니다. API 키, 얼굴 등록 데이터와 기억 DB는 각 장비에서 관리합니다.
 
 typecast API키는 별로 발급 필요.

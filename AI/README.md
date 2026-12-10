@@ -4,6 +4,7 @@ Windows PC에서 카나나 대화 서버와 Whisper 음성 인식 서버를 실�
 
 - [Windows 카나나 서버](#windows-카나나-서버)
 - [Jetson Orin 앱](#jetson-orin-앱)
+- [모델과 학습 현황](#모델과-학습-현황)
 
 ## Windows 카나나 서버
 
@@ -227,6 +228,22 @@ Python 코드, 설치 목록, 대시보드 웹 파일은 `orin/` 폴더에 있�
 - **단독 앱의 Whisper WAV 시험**은 `AI/` 폴더에서 `bash robot-start.sh --wav /경로/테스트.wav`로 진행합니다. 한 개의 녹음을 인식해 스피커로 답하는 시험이며 Typecast를 사용합니다.
 - **카메라가 사용 중**이라는 오류가 나면 이미 실행된 로봇 앱이나 별도 카메라 테스트가 RealSense를 사용 중인지 확인합니다.
 - **대화가 늦으면** Windows의 Whisper 준비 상태, Orin의 `[외부 STT 기본 인식 …s]` 로그, `AI:` 응답과 스피커 첫 소리 시점을 차례로 확인합니다.
+
+## 모델과 학습 현황
+
+2026-12-10에 확인한 `AI` 브랜치의 실행 설정입니다. 실제 장비의 실행 버전과 전체 통합 검증 결과는 별도로 확인합니다.
+
+| 역할 | 현재 실행 설정 | 관련 파일 |
+| --- | --- | --- |
+| 대화 | Windows의 Kanana 1.5 8B Instruct + v9e LoRA | [start-kanana.cmd](start-kanana.cmd) |
+| 음성 인식 | Windows의 Whisper small (CPU INT8), Orin에서 SSH 터널로 호출 | [stt_server.py](stt_server.py), [ROS 실행 파일](../ros2_ws/start-mobi-ros.sh) |
+| 장면 이해 | Orin의 Qwen3-VL 4B | [start-qwen.sh](start-qwen.sh) |
+| 자세·낙상 | Orin의 YOLO Pose TensorRT 경로 | [pose_fall_runtime.py](orin/pose_fall_runtime.py) |
+| 젬마 연구 | 순정 Gemma 4 E4B IT를 실험 기준으로 유지. 8에포크 후보는 연구용 보존 | [학습·평가 현황](reports/gemma-status.md) |
+
+젬마 후보는 개발 영상에서 개선됐지만 일반 이미지 퇴행과 질문 형식에 따른 오류가 남아 있습니다. 현재 실행 코드에 젬마를 통합한 상태로 표시하지 않습니다. 학습 설정·평가 조건·후속 계획은 위 보고서에서 함께 관리합니다.
+
+모델 파일의 배치 경로와 공유 상태는 [models/README.md](../models/README.md)를 참고합니다.
 
 ## 별도로 관리하는 파일
 

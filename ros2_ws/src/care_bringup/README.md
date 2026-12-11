@@ -92,7 +92,7 @@ ros2 topic echo /navigation/result
 - 가장 큰 얼굴 한 명만 보냅니다. 얼굴이 없으면 빈 목록을 보냅니다.
 - 얼굴은 안 보이지만 Qwen이 사람을 봤으면(예: 손으로 얼굴 가림) `person_id`가 `unknown`인 한 명을 보냅니다. 동작(`cover_face` 등)은 그대로 들어갑니다.
 - 카메라 영상이 1초 넘게 분석되지 않으면 보내지 않습니다. 받는 쪽은 이를 인식 노드 멈춤으로 봅니다.
-- Qwen은 이 노드만 부릅니다. 기존 `voice_vision_chat_moonshine.py`는 카메라를 직접 열기 때문에 동시에 켜지 않습니다.
+- Qwen은 이 노드만 부릅니다. `AI/robot-start.sh`로 켜는 독립 앱(`voice_vision_chat_whisper.py` → `robot_runtime.py`)도 카메라를 직접 열기 때문에 동시에 켜지 않습니다.
 - 끄려면 `people:=false`, Qwen 없이 시험하려면 `use_vlm:=false`를 지정합니다.
 
 ```bash

@@ -66,7 +66,7 @@ SLM_URL = "http://10.10.16.12:8081/v1/chat/completions"  # 대화 모델: 센터
 SLM_TIMEOUT = 8              # 대화 모델이 이 시간(초) 안에 대답 못 하면 고정 문장으로 (PC·와이파이 끊김 대비)
 SLM_RETRY_SEC = 30           # 한 번 연결이 실패하면 이 시간(초) 동안은 기다리지 않고 바로 고정 문장 (그 뒤 다시 시도)
 REPLY_MODE = "slm"           # "slm"(sLM이 한국어 대사) | "vlm"(VLM이 대사, 예전 방식) | "template"(정해진 문장)
-SLM_FINETUNED = True         # True: 파인튜닝 모델(kanana-care-v4) — 짧은 시스템 프롬프트, 예시·줄바꿈 멈춤 없음
+SLM_FINETUNED = True         # True: 파인튜닝 모델 — LoRA 버전은 start-kanana.cmd 기준. 짧은 시스템 프롬프트, 예시·줄바꿈 멈춤 없음
                              # False: 1.3B 원본 — 긴 규칙 + 예시 4개 + 첫 줄바꿈에서 멈춤
 SLM_SYSTEM_FT = "너는 어르신 곁에서 지내는 다정한 돌봄 로봇 'AI'야. 존댓말로 1~2문장만 짧게 말해."   # 학습 때와 같게
 SLM_EMERGENCY_GUIDANCE = (

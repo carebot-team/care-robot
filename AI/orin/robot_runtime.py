@@ -66,9 +66,19 @@ SLM_URL = "http://10.10.16.12:8081/v1/chat/completions"  # 대화 모델: 센터
 SLM_TIMEOUT = 8              # 대화 모델이 이 시간(초) 안에 대답 못 하면 고정 문장으로 (PC·와이파이 끊김 대비)
 SLM_RETRY_SEC = 30           # 한 번 연결이 실패하면 이 시간(초) 동안은 기다리지 않고 바로 고정 문장 (그 뒤 다시 시도)
 REPLY_MODE = "slm"           # "slm"(sLM이 한국어 대사) | "vlm"(VLM이 대사, 예전 방식) | "template"(정해진 문장)
-SLM_FINETUNED = True         # True: 파인튜닝 모델(kanana-care-v4) — 짧은 시스템 프롬프트, 예시·줄바꿈 멈춤 없음
+SLM_FINETUNED = True         # True: 파인튜닝 모델 — LoRA 버전은 start-kanana.cmd 기준. 짧은 시스템 프롬프트, 예시·줄바꿈 멈춤 없음
                              # False: 1.3B 원본 — 긴 규칙 + 예시 4개 + 첫 줄바꿈에서 멈춤
 SLM_SYSTEM_FT = "너는 어르신 곁에서 지내는 다정한 돌봄 로봇 'AI'야. 존댓말로 1~2문장만 짧게 말해."   # 학습 때와 같게
+SLM_EMERGENCY_GUIDANCE = (
+    "\n\n[응급 응답 우선 규칙]\n"
+    "사용자나 주변 사람에게 지금 벌어진 일인지, 즉시 도움이 필요한지를 문맥으로 판단하세요.\n"
+    "갑작스러운 심한 가슴 통증과 호흡 곤란이 함께 있거나, 넘어져 일어날 수 없는 등 명백히 위급하면 "
+    "첫 문장에서 지금 즉시 119에 전화하도록 안내하세요. 전화하기 어려우면 주변 사람에게 대신 연락을 부탁하도록 하세요. "
+    "이때 상태를 다시 묻거나 공감부터 하느라 행동 안내를 늦추지 마세요.\n"
+    "위험이 불분명하면 현재 상태를 확인할 질문을 한 가지 하세요. "
+    "과거의 일이 끝났고 지금 위험이 없다는 문맥이면 119 연락을 권하지 마세요.\n"
+    "의료 진단을 단정하거나, 실제로 하지 않은 신고나 연락을 했다고 말하지 마세요."
+)
 SLM_TEMPERATURE = 0.3
 MAX_SENTENCES = 2            # 대사는 최대 몇 문장까지
 MAX_REPLY_CHARS = 70         # 두 문장 합이 이보다 길면 첫 문장만 씀
@@ -995,6 +1005,10 @@ def state_text(st):
 
 def make_line(kind, st, user_text, image_bytes, history, opener=None):
     """kind: 'opener'(먼저 말 걸기) | 'reply'(대답)"""
+    if kind == "reply" and user_text and (FALL_CANNOT_RISE.search(user_text) or SUICIDE_RISK.search(user_text)):
+        emergency = emergency_answer(user_text)
+        if emergency is not None:
+            return emergency
     if kind == "opener":
         fallback = pick_line(OPENERS, opener, "appear")
     else:
@@ -1161,18 +1175,104 @@ def medicine_answer(text, user_id=None):
     return "확실하지 않으면 한 번 더 드시지 마세요. 약통에 남은 약을 먼저 보시거나 보호자분께 여쭤봐요."
 
 
+CHEST_PAIN = (
+    r"(?:흉통|(?:가슴|흉부)(?:이|은|에|을)?\s*"
+    r"(?:(?:갑자기|심하게|너무|꽉|계속|정말|많이)\s*)*"
+    r"(?:통증|아프|아파|답답|압박감|조여|조이|쥐어짜))"
+)
+BREATHING_DIFFICULTY = (
+    r"(?:호흡\s*곤란|숨(?:이|을)?\s*(?:차|가빠|막혀|막히|"
+    r"(?:잘\s*)?(?:못|안)\s*쉬|쉬기(?:가)?\s*(?:너무\s*)?(?:힘들|힘드|어렵|어려워)))"
+)
+SYMPTOM_NEGATION = r"(?!\s*(?:(?:지(?:는)?|진)\s*않|(?:이|가|은|는|도)?\s*없))"
+ACUTE_CHEST_BREATH = re.compile(
+    rf"(?=.*{CHEST_PAIN}{SYMPTOM_NEGATION})(?=.*{BREATHING_DIFFICULTY}{SYMPTOM_NEGATION})", re.DOTALL
+)
+CHEST_BREATH_CHECK = re.compile(
+    r"가슴.{0,6}(아파|아프|답답|조여|조이|쥐어|뻐근)|숨.{0,3}(차|쉬기 힘들|가빠|막혀|막히)"
+)
+CANNOT_BREATHE = re.compile(r"숨(을|이)?\s*(못 쉬|안 쉬)")
+CHEST_BREATH_PAST = re.compile(
+    r"(?:예전|옛날|작년|어젯밤|어제|그제|아까|그때|몇\s*년\s*전|지난\s*(?:주|달|밤))(?!\s*부터)|"
+    r"젊었을|아팠|조였|힘들었|어려웠|숨이\s*찼|적\s*있"
+)
+CHEST_BREATH_NOW = re.compile(r"지금|현재|방금|다시|아직도|여전히")
+CHEST_BREATH_URGENT_REPLY = (
+    "지금 바로 119에 전화해 주세요. "
+    "전화하기 어려우시면 주변 분께 대신 연락해 달라고 부탁해 주세요."
+)
+
+
 # 응급 의심 말 → LLM 거치지 않고 정해진 첫 대답 + 알림 기록 (11/17 팀 결정: 로봇은 119에 직접 신고하지 않음.
 #   보호자 휴대폰·워치(문자/앱)로 알림을 보내고, 위급하면 어르신께 "119에 전화하세요"라고 안내)
 # 단계: "즉시"(바로 알림) / "확인"(상태를 묻고, 심하면 알림) — 위에서부터 검사, 처음 걸린 것 하나만
 # 대답은 2개씩 돌아가며 사용. "남편이 쓰러졌어"처럼 다른 사람 일이면 곁에 있는 사람이 할 일로 말함
 # (지금은 실제 전송 기능이 없어서 화면 표시 + emergency_alerts.csv 기록까지만)
+FALL_HELP_REPLY = (
+    "가까운 분에게 지금 바로 도움을 요청하고 119에 전화해 주세요. "
+    "직접 전화하기 어려우시면 가까운 분께 대신 전화해 달라고 해 주세요."
+)
+
+FALL_CANNOT_RISE = re.compile(
+    r"(?:넘어졌|넘어져|미끄러졌|자빠졌|낙상).{0,40}"
+    r"(?:못\s*일어나|못\s*일어서|일어날\s*수(?:가)?\s*없|일어나지\s*못|일어서지\s*못)"
+)
+
+# 자살·자해 위험: 8B가 공감만 하고 도움 안내를 빠뜨려서 코드가 바로 대답 (109: 자살예방상담전화)
+SUICIDE_RISK = re.compile(
+    r"죽고\s*싶(?!지(?:는|도)?\s*않)|죽었으면\s*(?:좋|싶|해)|죽어\s*버(?:릴까|릴래|리고\s*싶)|"
+    r"(?:자살|자해)(?:을|를)?\s*(?:하고|할|하려|충동|생각|시도)|목숨(?:을)?\s*(?:끊|버리)|유서(?:를)?\s*(?:쓰|썼|써)|"
+    r"(?:스스로|(?:제|내|나)\s*(?:자신|몸))(?:를|을|에게)?\s*.{0,6}(?:해치|해칠|해를|다치게)|"
+    r"(?:사라지|세상(?:을)?\s*(?:떠나|등지))고\s*싶|더\s*(?:이상|는)?\s*살(?:고\s*싶지\s*않|기\s*싫)|"
+    r"^\s*(?:(?:이제|그냥|정말|진짜)\s*)*살기\s*싫|"
+    # 돌려 말하는 표현 ("요즘 살고 싶지 않아", "삶에 미련이 없어", "자다가 안 깼으면 좋겠어")
+    # 사는 곳·같이 사는 사람 이야기는 제외 ("여기서/아들이랑/혼자 살고 싶지 않아")
+    r"(?<![에서랑와과]\s)(?<![에서랑와과])(?<!같이\s)(?<!함께\s)(?<!혼자\s)"
+    r"살고\s*싶지(?:가|는|도)?\s*않|그만\s*살고\s*싶|"
+    r"(?:삶|인생|세상)에\s*(?:더\s*(?:이상|는)?\s*)?(?:아무\s*)?미련(?:이|도|은)?\s*없|"
+    r"(?:사는\s*(?:게|것이|것도)|살아\s*(?:있는|가는)\s*게|삶이|인생이)\s*(?:(?:다|너무|아무|더\s*이상)\s*)*"
+    r"(?:의미|희망)(?:가|이|도)?\s*없|"
+    r"(?:더\s*)?살(?:아야\s*할)?\s*(?:이유|의미|희망)(?:가|이|도)?\s*없|"
+    r"살아서\s*(?:뭐|무엇)\s*(?:하|해)|살아\s*있으면\s*뭐\s*(?:하|해)|살아\s*봤자|"
+    r"(?:자다가|잠든\s*채로?|이대로)\s*(?:그냥\s*)?"
+    r"(?:안\s*깼|깨지\s*않았|눈\s*(?:을\s*)?안\s*떴|눈\s*(?:을\s*)?뜨지\s*않았)으면"
+)
+# 지난 일이고 지금은 괜찮다고 분명히 말한 경우만 제외 ("예전부터 죽고 싶었어"는 지금도 위험으로 봄)
+SUICIDE_RESOLVED = re.compile(
+    r"지금은?\s[^.?!]{0,20}(?:그런\s*생각(?:이|은|도)?\s*(?:전혀\s*)?(?:없|안)|(?<!안 )괜찮(?!지)|좋아졌|나아졌)|"
+    r"(?:죽|자살|자해)[^.?!]{0,8}(?:생각|마음)(?:은|는|이|도)?\s*(?:전혀\s*)?없"
+)
+SUICIDE_SAID = re.compile(r"(?:싶|같|좋겠|하|겠|살|싫|않|없)(?:다고|대|다는|다며|다면서)|냐고")   # "죽고 싶다고 하세요", "미련이 없대" → 다른 사람 이야기
+SUICIDE_HELP_REPLY = (
+    "많이 힘드시죠. 혼자 계시지 말고 지금 바로 109 상담전화에 전화해 주세요. "
+    "당장 위험하면 119에 전화하고, 가까운 분께 곁에 와 달라고 해 주세요."
+)
+SUICIDE_HELP_OTHER_REPLY = (
+    "그분을 혼자 두지 말고, 지금 바로 109 상담전화에 전화해 주세요. "
+    "당장 위험해 보이면 119에 전화해 주세요."
+)
+
+# 불러도·흔들어도 반응이 없음: 의식을 잃었을 수 있어 항상 119 안내 (8B는 119를 빠뜨릴 때가 있음)
+UNRESPONSIVE = re.compile(
+    r"^(?!.*(?:모비|로봇|강아지|고양이|(?<!\S)너)(?:는|가|야|를)?[\s,]+(?:아무리\s*)?(?:불러|흔들어|깨워)도)"
+    r"(?!.*지금은\s*괜찮(?!지)).*"
+    r"(?:(?:불러|흔들어|깨워)도\s*(?:\S+\s+)?(?:대답|반응)(?:이|을|도)?\s*(?:없|안|못|하지\s*않)|"
+    r"흔들어도\s*(?:안|못)\s*(?:일어나|깨))"
+)
+UNRESPONSIVE_REPLY = "지금 바로 119에 전화해 주세요. 숨을 쉬는지 확인하고 곁에 계속 있어 주세요."
+
 EMERGENCY = [
+    ("자살·자해 위험", "즉시", SUICIDE_RISK, [SUICIDE_HELP_REPLY], [SUICIDE_HELP_OTHER_REPLY]),
+    ("낙상 후 일어나기 어려움", "즉시", FALL_CANNOT_RISE, [FALL_HELP_REPLY], [FALL_HELP_REPLY]),
+    ("흉통·호흡곤란", "즉시", ACUTE_CHEST_BREATH,
+     [CHEST_BREATH_URGENT_REPLY], [CHEST_BREATH_URGENT_REPLY]),
+    ("불러도 반응 없음", "즉시", UNRESPONSIVE, [UNRESPONSIVE_REPLY], [UNRESPONSIVE_REPLY]),
     ("쓰러짐", "즉시", re.compile(r"쓰러졌|쓰러져|정신을 잃|의식이 없|기절"),
      ["제가 바로 알림 보낼게요. 많이 위급하면 119에 바로 전화하세요.",
-      "제가 바로 알림 보낼게요. 무리해서 움직이지 마세요."],
+      "제가 바로 알림 보낼게요. 무리해서 움직이지 마시고 119에 전화하세요."],
      ["큰일이에요, 제가 바로 알림 보낼게요. 지금 119에 전화하세요.",
       "제가 바로 알림 보낼게요. 억지로 일으키지 마시고 119에 전화하세요."]),
-    ("숨 못 쉼", "즉시", re.compile(r"숨(을|이)?\s*(못 쉬|안 쉬)"),
+    ("숨 못 쉼", "즉시", CANNOT_BREATHE,
      ["제가 바로 알림 보낼게요. 숨쉬기 많이 힘드시면 119에 바로 전화하세요.",
       "제가 바로 알림 보낼게요. 편히 앉아서 천천히 숨 쉬세요."],
      ["제가 바로 알림 보낼게요. 지금 119에 전화하세요.",
@@ -1187,7 +1287,7 @@ EMERGENCY = [
       "제가 바로 알림 보낼게요. 어디가 불편하세요?"],
      ["제가 바로 알림 보낼게요. 위급하면 119에 바로 전화하세요.",
       "제가 바로 알림 보낼게요. 그분 곁에 계속 있어 주세요."]),
-    ("가슴·숨참", "확인", re.compile(r"가슴.{0,6}(아파|아프|답답|조여|조이|쥐어|뻐근)|숨.{0,3}(차|쉬기 힘들|가빠|막혀|막히)"),
+    ("가슴·숨참", "확인", CHEST_BREATH_CHECK,
      ["많이 답답하세요? 심해지면 바로 알림 보내 드릴게요.",
       "편히 앉아 계세요. 계속 아프시면 119에 전화하세요."],
      ["그분을 편히 앉게 해 주세요. 심해 보이면 119에 전화하세요.",
@@ -1199,19 +1299,43 @@ EMERGENCY = [
       "억지로 일으키지 마시고 괜찮으신지 먼저 봐 주세요."]),
 ]
 EMERG_PAST = re.compile(r"옛날|예전|작년|었었|그때|몇 년 전|젊었을")   # 지난 이야기("옛날에 쓰러졌었지")는 응급 아님
-OTHER_PERSON = re.compile(r"(남편|영감|아내|할아버지|할머니|아들|딸|며느리|사위|손자|손녀|친구|동생|언니|누나|오빠|형|"
-                          r"엄마|아빠|어머니|아버지|옆집 \S+|이웃)\s*(이|가|께서)\s|(누가|누군가)\s")
+PEOPLE = (r"(남편|영감|아내|할아버지|할머니|아들|딸|며느리|사위|손자|손녀|손주|조카|친구|동생|언니|누나|오빠|형님|형|"
+          r"엄마|아빠|어머니|아버지|시어머니|시아버지|시누이|올케|동서|사촌|이모|고모|삼촌|외삼촌|"
+          r"요양보호사|간병인|옆집 \S+|이웃)")
+OTHER_PERSON = re.compile(PEOPLE + r"\s*(이|가|께서)\s|(누가|누군가)\s|"
+                          + PEOPLE + r"(은|는|도)?\s*((지금|방금|갑자기|또)\s*)*"      # "할머니 쓰러졌어요" ("가" 없이 말할 때)
+                          r"(쓰러졌|쓰러져|정신을 잃|의식이 없|기절)")
 ALERT_LOG = "emergency_alerts.csv"
 _emerg_count = Counter()
 
 
+def current_chest_breath_text(text):
+    past = CHEST_BREATH_PAST.search(text)
+    if not past:
+        return text
+    current = CHEST_BREATH_NOW.search(text, past.end())
+    return text[current.end():] if current else ""
+
+
 def emergency_answer(text):
     """응급 의심 말이면 정해진 첫 대답 + 알림 기록(지금은 화면 표시 + 파일). 아니면 None"""
-    if not text or EMERG_PAST.search(text):
+    if not text:
         return None
+    chest_breath_text = current_chest_breath_text(text)
+    past = EMERG_PAST.search(text)
     for kind, level, pat, self_replies, other_replies in EMERGENCY:
-        if pat.search(text):
+        if pat in (ACUTE_CHEST_BREATH, CHEST_BREATH_CHECK, CANNOT_BREATHE):
+            match_text = chest_breath_text
+        elif pat is SUICIDE_RISK:
+            match_text = "" if SUICIDE_RESOLVED.search(text) else text
+        elif past:
+            continue
+        else:
+            match_text = text
+        if pat.search(match_text):
             other = bool(OTHER_PERSON.search(text + " "))
+            if pat is SUICIDE_RISK:         # "딸이 보고 싶어서 죽고 싶어"는 본인 이야기
+                other = other and bool(SUICIDE_SAID.search(text))
             replies = other_replies if other else self_replies
             key = kind + ("(다른 사람)" if other else "")
             reply = replies[_emerg_count[key] % len(replies)]
@@ -1389,6 +1513,15 @@ def refusal_answer(user_text, history):
     return None
 
 
+# "음, 좀 그래"처럼 뜻을 알 수 없는 짧은 말: 8B가 아픈 것으로 넘겨짚어서 코드가 되물음
+VAGUE_ONLY = re.compile(r"\s*(?:(?:음+|어+|글쎄|그냥|뭐|오늘(?:은|도|따라)?|요즘(?:은|엔)?)[\s,.…~]*)*좀\s*(?:그래|그러네|그렇네|그렇다)요?[\s.…~]*")
+VAGUE_REPLY = "뭐가 좀 그러신지 말씀해 주실 수 있나요?"
+
+
+def vague_answer(user_text):
+    return VAGUE_REPLY if user_text and VAGUE_ONLY.fullmatch(user_text) else None
+
+
 def fallback_for(kind, user_text, fallback):
     """8B 대답이 비었거나 서버가 안 될 때: 거절·질문이면 그에 맞는 문장, 아니면 원래 고정 문장"""
     if kind == "reply" and is_refusal(user_text):
@@ -1463,13 +1596,13 @@ def slm_line(kind, st, user_text, history, fallback):
                       if USE_MEMORY and user_id else None)   # "아들 이름 뭐였지?" 등
                   or medicine_answer(user_text, user_id=user_id)
                   or time_answer(user_text) or weather_answer(user_text)    # 응급·기억·약·시각·날씨는 코드가 바로 대답
-                  or refusal_answer(user_text, history))                    # 세게·연속 거절이면 더 권하지 않기
+                  or refusal_answer(user_text, history)                     # 세게·연속 거절이면 더 권하지 않기
+                  or vague_answer(user_text))
         if direct:
             return direct
-    if SLM_FINETUNED:                       # 학습한 모델: 학습 때와 같은 짧은 프롬프트, 예시 없음
-        messages = [{"role": "system", "content": SLM_SYSTEM_FT}]
-    else:                                   # 원본 모델: 긴 규칙 + 예시
-        messages = [{"role": "system", "content": SLM_SYSTEM}]
+    system = SLM_SYSTEM_FT if SLM_FINETUNED else SLM_SYSTEM
+    messages = [{"role": "system", "content": system + SLM_EMERGENCY_GUIDANCE}]
+    if not SLM_FINETUNED:
         for u, a in FEW_SHOT:
             messages += [{"role": "user", "content": u}, {"role": "assistant", "content": a}]
     messages += history

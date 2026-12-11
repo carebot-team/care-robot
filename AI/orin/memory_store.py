@@ -9,7 +9,7 @@ A단계 (이 파일): 정해진 문장 패턴으로만 기억 → 틀린 기억�
   - 가족 이름   "우리 아들 이름은 민수야"            → facts(person, 아들, 민수)
   - 고쳐 말하기 "아들 이름 민수 아니고 민호야"        → 덮어쓰기
   - 약 먹음     "아침 약 먹었어"                     → events(med, 아침 약)        3일 보관
-  - 방문 약속   "딸이 주말에 온대"                   → events(visit, 딸|주말에)     7일 보관
+  - 방문 약속   "딸이 내일 오후 2시에 집에 온대"       → 방문 날짜·시각·장소 저장   7일 보관
   - 묻기        "아들 이름 뭐였지?" / "누가 온다고 했지?" → 코드가 바로 대답 (모르면 모른다고)
 B단계 (나중): 8B로 좋아하는 것·취미 등을 뽑아 facts(source="B")에 추가 — person은 B가 못 바꿈
 
@@ -43,10 +43,27 @@ MED_DONE = re.compile(r"약\s*(?:을|은|를)?\s*(?:다\s*)?(?:먹었|먹엇|먹
 MED_UNSURE = re.compile(r"기억|모르|헷갈|했나|었나|었는지|었는가|\?|먹었지")
 MED_WHEN = re.compile(r"아침|점심|저녁|자기 전|식후|식전")
 
-VISIT_SAY = re.compile(rf"({REL})(?:이|가|네|네 식구|네 가족)?\s*"
-                       r"(오늘|내일|모레|이번 주말에?|주말에?|다음 주에?|[월화수목금토일]요일에?|이따가?|저녁에|오후에)\s*"
-                       r"(?:온대|온데|온다|온다고|온다네|온다더라|오신대|오신데|오신다|오기로|올 거|올거|들른대|들른데|들른다|놀러 온)")
-VISIT_ASK = re.compile(r"누가 온다|누가 오기로|언제 온다|언제 오기로|온다고 했")
+VISIT_PERSON = re.compile(rf"(?<![가-힣])({REL})(?:께서|이랑|하고|이|가|랑|은|는|와|과|네(?: 식구| 가족)?)?(?![가-힣])")
+VISIT_DAY = re.compile(r"(?<![가-힣\d])(?:(?:\d{4}년\s*)?\d{1,2}월\s*\d{1,2}일|"
+                       r"(?:(?:이번|다음)\s*주\s*)?[월화수목금토일]요일|"
+                       r"오늘|내일|모레|(?:이번|다음)\s*주말|주말|다음\s*주|이따가?|(?:아침|점심|저녁|오전|오후)에)")
+VISIT_TIME = re.compile(r"(?<!\d)(?:(오전|오후|아침|저녁)\s*)?(2[0-3]|[01]?\d)\s*시(?!간)"
+                        r"(?:\s*(반|[0-5]?\d\s*분))?(?!\d)")
+VISIT_PLAN = re.compile(r"온대|온데|온다|오는\s*(?:건|게|것|일)|오신대|오신데|오신다|오기로|올\s*거|올\s*예정|"
+                        r"들른대|들른데|들른다|놀러\s*온|만나기로|보기로|뵙기로|방문하기로")
+VISIT_SCOPE = re.compile(r"방문|그\s*약속|만남|봐요|만나요|뵈어요|뵈요")
+VISIT_CHANGE = re.compile(r"대신|말고|아니라|(?:시간|장소|날짜)만|같은\s*(?:시간|장소|날짜)|"
+                          r"바뀌|바꿨|변경|옮겼|미뤘|취소하고")
+VISIT_ABSENT = r"(?:못|안)\s*(?:온대|온다|오신대|와요|와\b)"
+VISIT_CANCEL = re.compile(rf"취소(?:됐|되었|했|한대)|{VISIT_ABSENT}")
+VISIT_UNSURE = re.compile(r"\?|까요|올\s*수도|일\s*수도|취소될\s*수도|"
+                           r"바뀔\s*수도|변경될\s*수도|(?:취소|변경)\s*안\s*(?:됐|했)|"
+                           r"(?:아직\s*)?미정|모르겠|취소(?:되면|하면)|아니래|아니에요")
+VISIT_ASK = re.compile(r"(?:누가|언제|어디(?:서|에)?|몇\s*시(?:에)?)\s*(?:온다|오기로|만나|보기로)|"
+                       r"온다고\s*했(?:지|나|나요|었지)|(?:방문|약속)\s*(?:이|은|는)?\s*(?:언제|어디|몇\s*시)")
+VISIT_FIELDS = ("visit_date", "visit_time", "visit_place", "visit_status")
+VISIT_PLACE = re.compile(r"([가-힣\d][가-힣\d ·-]{0,38}?)(?:에서|으로|로|에)\s*"
+                         r"(?=만나|보기|뵙|온|오시|들르|놀러|바뀌|변경|옮겼)")
 
 _lock = threading.Lock()
 _con = None
@@ -71,15 +88,19 @@ def _db():
                 source_id INTEGER, payload TEXT, deleted_at TEXT);
             CREATE INDEX IF NOT EXISTS obs_t ON observations(t);
         """)
-        for table in ("facts", "events"):
-            columns = {row[1] for row in _con.execute(f"PRAGMA table_info({table})")}
-            if "user_id" not in columns:
-                # 기존 기억은 지금까지 등록 사용자 한 명이 사용했으므로 user_001에 귀속한다.
-                _con.execute(
-                    f"ALTER TABLE {table} ADD COLUMN user_id TEXT NOT NULL DEFAULT 'user_001'")
-        _con.execute("CREATE INDEX IF NOT EXISTS facts_user ON facts(user_id, kind, key)")
-        _con.execute("CREATE INDEX IF NOT EXISTS events_user ON events(user_id, kind, at)")
-        _con.commit()
+        with _con:
+            _con.execute("BEGIN IMMEDIATE")
+            for table in ("facts", "events"):
+                columns = {row[1] for row in _con.execute(f"PRAGMA table_info({table})")}
+                if "user_id" not in columns:
+                    # 기존 기억은 지금까지 등록 사용자 한 명이 사용했으므로 user_001에 귀속한다.
+                    _con.execute(
+                        f"ALTER TABLE {table} ADD COLUMN user_id TEXT NOT NULL DEFAULT 'user_001'")
+            for field in VISIT_FIELDS:
+                if field not in columns:
+                    _con.execute(f"ALTER TABLE events ADD COLUMN {field} TEXT")
+            _con.execute("CREATE INDEX IF NOT EXISTS facts_user ON facts(user_id, kind, key)")
+            _con.execute("CREATE INDEX IF NOT EXISTS events_user ON events(user_id, kind, at)")
     return _con
 
 
@@ -164,6 +185,167 @@ def events(kind, since, user_id="user_001"):
             (user_id, kind, since.isoformat(timespec="seconds"))).fetchall()
 
 
+def _visit_date(label, reference):
+    label = label.replace(" ", "")
+    relative = {"오늘": 0, "내일": 1, "모레": 2}
+    if label in relative:
+        return (reference + timedelta(days=relative[label])).isoformat()
+    weekday = re.fullmatch(r"(?:(이번|다음)주)?([월화수목금토일])요일", label)
+    if weekday:
+        week, day = weekday.groups()
+        delta = "월화수목금토일".index(day) - reference.weekday()
+        delta = {"이번": delta, "다음": delta + 7}.get(week, delta % 7)
+        return (reference + timedelta(days=delta)).isoformat()
+    calendar = re.fullmatch(r"(?:(\d{4})년)?(\d{1,2})월(\d{1,2})일", label)
+    if calendar:
+        year, month, day = calendar.groups()
+        try:
+            return reference.replace(year=int(year or reference.year), month=int(month), day=int(day)).isoformat()
+        except ValueError:
+            return None
+    return None
+
+
+def _visit_time(match):
+    if match is None:
+        return None
+    period, hour, minute = match.groups()
+    hour = int(hour)
+    minute = 30 if minute == "반" else int(minute.replace("분", "")) if minute else 0
+    if period and hour > 12:
+        return None
+    if period or hour > 12 or hour == 0:
+        if period:
+            hour = hour % 12 + (12 if period in ("오후", "저녁") else 0)
+        return f"{hour:02d}:{minute:02d}"
+    return f"{hour}시" + (f" {minute}분" if minute else "")
+
+
+def _active_visits(con, user_id, now):
+    cursor = con.cursor()
+    cursor.row_factory = sqlite3.Row
+    rows = cursor.execute(
+        "SELECT id, detail, at, visit_date, visit_time, visit_place FROM events "
+        "WHERE user_id=? AND kind='visit' AND expires_at>=? "
+        "AND COALESCE(visit_status, 'scheduled')='scheduled' ORDER BY at, id",
+        (user_id, now.isoformat(timespec="seconds")),
+    )
+    visits = []
+    for row in rows:
+        who, _, label = row["detail"].partition("|")
+        date = row["visit_date"] or _visit_date(label.rstrip("에"), datetime.fromisoformat(row["at"]).date())
+        if date is None or date >= now.date().isoformat():
+            visits.append(dict(row, who=who, label=label, visit_date=date))
+    return visits
+
+
+def _save_visit(text, user_id):
+    people = list(VISIT_PERSON.finditer(text))
+    names = {match[1] for match in people}
+    if VISIT_UNSURE.search(text) or len(names) > 1:
+        return None
+    who = next(iter(names), None)
+    plan = VISIT_PLAN.search(text)
+    change = VISIT_CHANGE.search(text)
+    cancel = VISIT_CANCEL.search(text)
+    if not (plan or VISIT_SCOPE.search(text) or re.search(VISIT_ABSENT, text)):
+        return None
+
+    days = list(VISIT_DAY.finditer(text))
+    times = list(VISIT_TIME.finditer(text))
+    if len(days) > 2 or len(times) > 2 or (not change and (len(days) > 1 or len(times) > 1)):
+        return None
+    day = days[-1][0].rstrip("에") if days else ""
+    time = _visit_time(times[-1] if times else None)
+    # 날짜·시간 뒤에 장소 조사와 방문·변경 동사가 이어질 때만 장소를 저장한다.
+    anchors = [match.end() for match in people + days + times]
+    tail = text[max(anchors, default=0):]
+    tail = re.sub(r"^\s*(?:에|부터|까지|로|으로)?\s*(?:(?:장소만|같은 시간에)\s*)?", "", tail)
+    place_match = VISIT_PLACE.match(tail)
+    place = place_match[1].strip() if place_match else None
+    whole_cancel = bool(cancel and (not change or cancel.start() > change.start()))
+    if whole_cancel and re.search(r"(?:시간|장소|날짜)만", text):
+        return None
+    if not (whole_cancel or change or (plan and who and (day or time))):
+        return None
+
+    now = _now()
+    stamp = now.isoformat(timespec="seconds")
+    expires = (now + timedelta(days=VISIT_KEEP_DAYS)).isoformat(timespec="seconds")
+    date = _visit_date(day, now.date())
+    old_day = days[0][0].rstrip("에") if len(days) > 1 else ""
+    date_change = bool(old_day or (day and change and ("날짜" in text or not (time or place))))
+    if day[:1].isdigit() and date is None:
+        return None
+    if date and date < now.date().isoformat() and not whole_cancel:
+        return None
+
+    with _lock:
+        con = _db()
+        with con:
+            con.execute("BEGIN IMMEDIATE")
+            visits = [visit for visit in _active_visits(con, user_id, now) if who is None or visit["who"] == who]
+            target_day = old_day if date_change else day
+            if target_day:
+                target_date = _visit_date(target_day, now.date())
+                visits = [visit for visit in visits if (
+                    visit["visit_date"] == target_date if target_date else visit["label"].rstrip("에") == target_day
+                )]
+            if len(times) > 1:
+                old_time = _visit_time(times[0])
+                visits = [visit for visit in visits if visit["visit_time"] == old_time]
+            if whole_cancel:
+                if time:
+                    visits = [visit for visit in visits if visit["visit_time"] == time]
+                if len(visits) == 1:
+                    con.execute("UPDATE events SET visit_status='cancelled' WHERE id=? AND user_id=?",
+                                (visits[0]["id"], user_id))
+                    return "방문 약속 취소"
+                return None
+            if change:
+                if len(visits) != 1 or not (time or place or (date_change and date)):
+                    return None
+            else:
+                visits = [visit for visit in visits if day and (not time or visit["visit_time"] in (None, time))]
+                if len(visits) > 1:
+                    return None
+            if visits:
+                previous = visits[0]
+                schedule_day = day if date_change else previous["label"]
+                con.execute(
+                    "UPDATE events SET detail=?, said=?, expires_at=?, visit_date=?, visit_time=?, visit_place=? "
+                    "WHERE id=? AND user_id=?",
+                    (f"{previous['who']}|{schedule_day}", text, expires,
+                     date if date_change else previous["visit_date"], time or previous["visit_time"],
+                     place or previous["visit_place"], previous["id"], user_id),
+                )
+                return "방문 약속 변경" if change else "방문 약속 저장"
+            con.execute(
+                "INSERT INTO events(user_id,kind,detail,said,at,expires_at,visit_date,visit_time,visit_place,visit_status) "
+                "VALUES(?,'visit',?,?,?,?,?,?,?,'scheduled')",
+                (user_id, f"{who}|{day}", text, stamp, expires, date, time, place),
+            )
+            return "방문 약속 저장"
+
+
+def _visit_details(label, date, time, place):
+    if date:
+        day = datetime.fromisoformat(date)
+        label = f"{day.month}월 {day.day}일"
+    return " · ".join(part for part in (label, time, place) if part)
+
+
+def _visit_summary(user_id):
+    with _lock:
+        visits = _active_visits(_db(), user_id, _now())
+    if not visits:
+        return None
+    visit = visits[-1]
+    who = REL_KO.get(visit["who"], visit["who"])
+    details = _visit_details(visit["label"], visit["visit_date"], visit["visit_time"], visit["visit_place"])
+    return f"방문 약속: {who} {details}"
+
+
 def _clock(iso):
     t = datetime.fromisoformat(iso)
     ampm = "오전" if t.hour < 12 else "오후"
@@ -184,6 +366,10 @@ def capture(text, user_id="user_001"):
     """어르신 말에서 기억할 것을 찾아 저장. 저장한 내용을 짧게 돌려줌 (화면 표시용, 없으면 None)"""
     if not text:
         return None
+    if (VISIT_CHANGE.search(text) or VISIT_CANCEL.search(text)) and (
+        VISIT_PLAN.search(text) or VISIT_SCOPE.search(text)
+    ):
+        return _save_visit(text, user_id)
     m = NAME_FIX.search(text)
     if m and m.group(2) not in NOT_NAME:
         set_person(m.group(1), m.group(2), text, user_id=user_id)
@@ -197,11 +383,8 @@ def capture(text, user_id="user_001"):
         add_event("med", f"{when.group(0)} 약" if when else "약", text,
                   MED_KEEP_DAYS, user_id=user_id)
         return f"약 먹음 ({when.group(0) if when else '시간 언급 없음'})"
-    m = VISIT_SAY.search(text)
-    if m:
-        add_event("visit", f"{m.group(1)}|{m.group(2)}", text, VISIT_KEEP_DAYS,
-                  replace_same=True, user_id=user_id)
-        return f"방문 약속: {m.group(1)}, {m.group(2)}"
+    if not VISIT_ASK.search(text):
+        return _save_visit(text, user_id)
     return None
 
 
@@ -217,15 +400,24 @@ def answer(text, user_id="user_001"):
         if name:
             return f"{_call(rel, name)}라고 하셨어요."
         return f"{REL_KO.get(rel, rel)} 성함은 아직 말씀 안 해 주셨어요. 알려 주시면 기억할게요."
-    if VISIT_ASK.search(text):
-        rows = events("visit", _now() - timedelta(days=VISIT_KEEP_DAYS), user_id=user_id)
-        if not rows:
+    if VISIT_ASK.search(text) and not (VISIT_CANCEL.search(text) or VISIT_CHANGE.search(text)):
+        with _lock:
+            visits = _active_visits(_db(), user_id, _now())
+        person = VISIT_PERSON.search(text)
+        if person:
+            visits = [visit for visit in visits if visit["who"] == person[1]]
+        if not visits:
             return "누가 오신다는 말씀은 아직 못 들었어요."
-        detail, at = rows[-1]
-        who, when = detail.split("|")
-        said_day = datetime.fromisoformat(at).date()
-        prefix = "" if said_day == _now().date() else f"{said_day.month}월 {said_day.day}일에 "
-        return f"{prefix}{REL_KO.get(who, who)}께서 {when} 오신다고 하셨어요."
+        if len(visits) > 1 and re.search(r"어디|몇\s*시|언제", text):
+            return "어느 방문 약속을 말씀하시나요?"
+        visit = visits[-1]
+        if "어디" in text and not visit["visit_place"]:
+            return "방문 약속의 장소는 아직 기억에 없어요."
+        if re.search(r"몇\s*시", text) and not visit["visit_time"]:
+            return "방문 약속의 정확한 시간은 아직 기억에 없어요."
+        who = REL_KO.get(visit["who"], visit["who"])
+        details = _visit_details(visit["label"], visit["visit_date"], visit["visit_time"], visit["visit_place"])
+        return f"{who} 방문 약속 정보는 {details}로 기록되어 있어요."
     return None
 
 
@@ -244,20 +436,16 @@ def summary_line(user_id="user_001"):
     meds = med_today(user_id=user_id)
     if meds:
         parts.append("오늘 약 먹었다고 하심: " + ", ".join(c for c, _ in meds))
-    visits = events("visit", _now() - timedelta(days=VISIT_KEEP_DAYS), user_id=user_id)
-    if visits:
-        who, when = visits[-1][0].split("|")
-        parts.append(f"방문 약속: {REL_KO.get(who, who)} {when}")
+    visit = _visit_summary(user_id)
+    if visit:
+        parts.append(visit)
     return "[기억] " + " / ".join(parts) if parts else None
 
 
 def opener_summary_line(user_id="user_001"):
     """먼저 말 걸 때 쓸 근거 있는 기억. 이름·약 기록은 임의 추측을 막기 위해 제외."""
-    visits = events("visit", _now() - timedelta(days=VISIT_KEEP_DAYS), user_id=user_id)
-    if not visits:
-        return None
-    who, when = visits[-1][0].split("|")
-    return f"[기억] 방문 약속: {REL_KO.get(who, who)} {when}"
+    visit = _visit_summary(user_id)
+    return f"[기억] {visit}" if visit else None
 
 
 def is_personal_question(text):
@@ -273,7 +461,8 @@ def memory_items(user_id):
             "SELECT id,kind,key,value,said FROM facts WHERE user_id=? ORDER BY id",
             (user_id,)).fetchall()
         event_rows = con.execute(
-            "SELECT id,kind,detail,said,at,expires_at FROM events WHERE user_id=? ORDER BY id",
+            "SELECT id,kind,detail,said,at,expires_at,visit_date,visit_time,visit_place,visit_status "
+            "FROM events WHERE user_id=? ORDER BY id",
             (user_id,)).fetchall()
     items = [{"table": "facts", "id": row[0], "kind": row[1],
               "label": f"{REL_KO.get(row[2], row[2])} 이름: {row[3]}", "said": row[4]}
@@ -281,7 +470,10 @@ def memory_items(user_id):
     for row in event_rows:
         if row[1] == "visit" and "|" in row[2]:
             who, when = row[2].split("|", 1)
-            label = f"방문 약속: {REL_KO.get(who, who)} {when}"
+            details = _visit_details(when, row[6], row[7], row[8])
+            label = f"방문 약속: {REL_KO.get(who, who)} {details}"
+            if row[9] == "cancelled":
+                label += " (취소됨)"
         elif row[1] == "med":
             label = f"복약 기록: {row[2]}"
         else:

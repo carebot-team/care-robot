@@ -79,6 +79,7 @@ class DashboardState:
             "mic_status": "준비 중",
             "user_text": "",
             "ai_text": "",
+            "fall_status": "",
             "conversation_enabled": True,
             "admin_available": bool(self.admin_pin or self.admin_pin_hash),
             "registration": {"active": False, "progress": 0, "total": 0, "message": ""},
@@ -113,9 +114,9 @@ class DashboardState:
             self.frame_ready.notify_all()
 
     def update_face_emotion(self, emotion):
-        """Set the dashboard label from a fresh face model result."""
+        """Set the dashboard label already confirmed by the ROS 2 face tracker."""
         with self.lock:
-            self._update_face_emotion(emotion, present=bool(emotion))
+            self.data["face_emotion"] = emotion or "얼굴 안 보임"
 
     def _update_face_emotion(self, emotion, *, present):
         current = self.data["face_emotion"]
@@ -195,6 +196,10 @@ class DashboardState:
             pose.update(values)
             self.data["pose"] = pose
             self.data["updated_at"] = time.time()
+
+    def update_fall_status(self, status):
+        with self.lock:
+            self.data["fall_status"] = status
 
     def update_dialogue(self, user_text=None, ai_text=None):
         with self.lock:

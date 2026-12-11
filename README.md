@@ -4,14 +4,18 @@
 
 - 설계·결정 원본: [Notion](https://app.notion.com/p/40988052fe5d817ea261e7fe704e80b5)
 - 저장소 구조와 모듈 간 약속: [docs/architecture.md](docs/architecture.md)
+- AI 실행 안내와 모델 현황: [AI/README.md](AI/README.md)
+- 젬마 학습·평가 현황: [AI/reports/gemma-status.md](AI/reports/gemma-status.md)
 
 ## 폴더
 
 | 폴더 | 내용 |
 |---|---|
 | `docs/` | 설계 문서 |
+| `AI/` | AI 실행 코드, 서버 실행 파일, 모델·실험 현황 |
 | `ros2_ws/src/` | ROS 2 패키지 (Orin에서 실행) |
 | `firmware/` | MCU 펌웨어 (ESP32-S3 화면, Nucleo 바디) |
+| `cad/` | 3D 출력 부품 설계와 출력 안내 |
 | `models/` | AI 모델 (git 미포함) |
 
 ## 개발 환경

@@ -71,14 +71,6 @@ care-robot/
 - `firmware/`의 두 폴더는 각각 ESP32-S3와 Nucleo 보드에 올린다. 이 보드들은 ROS를 쓰지 않고, USB로 `care_hardware`와 바이트를 주고받는다(명령표는 `serial_protocol.md`). `care_hardware`가 이 바이트를 ROS 토픽으로 바꿔 주는 통역 역할을 한다.
 - 터틀봇의 라즈베리파이에서는 표준 `turtlebot3_bringup`만 돈다. 바퀴를 굴리고 라이다 값을 보낸다.
 
-### 현재 AI 브랜치 실행 상태 (2026-12-10)
-
-현재 코드의 기본 실행 경로는 Windows의 Kanana·Whisper 서버와 Orin의 Qwen·ROS 2다. Windows의 `AI/start-mobi-pc.cmd`가 서버와 SSH 터널을 준비하고, Orin의 `ros2_ws/start-mobi-ros.sh`가 외부 STT 주소를 설정해 ROS 노드를 시작한다. 실행 순서는 [AI/README.md](../AI/README.md)를 따른다.
-
-4.6절의 연결 경계에 따라 `care_perception`의 인식 노드와 `care_interaction`의 대화 노드가 구현되어 있다. 대화 노드는 기존 `AI/orin/robot_runtime.py`와 Whisper 실행 코드를 불러 쓴다. `AI/robot-start.sh`는 독립 앱 점검과 WAV 시험에 남겨 둔다.
-
-이 설명은 코드에 구현된 경로다. STT의 최종 팀 결정과 실물 전체 통합 검증을 완료했다는 뜻은 아니다. 주행 기본값은 꺼져 있고, 지도·Nav2와 MCU 연결은 [실물 실행 안내](../ros2_ws/src/care_bringup/README.md)에 따라 별도로 확인한다. 젬마는 [학습·평가 현황](../AI/reports/gemma-status.md)에 기록하는 연구 후보이며, 현재 Qwen 실행 설정과 구분한다.
-
 ## 4. 모듈 간 연결 (토픽 약속 v1)
 
 > 상태: v1 (2026-12-02 확정). 바꿀 때는 4.8의 방법을 따른다.

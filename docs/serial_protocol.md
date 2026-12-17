@@ -23,7 +23,7 @@
 | 바이트 순서 | 여러 바이트 숫자는 리틀 엔디언 (STM32, ESP32 모두 기본값) |
 | 포트 열기 | `care_hardware`는 포트를 열 때 DTR·RTS를 끈 상태로 연다 (pyserial: `Serial()`로 만들고 `dtr=False`, `rts=False`를 정한 뒤 `open()`). ESP32 보드의 USB-시리얼 칩은 DTR·RTS로 보드를 리셋하거나 다운로드 모드로 넣을 수 있어서, 그냥 열면 포트를 열 때마다 ESP32가 재부팅될 수 있다 |
 | 로그 출력 | 명령표 포트에는 프레임만 보낸다. ESP-IDF 로그(`ESP_LOGx`)와 Nucleo `printf`는 이 포트로 내보내지 않는다 (끄거나 다른 포트로). 섞이면 파서가 매번 다시 동기를 맞춰야 하고, 우연히 프레임처럼 보이는 바이트가 생길 수 있다. 부팅할 때 ROM이 찍는 글자는 파서가 버린다 |
-| 장치 이름 | 리눅스에서 `/dev/ttyACM*`·`/dev/ttyUSB*`로 잡히고 꽂는 순서에 따라 바뀐다. 시작할 때 `HELLO`(2.1장)로 어느 보드인지 확인한다. udev 규칙으로 `/dev/mobi_face`, `/dev/mobi_body` 고정 이름도 만든다 **[합의]** |
+| 장치 이름 | 리눅스에서 `/dev/ttyACM*`·`/dev/ttyUSB*`로 잡히고 꽂는 순서에 따라 바뀐다. 시작할 때 `HELLO`(3.1장)로 어느 보드인지 확인한다. udev 규칙으로 `/dev/mobi_face`, `/dev/mobi_body` 고정 이름도 만든다 **[합의]** |
 
 115200 bps는 초당 약 11,500바이트다. 가장 많은 경우(IMU 50Hz 스트리밍, 프레임당 22바이트 + 터치·상태 몇 개)도 초당 1,500바이트 아래라 여유가 크다.
 
@@ -103,7 +103,7 @@ def crc8(data: bytes) -> int:
 | `0x02` | HELLO | Orin → MCU | 없음 | 포트를 연 직후, 다시 연결될 때 | ACK 대신 `0x82`로 답 |
 | `0x80` | ACK | MCU → Orin | `seq` u8 (받은 프레임의 SEQ), `result` u8 (3.4장) | ACK가 필요한 명령을 받았을 때 | |
 | `0x81` | STATUS | MCU → Orin | 아래 표 | 1초마다 | |
-| `0x82` | HELLO_REPLY | MCU → Orin | `device` u8 (1=ESP32 화면, 2=Nucleo 바디), `proto_major` u8, `proto_minor` u8 (이 문서 버전. 초안 동안 0.1, 팀 합의 후 1.0), `fw_version` u16 | HELLO를 받았을 때, 부팅 직후 한 번 | |
+| `0x82` | HELLO_REPLY | MCU → Orin | `device` u8 (1=ESP32 화면, 2=Nucleo 바디), `proto_major` u8, `proto_minor` u8 (이 문서 버전. 초안 동안 0.1, 팀 합의 후 1.0), `fw_version` u16 (상위 바이트 major, 하위 바이트 minor. 예: `0x0102` = 1.2) | HELLO를 받았을 때, 부팅 직후 한 번 | |
 
 STATUS 데이터 (11바이트):
 
@@ -116,6 +116,10 @@ STATUS 데이터 (11바이트):
 | `tx_dropped` | u16 | 큐가 가득 차 못 보낸 이벤트 수 |
 
 `error_flags` 비트: 0 = MPR121 응답 없음, 1 = MPU-6050 응답 없음, 2 = 수신 버퍼 넘침, 3 = 송신 큐 가득 참, 4 = 화면 초기화 실패, 5 = 하트비트 끊김 상태, 6~15 예비.
+
+- 비트 0·1·4·5는 지금 상태다. 문제가 풀리면 다음 STATUS에서 0이 된다.
+- 비트 2·3은 잠깐 생기는 오류라 생기면 켜 두었다가, 다음 STATUS에 한 번 실어 보낸 뒤 지운다.
+- `rx_bad_frames`, `tx_dropped`는 MCU가 켜진 뒤로 계속 누적한다 (65535 다음 0).
 
 ### 3.2 ESP32-S3 화면
 
@@ -157,23 +161,24 @@ STATUS 데이터 (11바이트):
 
 | 번호 | 이름 | 방향 | 데이터 | 언제 | ACK |
 |---|---|---|---|---|---|
-| `0x20` | SET_IMU_STREAM | Orin → Nucleo | `rate_hz` u8 (0=끔, 최대 50) | 판단 기준을 맞출 때만 켠다. 부팅 시 기본은 끔 | 있음 |
+| `0x20` | SET_IMU_STREAM | Orin → Nucleo | `rate_hz` u8 (0=끔, 최대 50. 50보다 크면 적용하지 않고 ACK `result=2`) | 판단 기준을 맞출 때만 켠다. 부팅 시 기본은 끔 | 있음 |
 | `0xA0` | BODY_TOUCH | Nucleo → Orin | `electrodes` u16 (지금 닿아 있는 전극 비트, MPR121 전극 0~11), `t_ms` u32 | 닿은 전극 조합이 바뀔 때마다. 하나라도 닿아 있는 동안은 바뀌지 않아도 200ms마다 다시 보낸다 | |
-| `0xA1` | BODY_EVENT | Nucleo → Orin | `kind` u8 (1=들어 올림, 2=내려놓음, 3=기울어짐), `value` i16 (기울어짐: 각도 ×10 도, 들어 올림: 세로 가속도 mg), `t_ms` u32 | 일이 생긴 순간 한 번 | |
+| `0xA1` | BODY_EVENT | Nucleo → Orin | `kind` u8 (1=들어 올림, 2=내려놓음, 3=기울어짐), `value` i16 (기울어짐: 각도 ×10 도, 들어 올림: 세로 가속도 mg, 내려놓음: 0 고정), `t_ms` u32 | 일이 생긴 순간 한 번 | |
 | `0xA2` | IMU_SAMPLE | Nucleo → Orin | `ax ay az` i16 (mg), `gx gy gz` i16 (0.1 도/초), `t_ms` u32 | `SET_IMU_STREAM`으로 켰을 때 그 주기로 | |
 
 - 전극 번호가 몸통 어디에 붙는지(위·아래, 좌·우)는 앞면 커버의 동박 테이프 배치를 정한 뒤 이 문서에 표로 적는다.
+- 모든 전극에서 손을 떼면 `electrodes=0x0000`을 한 번 보낸다. 이 프레임은 다시 보내지 않는다 (아무것도 안 닿았으면 200ms 반복도 멈춘다).
 - 닿아 있는 동안 다시 보내는 이유: 이벤트는 ACK를 받지 않으므로 "뗌" 프레임 하나가 깨지면 Orin은 계속 닿아 있다고 착각한다. Orin은 BODY_TOUCH가 500ms, HEAD_TOUCH가 300ms 동안 안 오면 손을 뗀 것으로 본다.
-- Nucleo의 ACK와 STATUS도 `txQueue`를 거쳐 `SerialTxTask`가 보낸다 (README의 "시리얼 송신은 이 태스크만 한다" 규칙). `SerialRxTask`는 ACK를 직접 쓰지 않고 큐에 넣는다.
+- **Nucleo에서 시리얼 송신은 한 태스크만 한다.** 터치 이벤트, 몸 사건, ACK, STATUS 모두 송신 큐에 넣고, 송신 태스크 하나가 꺼내 보낸다. 여러 태스크가 동시에 쓰면 프레임 바이트가 섞인다. (Nucleo FreeRTOS 설계는 아직 main에 없다. 태스크 이름 `TouchTask`, `ImuTask`, `SerialTxTask`, `SerialRxTask`, `txQueue`는 그 설계에서 쓸 예시다.)
 - `BODY_EVENT`의 `kind` 번호는 `BodyEvent.msg`의 `LIFTED`, `PUT_DOWN`, `TILTED`와 1:1이다.
 
 **[합의] 판정을 어디서 하나.** 초안은 이렇게 나눴다.
 
 | 무엇 | 판정 위치 | 이유 |
 |---|---|---|
-| 몸통 터치 톡·쓰다듬기·손 대기 | Orin (`care_hardware`) | 쓰다듬기는 여러 전극이 순서대로 닿는 패턴이라, 기준을 ROS 파라미터로 바꿔 가며 맞추기 쉽다. 펌웨어를 다시 굽지 않아도 된다. Nucleo README의 `TouchTask`도 "어느 전극이 눌렸는지"만 보낸다 |
+| 몸통 터치 톡·쓰다듬기·손 대기 | Orin (`care_hardware`) | 쓰다듬기는 여러 전극이 순서대로 닿는 패턴이라, 기준을 ROS 파라미터로 바꿔 가며 맞추기 쉽다. 펌웨어를 다시 굽지 않아도 된다. Nucleo는 "어느 전극이 닿아 있는지"만 보낸다 |
 | 머리 터치 톡·쓰다듬기·손 대기 | Orin (`care_hardware`) | 몸통과 같은 판정 코드를 쓴다. ESP32는 좌표만 보낸다 |
-| 들어 올림·내려놓음·기울어짐 | Nucleo (`ImuTask`) | 100Hz로 읽어야 정확한데 그걸 다 보내면 낭비다. Nucleo README 설계와 같다. 기준을 맞출 때만 `IMU_SAMPLE`을 켜서 Orin에서 값을 본다 |
+| 들어 올림·내려놓음·기울어짐 | Nucleo (예: `ImuTask`) | 100Hz로 읽어야 정확한데 그걸 다 보내면 낭비다. 기준을 맞출 때만 `IMU_SAMPLE`을 켜서 Orin에서 값을 본다 |
 
 반대로 MCU가 톡·쓰다듬기까지 판정해서 보내도 된다. 그러면 시리얼은 더 단순해지지만, 기준을 바꿀 때마다 펌웨어를 다시 올려야 한다.
 
@@ -212,7 +217,7 @@ STATUS 데이터 (11바이트):
    - 2~4번에서 버릴 때는 `rx_bad_frames`를 1 올리고, 방금 쓴 `0xAA` **다음 바이트부터** 다시 찾는다 (그 사이에 진짜 프레임 시작이 있을 수 있다).
 5. 맞으면 CMD별로 처리한다. 모르는 CMD는 ACK가 필요한 방향(Orin → MCU)이면 `result=1`로 답하고, MCU → Orin이면 경고 로그만 남긴다.
 
-Nucleo는 `SerialRxTask`, ESP32는 시리얼 수신 태스크에서 이 순서로 처리한다. 인터럽트에서는 바이트를 링 버퍼에 넣기만 한다.
+Nucleo와 ESP32 모두 시리얼 수신 태스크(예: `SerialRxTask`)에서 이 순서로 처리한다. 인터럽트에서는 바이트를 링 버퍼에 넣기만 한다.
 
 ### 5.2 ACK와 다시 보내기
 
@@ -242,7 +247,7 @@ Nucleo는 `SerialRxTask`, ESP32는 시리얼 수신 태스크에서 이 순서�
 | `0xA2 IMU_SAMPLE` | (기준 맞출 때만) `/hardware/imu_raw`로 내보내 `rqt_plot`으로 보기 **[합의]** (토픽 약속 v1에 없는 새 토픽) |
 | `0x81 STATUS` | `/diagnostics`로 내보내기 (선택) |
 
-ROS 메시지의 `header.stamp`는 Orin이 프레임을 받은 시각으로 한다. `t_ms`는 MCU 안의 시간이라 Orin 시계와 맞추지 않고, 같은 MCU의 이벤트 사이 간격(터치가 닿아 있던 시간 등)을 잴 때만 쓴다.
+ROS 메시지의 `header.stamp`는 Orin이 프레임을 받은 시각으로 한다. 예외로 `Touch`는 `Touch.msg` 정의("터치가 시작된 시각")에 맞춰, 그 터치의 첫 프레임(머리: `닿음`, 몸통: 0이 아닌 첫 `electrodes`)을 받은 시각을 쓴다. `t_ms`는 MCU 안의 시간이라 Orin 시계와 맞추지 않고, 같은 MCU의 이벤트 사이 간격(터치가 닿아 있던 시간 등)을 잴 때만 쓴다.
 
 ## 7. 정해야 할 것 모음
 
@@ -260,4 +265,4 @@ ROS 메시지의 `header.stamp`는 Orin이 프레임을 받은 시각으로 한�
 
 | 버전 | 날짜 | 내용 |
 |---|---|---|
-| v0.1 | 2026-12-17 | 첫 초안. 프레임 형식, 명령표, 주기, 오류 처리. 재검토 반영: 포트 열 때 DTR·RTS, 로그 분리, 터치 재전송·뗌 판정, SEQ 중복 거르기 삭제, 하트비트 복구 |
+| v0.1 | 2026-12-17 | 첫 초안. 프레임 형식, 명령표, 주기, 오류 처리. 재검토 반영: 포트 열 때 DTR·RTS, 로그 분리, 터치 재전송·뗌 판정, SEQ 중복 거르기 삭제, 하트비트 복구. PR 리뷰 반영: 장 번호, README 인용 삭제, Touch stamp, 내려놓음 value, rate_hz 범위, 전체 뗌, error_flags 지우기 규칙, fw_version 형식 |

@@ -40,7 +40,7 @@ CAMERA_MODE = "realsense"    # "realsense" | "opencv" | "image"
 CAMERA_INDEX = 0             # opencv 모드: /dev/video 번호 (D435 컬러가 몇 번인지 확인 필요)
 TEST_IMAGE = "test.jpg"      # image 모드: 카메라 없이 사진 한 장으로 시험
 
-LISTEN_MODE = "mic"          # "keyboard" | "mic"
+LISTEN_MODE = os.environ.get("MOBI_LISTEN_MODE", "mic")  # "keyboard" | "mic" | "off"(마이크 없이 듣기 끔)
 LISTEN_SEC = 2               # 말이 시작되기를 기다리는 시간(초). 짧을수록 먼저 말 걸기가 빨라짐
 END_SILENCE_SEC = 0.8        # mic 모드: 말하다가 이만큼 조용하면 말이 끝난 것으로 봄(초)
 MAX_SPEECH_SEC = 10          # mic 모드: 한 번에 최대로 듣는 시간(초)
@@ -342,18 +342,29 @@ class Listener:
             self.stt = Transcriber(
                 model_path=model_path, model_arch=model_arch,
                 options={"max_tokens_per_second": "13.0"})
-        elif mode != "keyboard":
+        elif mode not in ("keyboard", "off"):
             raise ValueError(f"LISTEN_MODE 값 확인: {mode}")
+        self.unavailable = "듣기 꺼짐" if mode == "off" else None   # 대시보드에 보여줄 마이크 상태
 
     def listen(self):
         if self.mode == "keyboard":
             text = keyboard_input(LISTEN_SEC)
             return (text or "").strip()
+        if self.mode == "off":
+            time.sleep(LISTEN_SEC)
+            return ""
         self._start_recorder()
         try:
             audio = self._record_utterance()
+        except RuntimeError as error:   # 마이크가 없거나 끊겨도 대화 노드는 살아 있게 함
+            if not self.unavailable:
+                print(f"[경고] {error} · 마이크 없이 계속 ({MIC_DEVICE})")
+            self.unavailable = "마이크 없음"
+            time.sleep(LISTEN_SEC)
+            return ""
         finally:
             self._stop_recorder()
+        self.unavailable = None
         if audio is None:
             return ""
         transcript = self.stt.transcribe_without_streaming(

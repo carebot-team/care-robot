@@ -271,10 +271,11 @@ def install_whisper(runtime, engine, audio_only=False):
 
     class WhisperListener(recorder):
         def __init__(self, mode):
-            if mode not in ("mic", "keyboard"):
+            if mode not in ("mic", "keyboard", "off"):
                 raise ValueError(f"LISTEN_MODE 값 확인: {mode}")
             super().__init__("keyboard")
             self.mode = mode
+            self.unavailable = "듣기 꺼짐" if mode == "off" else None   # 대시보드에 보여줄 마이크 상태
 
         def listen(self):
             nonlocal handled_turn
@@ -285,11 +286,21 @@ def install_whisper(runtime, engine, audio_only=False):
                     handled_turn = (text, choose_reply(text, lambda _: ""))
                 return text
 
+            if self.mode == "off":
+                time.sleep(runtime.LISTEN_SEC)
+                return ""
             self._start_recorder()
             try:
                 audio = self._record_utterance()
+            except RuntimeError as error:   # 마이크가 없거나 끊겨도 대화 노드는 살아 있게 함
+                if not self.unavailable:
+                    print(f"[경고] {error} · 마이크 없이 계속 ({runtime.MIC_DEVICE})")
+                self.unavailable = "마이크 없음"
+                time.sleep(runtime.LISTEN_SEC)
+                return ""
             finally:
                 self._stop_recorder()
+            self.unavailable = None
             return transcribe_turn(audio)
 
     def make_line(kind, st, text, image, history, opener=None):

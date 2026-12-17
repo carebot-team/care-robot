@@ -38,3 +38,4 @@ bash ros2_ws/start-mobi-ros.sh enable_motion:=false conversation:=true
 - [설치·설정·문제 해결](SETUP.md)
 - [모델 파일 위치와 공유 상태](../models/README.md)
 - [Gemma 학습·평가 현황](reports/gemma-status.md)
+- [Gemma VLM ↔ 월드모델 60D 연동 규격 (gemma_scene_v2)](../rl_training/MODEL_SPEC.md)

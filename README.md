@@ -17,6 +17,7 @@
 | `firmware/` | MCU 펌웨어 (ESP32-S3 화면, Nucleo 바디) |
 | `cad/` | 3D 출력 부품 설계와 출력 안내 |
 | `models/` | AI 모델 (git 미포함) |
+| `rl_training/` | 월드모델·강화학습 시뮬레이션 및 학습 (외부 PC 전용, [안내](rl_training/README.md)) |
 
 ## 개발 환경
 

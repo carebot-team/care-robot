@@ -49,3 +49,27 @@ def test_head_stroke_by_distance_and_tap():
     assert [g.gesture for g in out if g] == ["stroke"]
     out = [c.head_frame(0, 100, 100, 1.0), c.head_frame(2, 101, 100, 1.1)]
     assert [g.gesture for g in out if g] == ["tap"]
+
+
+def test_fast_head_stroke_finished_by_release_frame_is_stroke():
+    # 리뷰 지적 1: 뗌 프레임의 이동으로 기준을 넘긴 빠른 쓰다듬기
+    c = TouchClassifier("head", stroke_min_px=120)
+    out = [c.head_frame(0, 100, 100, 0.0), c.head_frame(1, 160, 100, 0.05),
+           c.head_frame(2, 260, 100, 0.1)]
+    assert [g.gesture for g in out if g] == ["stroke"]
+    assert not c.active
+
+
+def test_new_down_after_lost_release_starts_new_touch():
+    # 리뷰 지적 2: 뗌 유실 뒤 0.3초 안에 다른 곳을 톡 → 톡 2번, 쓰다듬기 아님
+    c = TouchClassifier("head", stroke_min_px=120, release_timeout_s=0.3)
+    out = [c.head_frame(0, 100, 100, 0.0),            # 첫 톡, 뗌 프레임 유실
+           c.head_frame(0, 600, 400, 0.15),           # 다른 곳 새로 닿음
+           c.head_frame(2, 600, 400, 0.25)]
+    got = [g.gesture for g in out if g]
+    assert got == ["tap", "tap"]
+
+
+def test_unknown_head_event_ignored():
+    c = TouchClassifier("head")
+    assert c.head_frame(7, 1, 1, 0.0) is None and not c.active

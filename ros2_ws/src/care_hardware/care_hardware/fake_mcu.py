@@ -120,7 +120,8 @@ class FakeMcu:
             self.ack(frame.seq, sp.RESULT_UNKNOWN_CMD)
             return
         if len(frame.payload) != sp.expected_len(cmd):
-            self.ack(frame.seq, sp.RESULT_BAD_LEN)
+            if cmd in sp.NEEDS_ACK:  # ACK 없는 명령(SET_EYE_GAZE)은 조용히 버린다
+                self.ack(frame.seq, sp.RESULT_BAD_LEN)
             return
         if cmd == sp.SET_EXPRESSION:
             (expr,) = frame.fields()

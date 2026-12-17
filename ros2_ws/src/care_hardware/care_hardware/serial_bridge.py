@@ -66,8 +66,11 @@ class SerialBridge(Node):
         if g("enable_body").value:
             self.body = McuLink("body", g("body_port").value, sp.DEVICE_BODY, baud,
                                 logger=log, on_event=self.on_body_event)
-            self.body.set_state(sp.SET_IMU_STREAM,
-                                sp.pack(sp.SET_IMU_STREAM, g("imu_stream_hz").value))
+            imu_hz = g("imu_stream_hz").value
+            if not 0 <= imu_hz <= 50:
+                self.get_logger().error(f"imu_stream_hz={imu_hz}는 0~50 밖이라 0(끔)으로 씁니다")
+                imu_hz = 0
+            self.body.set_state(sp.SET_IMU_STREAM, sp.pack(sp.SET_IMU_STREAM, imu_hz))
             self.links.append(self.body)
 
         common = dict(tap_max_s=g("tap_max_s").value, hold_s=g("hold_s").value)

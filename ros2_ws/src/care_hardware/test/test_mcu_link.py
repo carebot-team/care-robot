@@ -242,3 +242,17 @@ def test_late_reply_to_retransmitted_hello_is_not_a_reboot():
     step(link, clock)
     step(link, clock)
     assert link.ready and len(port.sent(sp.SET_EXPRESSION)) == 1
+
+
+def test_reboot_seq_reset_not_counted_as_missed():
+    port = Port()
+    link, clock = make([port])
+    connect(link, clock, port, seq=0)
+    for s in range(1, 100):
+        port.push(s, sp.STATUS, 1, 1000 + s, 0, 0, 0)
+    step(link, clock)
+    step(link, clock, 0.6)
+    port.push(0, sp.HELLO_REPLY, sp.DEVICE_FACE, sp.PROTO_MAJOR, sp.PROTO_MINOR, 1)
+    port.push(1, sp.STATUS, 1, 10, 0, 0, 0)
+    step(link, clock)
+    assert link.rx_missed == 0

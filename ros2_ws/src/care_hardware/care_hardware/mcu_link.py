@@ -122,7 +122,8 @@ class McuLink:
             if self.port is None:
                 return
         try:
-            data = self.port.read(self.port.in_waiting or 0)
+            # timeout=0이라 막히지 않는다. read(0)은 OS read를 부르지 않아 끊김을 못 알아채므로 최소 1
+            data = self.port.read(self.port.in_waiting or 1)
         except Exception as exc:  # noqa: BLE001 - pyserial, OSError 모두
             self._lost(now, f"포트 읽기 오류: {exc}")
             return
@@ -247,6 +248,8 @@ class McuLink:
 
     def _handle(self, frame, now):
         self.stats["frames_rx"] += 1
+        if frame.cmd == sp.HELLO_REPLY:
+            self.rx_last_seq = None  # 재부팅하면 MCU의 SEQ가 0부터 다시 센다. 건너뜀으로 세지 않는다
         if self.rx_last_seq is not None:
             gap = (frame.seq - self.rx_last_seq - 1) & 0xFF
             if gap:

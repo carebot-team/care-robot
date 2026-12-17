@@ -58,11 +58,22 @@ class TouchClassifier:
         return result or self.tick(now)
 
     def head_frame(self, event, x, y, now):
+        if event not in (0, 1, 2):
+            return None  # 모르는 event 값
         if event == 2:  # 뗌
-            if self.active:
-                self._move(x, y)
+            if not self.active:
+                return None
+            self._move(x, y)
+            if not self.judged and self.path_px >= self.stroke_min_px:
+                # 뗌 프레임의 이동까지 더해 쓰다듬기 기준을 넘은 빠른 쓰다듬기
+                result = self._judge("stroke", now)
+                self._reset()
+                return result
             return self._release(now)
         result = None
+        if event == 0 and self.active:
+            # 앞 터치의 뗌 프레임을 놓친 채 새로 닿음: 앞 터치를 마지막 프레임 시각에 끝내고 새로 시작
+            result = self._release(self.last_frame_at)
         if not self.active:
             self._begin(now)
             self.last_xy = (x, y)
@@ -70,7 +81,7 @@ class TouchClassifier:
             self._move(x, y)
         self.last_frame_at = now
         if not self.judged and self.path_px >= self.stroke_min_px:
-            result = self._judge("stroke", now)
+            result = result or self._judge("stroke", now)
         return result or self.tick(now)
 
     def tick(self, now):

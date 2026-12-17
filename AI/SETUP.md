@@ -68,7 +68,7 @@ models/
 curl.exe --max-time 5 http://127.0.0.1:8081/health
 ```
 
-Orin에서는 `127.0.0.1` 대신 서버를 실행한 Windows PC의 **LAN IP**로 접속합니다. 벤치마크의 `config.json`에도 같은 PC 주소와 포트 `8081`을 지정합니다.
+Orin에서는 `start-mobi-pc.cmd`의 SSH 터널로 `127.0.0.1:18081`에 접속합니다. 카나나 서버는 PC의 `127.0.0.1`에서만 열려 있어 Wi-Fi에서는 접속할 수 없습니다. 벤치마크를 PC에서 돌리면 `config.json`에 `127.0.0.1:8081`, Orin에서 돌리면 `127.0.0.1:18081`을 지정합니다.
 
 ### 4. 외부 Whisper와 통합 실행 파일 준비
 
@@ -132,7 +132,7 @@ wpctl status
 
 | 설정 | 바꿀 때 |
 | --- | --- |
-| `SLM_URL` | 카나나 서버 IP가 다를 때 `http://<서버-PC-LAN-IP>:8081/v1/chat/completions`로 지정 |
+| `SLM_URL` | 기본값 `http://127.0.0.1:18081/v1/chat/completions` (SSH 터널). `start-mobi-pc.cmd`가 켜져 있어야 합니다. |
 | `MIC_DEVICE` | 다른 마이크를 쓸 때 `arecord -l`에 표시된 ALSA 카드 이름·장치 번호 확인 |
 | `VLM_URL` | Qwen이 같은 Orin에서 포트 `8080`으로 실행되면 기본값 사용 |
 | `USE_FALL_POSE` | TensorRT 엔진 준비 전에는 `False`로 두면 카메라·대화 기능만 시험 가능 |

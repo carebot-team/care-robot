@@ -61,7 +61,7 @@ PLAY_CMD = ["pw-play"]       # 소리 재생 명령 (블루투스 헤드셋: pw-
 
 VLM_MODEL = "qwen3-vl-4b (llama-server)"   # 화면 표시용 이름
 VLM_URL = "http://127.0.0.1:8080/v1/chat/completions"   # llama-server 주소 (미리 켜 둬야 함)
-SLM_URL = "http://10.10.16.12:8081/v1/chat/completions"  # 대화 모델: 센터 PC (Kanana-1.5-8B 학습본)
+SLM_URL = "http://127.0.0.1:18081/v1/chat/completions"  # 대화 모델: 센터 PC (Kanana-1.5-8B 학습본)
 # SLM_URL = "http://127.0.0.1:8081/v1/chat/completions"  # (예전) Orin 안의 Kanana 1.3B
 SLM_TIMEOUT = 8              # 대화 모델이 이 시간(초) 안에 대답 못 하면 고정 문장으로 (PC·와이파이 끊김 대비)
 SLM_RETRY_SEC = 30           # 한 번 연결이 실패하면 이 시간(초) 동안은 기다리지 않고 바로 고정 문장 (그 뒤 다시 시도)

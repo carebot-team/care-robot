@@ -31,7 +31,7 @@ if /i "%~1"=="--check" (
     exit /b 0
 )
 
-"%SERVER%" -m "%MODEL%" --lora "%LORA%" -c 4096 -np 1 -ngl 99 -fa on -ctk q8_0 -ctv q8_0 --cache-ram 0 --jinja --host 0.0.0.0 --port 8081
+"%SERVER%" -m "%MODEL%" --lora "%LORA%" -c 4096 -np 1 -ngl 99 -fa on -ctk q8_0 -ctv q8_0 --cache-ram 0 --jinja --host 127.0.0.1 --port 8081
 set "SERVER_STATUS=%ERRORLEVEL%"
 popd
 exit /b %SERVER_STATUS%

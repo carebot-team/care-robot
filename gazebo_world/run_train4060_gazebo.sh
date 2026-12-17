@@ -100,10 +100,11 @@ fi
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd -- "${SCRIPT_DIR}/.." && pwd)"
-STORM_SIM_DIR="${SCRIPT_DIR}/storm_sim"
+RL_ROOT_DIR="${REPO_ROOT}"
+RL_STATE_DIR="${REPO_ROOT}/rl_training"
 LIDAR_PKG_DIR="${SCRIPT_DIR}/ros2_pkg/lidar_wander"
 GAZEBO_STATE_DIR="${MOBI_GAZEBO_STATE_DIR:-$HOME/mobi_gazebo_world_build}"
-CONFIG_FILE="${STORM_SIM_DIR}/rl_training/configs/train_4060.yaml"
+CONFIG_FILE="${RL_STATE_DIR}/configs/train_4060.yaml"
 
 if [[ -x "${VENV_DIR}/bin/python" ]]; then
     VENV_PY="${VENV_DIR}/bin/python"
@@ -112,10 +113,8 @@ else
 fi
 
 LIVE_CKPT="${STORM_MODEL_DIR:-${LIDAR_PKG_DIR}/models/storm}/storm_4060_latest.pt"
-TRAINED_CKPT="${STORM_SIM_DIR}/checkpoints/storm_4060_trained.pt"
-TRAINED_BEST="${STORM_SIM_DIR}/checkpoints/storm_4060_trained_best.pt"
-ALT_TRAINED_BEST="${REPO_ROOT}/rl_training/checkpoints/storm_4060_trained_best.pt"
-ALT_TRAINED_CKPT="${REPO_ROOT}/rl_training/checkpoints/storm_4060_trained.pt"
+TRAINED_CKPT="${RL_STATE_DIR}/checkpoints/storm_4060_trained.pt"
+TRAINED_BEST="${RL_STATE_DIR}/checkpoints/storm_4060_trained_best.pt"
 HOME_TRAINED_CKPT="${HOME}/care-robot/rl_training/checkpoints/storm_4060_trained.pt"
 HOME_TRAINED_BEST="${HOME}/care-robot/rl_training/checkpoints/storm_4060_trained_best.pt"
 HOME_LIVE_CKPT="${HOME}/ros2_ws/src/lidar_wander/models/storm/storm_4060_latest.pt"
@@ -155,8 +154,8 @@ if [[ -n "${VENV_SITE}" ]]; then
 fi
 
 CLEAN_PY="$(echo "${PYTHONPATH:-}" | tr ':' '\n' | grep -v '/\.venv/' | paste -sd ':' - || true)"
-export PYTHONPATH="${STORM_SIM_DIR}${CLEAN_PY:+:${CLEAN_PY}}"
-export CARE_ROBOT_RL_DIR="${STORM_SIM_DIR}"
+export PYTHONPATH="${RL_ROOT_DIR}${CLEAN_PY:+:${CLEAN_PY}}"
+export CARE_ROBOT_RL_DIR="${RL_ROOT_DIR}"
 export LIDAR_WANDER_DIR="${LIDAR_PKG_DIR}"
 export STORM_MODEL_DIR="${STORM_MODEL_DIR:-${LIDAR_PKG_DIR}/models/storm}"
 export TURTLEBOT3_MODEL="${TURTLEBOT3_MODEL:-waffle}"
@@ -240,7 +239,7 @@ fi
 case "${MODE}" in
     train-only|offline)
         TOTAL_STEPS="${STEPS:-0}"
-        mkdir -p "${STORM_SIM_DIR}/checkpoints" "${STORM_SIM_DIR}/runs"
+        mkdir -p "${RL_STATE_DIR}/checkpoints" "${RL_STATE_DIR}/runs"
         echo "=================================================================="
         echo " [MODE: train-only] Gazebo 없이 GPU 고속 오프라인 본학습"
         echo " Config  : ${CONFIG_FILE}"
@@ -248,7 +247,7 @@ case "${MODE}" in
         echo " SaveTo  : ${TRAINED_CKPT} (+ _best.pt & ONNX)"
         echo " LiveSync: ${LIVE_CKPT}"
         echo "=================================================================="
-        cd "${STORM_SIM_DIR}"
+        cd "${RL_ROOT_DIR}"
         "${VENV_PY}" rl_training/algorithms/train_storm.py \
             --config "${CONFIG_FILE}" \
             --total-steps "${TOTAL_STEPS}" \
@@ -256,7 +255,7 @@ case "${MODE}" in
             --eval-every 4000 \
             --save-every 2000 \
             --live-export-path "${LIVE_CKPT}" \
-            --log-dir "${STORM_SIM_DIR}/runs/storm_4060_trained" \
+            --log-dir "${RL_STATE_DIR}/runs/storm_4060_trained" \
             --save-path "${TRAINED_CKPT}" \
             --auto-export-onnx \
             "${SCEN_TRAIN_ARG[@]}" \
@@ -274,7 +273,7 @@ case "${MODE}" in
         EVAL_CKPT="${RESUME}"
         if [[ -z "${EVAL_CKPT}" ]]; then
             if [[ "${USE_BEST}" == "true" ]]; then
-                for cand in "${TRAINED_BEST}" "${ALT_TRAINED_BEST}" "${HOME_TRAINED_BEST}"; do
+                for cand in "${TRAINED_BEST}" "${HOME_TRAINED_BEST}"; do
                     if [[ -f "${cand}" ]]; then
                         if [[ -z "${EVAL_CKPT}" || "${cand}" -nt "${EVAL_CKPT}" ]]; then
                             EVAL_CKPT="${cand}"
@@ -283,7 +282,7 @@ case "${MODE}" in
                 done
             fi
             if [[ -z "${EVAL_CKPT}" ]]; then
-                for cand in "${TRAINED_CKPT}" "${LIVE_CKPT}" "${TRAINED_BEST}" "${ALT_TRAINED_CKPT}" "${ALT_TRAINED_BEST}" "${HOME_TRAINED_CKPT}" "${HOME_LIVE_CKPT}" "${HOME_TRAINED_BEST}"; do
+                for cand in "${TRAINED_CKPT}" "${LIVE_CKPT}" "${TRAINED_BEST}" "${HOME_TRAINED_CKPT}" "${HOME_LIVE_CKPT}" "${HOME_TRAINED_BEST}"; do
                     if [[ -f "${cand}" ]]; then
                         if [[ -z "${EVAL_CKPT}" || "${cand}" -nt "${EVAL_CKPT}" ]]; then
                             EVAL_CKPT="${cand}"
@@ -316,7 +315,7 @@ case "${MODE}" in
         launch_camera_viewer
         sleep 1
 
-        cd "${STORM_SIM_DIR}"
+        cd "${RL_ROOT_DIR}"
         "${VENV_PY}" rl_training/scripts/train_gazebo_demo.py \
             --config "${CONFIG_FILE}" \
             --backend ros2 \
@@ -329,13 +328,13 @@ case "${MODE}" in
             --total-steps "${TOTAL_STEPS}" \
             --episode-steps 260 \
             --print-every 10 \
-            --log-dir "${STORM_SIM_DIR}/runs/storm_4060_eval" \
+            --log-dir "${RL_STATE_DIR}/runs/storm_4060_eval" \
             "${TDMPC2_ARGS[@]}"
         ;;
 
     live)
         TOTAL_STEPS="${STEPS:-2000}"
-        mkdir -p "${STORM_SIM_DIR}/checkpoints" "${STORM_SIM_DIR}/runs"
+        mkdir -p "${RL_STATE_DIR}/checkpoints" "${RL_STATE_DIR}/runs"
         echo "=================================================================="
         echo " [MODE: live] 3D Gazebo (${WORLD_NAME}) + TurtleBot3 Waffle 실시간 학습"
         echo " Config : ${CONFIG_FILE}"
@@ -347,7 +346,7 @@ case "${MODE}" in
         launch_camera_viewer
         sleep 1
 
-        cd "${STORM_SIM_DIR}"
+        cd "${RL_ROOT_DIR}"
         "${VENV_PY}" rl_training/scripts/train_gazebo_demo.py \
             --config "${CONFIG_FILE}" \
             --backend ros2 \
@@ -359,15 +358,15 @@ case "${MODE}" in
             --save-every 200 \
             --print-every 10 \
             --live-export-path "${LIVE_CKPT}" \
-            --save-path "${STORM_SIM_DIR}/checkpoints/storm_4060_plan_home.pt" \
-            --log-dir "${STORM_SIM_DIR}/runs/storm_4060_plan_home" \
+            --save-path "${RL_STATE_DIR}/checkpoints/storm_4060_plan_home.pt" \
+            --log-dir "${RL_STATE_DIR}/runs/storm_4060_plan_home" \
             "${TDMPC2_ARGS[@]}" \
             "${RESUME_ARGS[@]}"
         ;;
 
     fast-sync)
         TOTAL_STEPS="${STEPS:-20000}"
-        mkdir -p "${STORM_SIM_DIR}/checkpoints" "${STORM_SIM_DIR}/runs"
+        mkdir -p "${RL_STATE_DIR}/checkpoints" "${RL_STATE_DIR}/runs"
         echo "=================================================================="
         echo " [MODE: fast-sync] 고속 본학습 + 3D Gazebo(fall_sim) 실시간 자동 핫리로드"
         echo " Config   : ${CONFIG_FILE}"
@@ -381,15 +380,15 @@ case "${MODE}" in
         sleep 1
 
         echo "[Launcher] 별도 터미널에서 'ros2 run lidar_wander trigger_fall --room bedroom1' 등으로 낙상 테스트를 바로 할 수 있습니다!"
-        cd "${STORM_SIM_DIR}"
+        cd "${RL_ROOT_DIR}"
         "${VENV_PY}" rl_training/algorithms/train_storm.py \
             --config "${CONFIG_FILE}" \
             --total-steps "${TOTAL_STEPS}" \
             --eval-every 2500 \
             --save-every 500 \
             --live-export-path "${LIVE_CKPT}" \
-            --log-dir "${STORM_SIM_DIR}/runs/storm_4060_fast" \
-            --save-path "${STORM_SIM_DIR}/checkpoints/storm_4060.pt" \
+            --log-dir "${RL_STATE_DIR}/runs/storm_4060_fast" \
+            --save-path "${RL_STATE_DIR}/checkpoints/storm_4060.pt" \
             --auto-export-onnx \
             "${SCEN_TRAIN_ARG[@]}" \
             "${TDMPC2_ARGS[@]}" \
@@ -398,7 +397,7 @@ case "${MODE}" in
 
     mobi)
         TOTAL_STEPS="${STEPS:-1500}"
-        mkdir -p "${STORM_SIM_DIR}/checkpoints" "${STORM_SIM_DIR}/runs"
+        mkdir -p "${RL_STATE_DIR}/checkpoints" "${RL_STATE_DIR}/runs"
         echo "=================================================================="
         echo " [MODE: mobi] 경량 3D 거실(mobi_living_room) + train_4060 실시간 학습"
         echo " Config : ${CONFIG_FILE}"
@@ -411,12 +410,12 @@ case "${MODE}" in
         if [[ "${SOFTWARE_GL}" == "true" ]]; then
             MOBI_ARGS+=(--software-gl)
         fi
-        setsid bash "${STORM_SIM_DIR}/rl_training/gazebo/launch_mobi_gazebo.sh" "${MOBI_ARGS[@]}" &
+        setsid bash "${RL_STATE_DIR}/gazebo/launch_mobi_gazebo.sh" "${MOBI_ARGS[@]}" &
         PGIDS+=($!)
         wait_for_odom 15
         sleep 1
 
-        cd "${STORM_SIM_DIR}"
+        cd "${RL_ROOT_DIR}"
         "${VENV_PY}" rl_training/scripts/train_gazebo_demo.py \
             --config "${CONFIG_FILE}" \
             --backend ros2 \
@@ -426,8 +425,8 @@ case "${MODE}" in
             --episode-steps 180 \
             --save-every 200 \
             --print-every 10 \
-            --save-path "${STORM_SIM_DIR}/checkpoints/storm_4060_gazebo.pt" \
-            --log-dir "${STORM_SIM_DIR}/runs/storm_4060_gazebo" \
+            --save-path "${RL_STATE_DIR}/checkpoints/storm_4060_gazebo.pt" \
+            --log-dir "${RL_STATE_DIR}/runs/storm_4060_gazebo" \
             "${TDMPC2_ARGS[@]}" \
             "${RESUME_ARGS[@]}"
         ;;

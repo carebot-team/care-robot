@@ -2,7 +2,7 @@
 
 모비(TurtleBot3 Waffle 기반)가 실제 아파트·주택 구조의 3D Gazebo Harmonic 환경에서 자율 탐색·주인 동행·낙상 확인을 수행하고, **직접 학습한 STORM 정책** 또는 **다른 AI 개발자가 만든 월드모델(`feat/care_rl-world-model` 등)** 을 플러그앤플레이로 시뮬레이션·검증할 수 있도록 구성한 독립 워크스페이스입니다.
 
-- **협업·병합 분리 원칙**: Jetson Orin에서 빌드되는 `ros2_ws/` 및 `feat/care_rl-world-model` 브랜치의 `rl_training/`과 충돌하지 않도록, 시뮬레이션 전용 ROS 2 패키지(`lidar_wander`)와 Gazebo-STORM 학습·평가 연동 런타임을 모두 `gazebo_world/` 하위에 독립 배치했습니다.
+- **협업·빌드 분리 원칙**: Jetson Orin에서 빌드되는 `ros2_ws/`와 충돌하지 않도록 시뮬레이션 전용 ROS 2 패키지(`lidar_wander`)와 통합 런처는 `gazebo_world/` 하위에 독립 배치하고, STORM/TD-MPC2 학습·평가 런타임은 저장소 루트의 `rl_training/`을 단일 원본으로 공유합니다.
 - **모델 바이너리 미포함**: `.pt`, `.pth`, `.onnx`, `.ts` 체크포인트와 `runs/` 학습 로그는 `gazebo_world/.gitignore`로 제외됩니다.
 
 ---
@@ -43,30 +43,11 @@ gazebo_world/
 │  │  ├─ storm_care_node.py                   # ROS 2 플러그앤플레이 STORM + A* 하이브리드 낙상 대응 노드
 │  │  └─ trigger_fall.py                      # 방별 낙상 3D 연출 + /fall_alert 발행 CLI
 │  └─ scripts/                                # ROS 2 실행 진입점 (camera_viewer, storm_care_node, trigger_fall)
-└─ storm_sim/                                 # feat/gazebo-world 단독 학습·평가용 Gazebo-STORM 연동 런타임
-   ├─ pyproject.toml
-   └─ rl_training/
-      ├─ configs/                             # GPU별 학습 설정 (train_4060.yaml, train_4070s.yaml, dev_1660.yaml)
-      ├─ common/
-      │  ├─ schema.py                         # 52D 관측 / 11D 행동 규격, 역할별 친밀도 하한(주인>=0.45/가족>=0.28), 명령 과부하 분석
-      │  ├─ state_aggregator.py               # 10 Hz 비동기 센서 화이트보드 + 공간 방문 친숙도 + 모호 화자 욕설 귀속
-      │  ├─ affective_model.py                # 연속 확률적 정서·신뢰도 엔진 (Ornstein-Uhlenbeck SDE + 가족 사회적 완충)
-      │  ├─ organic_emotions.py               # 8대 연속 교집합 감정(갸우뚱→어지러움/삐짐↔침울/놀람/기쁨/공포/행복) + 긍정/부정 의사표현
-      │  ├─ elder_belief.py                   # Option-B POMDP 신념 추적기 (시각 기억 + 음향 + 이름호출 DOA + STORM WM 예측 궤적)
-      │  └─ safety_shield.py                  # 0~4순위 안전 브레이크 (카메라 인식 전용 낙상 확정 + 착각정정 + 지속 시선 락)
-      ├─ envs/
-      │  ├─ care_sim_env.py                   # 고속 오프라인 RL 학습 환경 (카메라 주시·동행 시야 유지·WM 재포착 보상)
-      │  └─ gazebo_care_env.py                # 3D Gazebo Harmonic 연동 Gymnasium 환경 (2배속, 비순간이동, 3단계 모드 게이트)
-      ├─ world_model/
-      │  ├─ storm.py                          # STORM v2 월드모델 (Two-Hot SymLog 분포 크리틱/보상, Slow EMA 타깃, 5-95% 리턴 정규화, 저크 억제)
-      │  ├─ expressive_motion.py              # 7개 상호배타 감정(비중첩) × 4스타일(DIAYN 복수 행동) 6-DOF RL 표현 모듈 + 반복 억제 스케줄러
-      │  ├─ tdmpc2.py                         # TD-MPC2 SimNorm 잠재동역학 + Two-Hot Twin-Q + 안전비용 + 스타일 조건부 표현 + Safe-MPPI
-      │  └─ hybrid.py                         # 계층적 STORM v2(장기 문맥·의도·KL) + TD-MPC2 Safe-MPPI(단기 안전 연속제어·6-DOF 표현) 조율자
-      ├─ algorithms/train_storm.py            # 시간 제한(--max-minutes) 고속 오프라인 학습 + ONNX 자동 내보내기
-      ├─ export/export_onnx.py                # 정적 ONNX 추출 및 수치 오차 검증
-      ├─ scripts/train_gazebo_demo.py         # 3D Gazebo 실시간 학습/평가(--eval-only) 드라이버
-      └─ tests/test_gazebo_world.py           # SDF·브리지·C++·카메라 낙상 락·WM 추적·전환 게이트 자동 테스트
+└─ tests/
+   └─ test_gazebo_world.py                    # SDF·브리지·C++·카메라 낙상 락·WM 추적·전환 게이트 자동 테스트
 ```
+
+> 월드모델·강화학습 코어(`STORM v2`, `TD-MPC2`, `CareSimEnv`, `GazeboCareEnv`, `SafetyShield`, `StateAggregator`, `60D` 스키마 등)는 저장소 루트의 [`rl_training/`](../rl_training/README.md)을 단일 원본으로 사용합니다.
 
 ---
 
@@ -82,7 +63,7 @@ gazebo_world/
 bash gazebo_world/build_gazebo_ws.sh
 
 # 2) (선택) STORM 학습/평가용 Python 가상환경 최초 설치
-bash gazebo_world/storm_sim/rl_training/scripts/setup_wsl_ros2_gazebo.sh
+bash rl_training/scripts/setup_wsl_ros2_gazebo.sh
 ```
 
 ---
@@ -143,7 +124,7 @@ bash gazebo_world/run_train4060_gazebo.sh --mode train-only --minutes 40
 
 # 기존 체크포인트에서 이어서 추가 학습
 bash gazebo_world/run_train4060_gazebo.sh --mode train-only --minutes 40 \
-  --resume gazebo_world/storm_sim/checkpoints/storm_4060_trained.pt
+  --resume rl_training/checkpoints/storm_4060_trained.pt
 ```
 
 ### 4.2 학습 도중에도 다른 터미널에서 바로 Gazebo 시뮬레이션 관전
@@ -229,5 +210,5 @@ VLM을 **Gemma**로 교체할 때 `/perception/scene_context` (`std_msgs/String`
 ## 7. 자동 테스트 실행
 
 ```bash
-PYTHONPATH=gazebo_world/storm_sim ~/mobi_wsl_venv/bin/python -m pytest gazebo_world/storm_sim/rl_training/tests/test_gazebo_world.py -v
+PYTHONPATH=. ~/mobi_wsl_venv/bin/python -m pytest gazebo_world/tests/test_gazebo_world.py -v
 ```

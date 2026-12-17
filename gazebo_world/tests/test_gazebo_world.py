@@ -11,10 +11,12 @@ from pathlib import Path
 import numpy as np
 import yaml
 
-RL_ROOT = Path(__file__).resolve().parents[1]
-STORM_SIM_DIR = RL_ROOT.parent
-GAZEBO_WORLD_DIR = STORM_SIM_DIR.parent
+GAZEBO_WORLD_DIR = Path(__file__).resolve().parents[1]
+REPO_ROOT = GAZEBO_WORLD_DIR.parent
+RL_ROOT = REPO_ROOT / "rl_training"
 LIDAR_PKG_DIR = GAZEBO_WORLD_DIR / "ros2_pkg" / "lidar_wander"
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
 
 from rl_training.algorithms.train_storm import train as train_storm_offline
 from rl_training.common.affective_model import PersonCue, ProbabilisticAffectiveEngine

@@ -18,13 +18,11 @@ from typing import Any
 
 import numpy as np
 
-# Auto-discover care-robot rl_training (gazebo_world/storm_sim or repo root rl_training) & Python venv
+# Auto-discover care-robot rl_training (repo root rl_training) & Python venv
 _THIS_FILE = Path(__file__).resolve()
 _CANDIDATE_RL_ROOTS = [
     os.environ.get("CARE_ROBOT_RL_DIR", ""),
-    str(_THIS_FILE.parents[4] / "storm_sim") if len(_THIS_FILE.parents) > 4 else "",
     str(_THIS_FILE.parents[5]) if len(_THIS_FILE.parents) > 5 else "",
-    os.path.expanduser("~/care-robot/gazebo_world/storm_sim"),
     os.path.expanduser("~/care-robot"),
 ]
 for _root in _CANDIDATE_RL_ROOTS:

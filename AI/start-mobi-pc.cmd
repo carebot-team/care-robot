@@ -42,9 +42,9 @@ if not errorlevel 1 (
 
 echo Connecting to Orin at %MOBI_ORIN_HOST%...
 echo Keep this window open. Dashboard: http://127.0.0.1:18090
-ssh.exe -NT -o ExitOnForwardFailure=yes -R 127.0.0.1:18083:127.0.0.1:8082 -L 127.0.0.1:18090:127.0.0.1:8090 "jetsonorin@%MOBI_ORIN_HOST%"
+ssh.exe -NT -o ExitOnForwardFailure=yes -R 127.0.0.1:18081:127.0.0.1:8081 -R 127.0.0.1:18083:127.0.0.1:8082 -L 127.0.0.1:18090:127.0.0.1:8090 "jetsonorin@%MOBI_ORIN_HOST%"
 if errorlevel 1 (
-    echo SSH tunnel failed. If port 18083 is in use, close the previous STT tunnel and retry.
+    echo SSH tunnel failed. If port 18081 or 18083 is in use, close the previous STT tunnel and retry.
     goto :fail
 )
 exit /b 0

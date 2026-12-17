@@ -9,7 +9,7 @@ if not "%~1"=="" if /i not "%~1"=="--check" (
 set "RUNTIME=%~dp0runtime"
 set "SERVER=%RUNTIME%\llama-server.exe"
 set "MODEL=%~dp0models\kanana-1.5-8b-q4km.gguf"
-set "LORA=%~dp0models\kanana-8b-care-lora-v6.gguf"
+set "LORA=%~dp0models\kanana-8b-care-lora-v9e.gguf"
 
 for %%F in ("%SERVER%" "%MODEL%" "%LORA%") do (
     if not exist "%%~F" (
@@ -27,7 +27,7 @@ if /i "%~1"=="--check" (
         exit /b 1
     )
     popd
-    echo Kanana server, base model and v6 LoRA found.
+    echo Kanana server, base model and v9e LoRA found.
     exit /b 0
 )
 

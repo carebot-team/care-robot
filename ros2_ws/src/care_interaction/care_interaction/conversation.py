@@ -305,12 +305,12 @@ class Conversation(Node):
                     continue
                 self.publish_state(InteractionState.LISTENING, rt.current_user_id(self.observation()))
                 if self.dashboard:
-                    self.dashboard.state.update_mic("듣는 중")
+                    self.dashboard.state.update_mic(getattr(self.ear, "unavailable", None) or "듣는 중")
                 try:
                     user_text = self.ear.listen()
                 finally:
                     if self.dashboard and self.dashboard.state.conversation_enabled():
-                        self.dashboard.state.update_mic("대기 중")
+                        self.dashboard.state.update_mic(getattr(self.ear, "unavailable", None) or "대기 중")
                 if not user_text:
                     continue
                 self.publish_heard(user_text)

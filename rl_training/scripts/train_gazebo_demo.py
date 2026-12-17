@@ -28,7 +28,7 @@ from rl_training.algorithms.train_storm import (
     resolve_amp_dtype,
 )
 from rl_training.common.schema import NUM_INTENTS, STATE_DIM, TOTAL_ACTION_DIM
-from rl_training.envs.gazebo_care_env import GazeboCareEnv
+from rl_training.envs.gazebo_care_env import DEFAULT_LIDAR_WANDER_DIR, GazeboCareEnv
 from rl_training.world_model.hybrid import (
     HybridStormTDMPC2,
     build_tdmpc2_config,
@@ -638,7 +638,7 @@ def main() -> int:
     parser.add_argument(
         "--live-export-path",
         type=Path,
-        default=Path("/home/ubuntu/ros2_ws/src/lidar_wander/models/storm/storm_4060_latest.pt"),
+        default=DEFAULT_LIDAR_WANDER_DIR / "models" / "storm" / "storm_4060_latest.pt",
     )
     parser.add_argument("--save-every", type=int, default=200)
     parser.add_argument("--print-every", type=int, default=10)

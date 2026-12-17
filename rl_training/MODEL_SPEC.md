@@ -76,11 +76,11 @@
 - **VRAM / 지연 예산**: `StormDeployPolicy` ONNX/TensorRT FP16 (`< 150 MB`, `< 6 ms`) + `TDMPC2 Safe-MPPI` (`latent=256, H=4, N=128, 3 iter`: `~15 MB`, `< 6 ms`) → 합산 **`~165 MB` / `< 12 ms`** (10 Hz 100 ms 예산 대비 8배 이상 여유).
 - **통합 학습 및 Gazebo 평가 실행**:
   ```bash
-  # STORM v2 + TD-MPC2 공동 40분 고속 학습 (기본 활성화)
-  /home/ubuntu/care-robot/run_train4060_gazebo.sh --mode train-only --minutes 40
+  # STORM v2 + TD-MPC2 공동 40분 고속 학습 (기본 활성화, gazebo_world/ 통합 런처 사용)
+  bash gazebo_world/run_train4060_gazebo.sh --mode train-only --minutes 40
 
   # 학습된 통합 체크포인트로 미학습 3D Gazebo 스튜디오 평가 (Safe-MPPI 자동 활성화)
-  /home/ubuntu/care-robot/run_train4060_gazebo.sh --mode eval --world unseen_studio --scenario stress_all --steps 2000
+  bash gazebo_world/run_train4060_gazebo.sh --mode eval --world unseen_studio --scenario stress_all --steps 2000
 
   # STORM 단독 비교(Ablation) 실행 시
   python rl_training/algorithms/train_storm.py --config rl_training/configs/train_4060.yaml --no-tdmpc2

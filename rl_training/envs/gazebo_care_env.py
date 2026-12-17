@@ -106,8 +106,23 @@ except ImportError:  # pragma: no cover
     HAS_GZ_TRANSPORT = False
 
 
-DEFAULT_PLAN_HOME_WORLD = Path("/home/ubuntu/ros2_ws/src/lidar_wander/worlds/plan_home.world")
-DEFAULT_UNSEEN_STUDIO_WORLD = Path("/home/ubuntu/ros2_ws/src/lidar_wander/worlds/unseen_studio.world")
+def _resolve_lidar_wander_pkg() -> Path:
+    """Locate the lidar_wander package (env -> in-repo gazebo_world/ros2_pkg -> ~/ros2_ws/src)."""
+    repo_root = Path(__file__).resolve().parents[2]
+    candidates = [
+        Path(os.environ["LIDAR_WANDER_DIR"]) if os.environ.get("LIDAR_WANDER_DIR") else None,
+        repo_root / "gazebo_world" / "ros2_pkg" / "lidar_wander",
+        Path.home() / "ros2_ws" / "src" / "lidar_wander",
+    ]
+    for c in candidates:
+        if c is not None and c.is_dir():
+            return c
+    return repo_root / "gazebo_world" / "ros2_pkg" / "lidar_wander"
+
+
+DEFAULT_LIDAR_WANDER_DIR = _resolve_lidar_wander_pkg()
+DEFAULT_PLAN_HOME_WORLD = DEFAULT_LIDAR_WANDER_DIR / "worlds" / "plan_home.world"
+DEFAULT_UNSEEN_STUDIO_WORLD = DEFAULT_LIDAR_WANDER_DIR / "worlds" / "unseen_studio.world"
 
 # Verified collision-free room coordinates in expanded plan_home.world (15m x 15m)
 PLAN_HOME_ROOMS: list[tuple[str, float, float]] = [
@@ -166,7 +181,7 @@ ALL_PERSONAS = (
 
 def _load_sdf_planner(world_path: Path) -> Any:
     """Import SdfHousePlanner from lidar_wander workspace if available."""
-    ws_pkg = Path("/home/ubuntu/ros2_ws/src/lidar_wander")
+    ws_pkg = _resolve_lidar_wander_pkg()
     if ws_pkg.exists() and str(ws_pkg) not in sys.path:
         sys.path.insert(0, str(ws_pkg))
     from lidar_wander.sdf_planner import SdfHousePlanner  # type: ignore

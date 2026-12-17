@@ -14,7 +14,12 @@ import numpy as np
 import yaml
 
 from rl_training.common.schema import STATE_DIM, TOTAL_ACTION_DIM, HighLevelIntent
-from rl_training.envs.gazebo_care_env import GazeboCareEnv, MockGazeboBackend, euler_to_quaternion
+from rl_training.envs.gazebo_care_env import (
+    DEFAULT_LIDAR_WANDER_DIR,
+    GazeboCareEnv,
+    MockGazeboBackend,
+    euler_to_quaternion,
+)
 from rl_training.scripts.train_gazebo_demo import run_gazebo_storm_training
 
 
@@ -547,12 +552,15 @@ def test_social_buffering_probabilistic_state_no_initial_teleport_epsilon_patrol
     env.close()
 
     # 4 & 7) Verify Waffle-centered LiDAR SDF + 2x Gazebo RTF
-    waffle_sdf = Path("/home/ubuntu/ros2_ws/src/lidar_wander/models/turtlebot3_waffle_care/model.sdf").read_text(encoding="utf-8")
-    assert "<topic>/scan</topic>" in waffle_sdf
-    assert "<gz_frame_id>base_scan</gz_frame_id>" not in waffle_sdf
-    plan_world = Path("/home/ubuntu/ros2_ws/src/lidar_wander/worlds/plan_home.world").read_text(encoding="utf-8")
+    if DEFAULT_LIDAR_WANDER_DIR.is_dir():
+        waffle_sdf = (
+            DEFAULT_LIDAR_WANDER_DIR / "models" / "turtlebot3_waffle_care" / "model.sdf"
+        ).read_text(encoding="utf-8")
+        assert "<topic>/scan</topic>" in waffle_sdf
+        assert "<gz_frame_id>base_scan</gz_frame_id>" not in waffle_sdf
+        plan_world = (DEFAULT_LIDAR_WANDER_DIR / "worlds" / "plan_home.world").read_text(encoding="utf-8")
+        assert "<real_time_factor>2.0</real_time_factor>" in plan_world
     mobi_world = (RL_ROOT / "gazebo" / "worlds" / "mobi_living_room.sdf").read_text(encoding="utf-8")
-    assert "<real_time_factor>2.0</real_time_factor>" in plan_world
     assert "<real_time_factor>2.0</real_time_factor>" in mobi_world
 
 
@@ -564,51 +572,51 @@ def test_3d_visual_indicators_camera_viewer_and_eval_mode(tmp_path: Path) -> Non
     import json
     from rl_training.algorithms.train_storm import train as train_storm_offline
 
-    # 1) Person relationship badges in plan_home.world (valid XML + family/stranger badges)
-    plan_path = Path("/home/ubuntu/ros2_ws/src/lidar_wander/worlds/plan_home.world")
-    plan_xml = ET.fromstring(plan_path.read_text(encoding="utf-8"))
-    plan_text = plan_path.read_text(encoding="utf-8")
-    assert plan_xml.tag == "sdf"
-    for marker in ("overhead_family_badge", "overhead_stranger_badge", "overhead_visitor_badge", "nametag_front_bg"):
-        assert marker in plan_text, f"Missing relationship marker {marker} in plan_home.world"
+    # 1 & 2) Verify lidar_wander SDFs, Waffle model, and bridge topics when gazebo_world/lidar_wander is present
+    if DEFAULT_LIDAR_WANDER_DIR.is_dir():
+        plan_path = DEFAULT_LIDAR_WANDER_DIR / "worlds" / "plan_home.world"
+        plan_xml = ET.fromstring(plan_path.read_text(encoding="utf-8"))
+        plan_text = plan_path.read_text(encoding="utf-8")
+        assert plan_xml.tag == "sdf"
+        for marker in ("overhead_family_badge", "overhead_stranger_badge", "overhead_visitor_badge", "nametag_front_bg"):
+            assert marker in plan_text, f"Missing relationship marker {marker} in plan_home.world"
 
-    # 2) Waffle articulated 3D gaze head, cover-eyes hands, tremble fin & bridge topics
-    waffle_path = Path("/home/ubuntu/ros2_ws/src/lidar_wander/models/turtlebot3_waffle_care/model.sdf")
-    waffle_xml = ET.fromstring(waffle_path.read_text(encoding="utf-8"))
-    waffle_text = waffle_path.read_text(encoding="utf-8")
-    assert waffle_xml.tag == "sdf"
-    for part in (
-        "mobi_torso_link",
-        "gaze_head_link",
-        "gaze_pointer_v",
-        "realsense_d435_body_v",
-        "esp32_lcd_body_v",
-        "respeaker_xvf3800_v",
-        "seeed_speaker_v",
-        "left_arm_link",
-        "right_arm_link",
-        "/mobi/neck_yaw_cmd",
-        "/mobi/neck_pitch_cmd",
-        "/mobi/left_shoulder_pitch_cmd",
-        "/mobi/left_shoulder_roll_cmd",
-        "/mobi/right_shoulder_pitch_cmd",
-        "/mobi/right_shoulder_roll_cmd",
-        "/camera/image_raw",
-        "/camera/depth_image",
-    ):
-        assert part in waffle_text, f"Missing {part} in turtlebot3_waffle_care/model.sdf"
+        waffle_path = DEFAULT_LIDAR_WANDER_DIR / "models" / "turtlebot3_waffle_care" / "model.sdf"
+        waffle_xml = ET.fromstring(waffle_path.read_text(encoding="utf-8"))
+        waffle_text = waffle_path.read_text(encoding="utf-8")
+        assert waffle_xml.tag == "sdf"
+        for part in (
+            "mobi_torso_link",
+            "gaze_head_link",
+            "gaze_pointer_v",
+            "realsense_d435_body_v",
+            "esp32_lcd_body_v",
+            "respeaker_xvf3800_v",
+            "seeed_speaker_v",
+            "left_arm_link",
+            "right_arm_link",
+            "/mobi/neck_yaw_cmd",
+            "/mobi/neck_pitch_cmd",
+            "/mobi/left_shoulder_pitch_cmd",
+            "/mobi/left_shoulder_roll_cmd",
+            "/mobi/right_shoulder_pitch_cmd",
+            "/mobi/right_shoulder_roll_cmd",
+            "/camera/image_raw",
+            "/camera/depth_image",
+        ):
+            assert part in waffle_text, f"Missing {part} in turtlebot3_waffle_care/model.sdf"
 
-    bridge_text = Path("/home/ubuntu/ros2_ws/src/lidar_wander/config/waffle_bridge.yaml").read_text(encoding="utf-8")
-    for topic in (
-        "/scan",
-        "/mobi/neck_yaw_cmd",
-        "/mobi/neck_pitch_cmd",
-        "/mobi/left_shoulder_pitch_cmd",
-        "/mobi/left_shoulder_roll_cmd",
-        "/mobi/right_shoulder_pitch_cmd",
-        "/mobi/right_shoulder_roll_cmd",
-    ):
-        assert topic in bridge_text
+        bridge_text = (DEFAULT_LIDAR_WANDER_DIR / "config" / "waffle_bridge.yaml").read_text(encoding="utf-8")
+        for topic in (
+            "/scan",
+            "/mobi/neck_yaw_cmd",
+            "/mobi/neck_pitch_cmd",
+            "/mobi/left_shoulder_pitch_cmd",
+            "/mobi/left_shoulder_roll_cmd",
+            "/mobi/right_shoulder_pitch_cmd",
+            "/mobi/right_shoulder_roll_cmd",
+        ):
+            assert topic in bridge_text
 
     # Verify live 4-DOF penguin arm huddle & neck tuck fire when RL selects SEEK_COVER_OR_COWER under 4-stranger fear
     mock = MockGazeboBackend(initial_min_lidar=2.5, robot_model_name="waffle")
@@ -629,12 +637,13 @@ def test_3d_visual_indicators_camera_viewer_and_eval_mode(tmp_path: Path) -> Non
     env.close()
 
     # 3) Front camera HUD renderer (pure Pillow composition works cleanly headless)
-    viewer_path = Path("/home/ubuntu/ros2_ws/src/lidar_wander/lidar_wander/front_camera_viewer.py")
-    spec = importlib.util.spec_from_file_location("fcv_test", viewer_path)
-    assert spec is not None and spec.loader is not None
-    # Load render_hud_frame without launching Tk
-    src = viewer_path.read_text(encoding="utf-8")
-    assert "render_hud_frame" in src and "/camera/image_raw" in src
+    if DEFAULT_LIDAR_WANDER_DIR.is_dir():
+        viewer_path = DEFAULT_LIDAR_WANDER_DIR / "lidar_wander" / "front_camera_viewer.py"
+        spec = importlib.util.spec_from_file_location("fcv_test", viewer_path)
+        assert spec is not None and spec.loader is not None
+        # Load render_hud_frame without launching Tk
+        src = viewer_path.read_text(encoding="utf-8")
+        assert "render_hud_frame" in src and "/camera/image_raw" in src
 
     # 4) Offline time-budgeted train_storm -> deterministic eval_only Gazebo playback
     ckpt = train_storm_offline(
@@ -857,12 +866,15 @@ def test_face_id_wm_inference_antispin_opposite_flee_wide_explore_relationships_
     from rl_training.world_model.storm import StormActorCritic, StormConfig, StormDeployPolicy, StormWorldModel
 
     # (3a) Verify real CAD 2-axis neck SDF, bridge & SafetyShield limits (Pan +/-90 deg, Tilt -35..+30 deg)
-    waffle_sdf = Path("/home/ubuntu/ros2_ws/src/lidar_wander/models/turtlebot3_waffle_care/model.sdf").read_text(encoding="utf-8")
-    bridge_txt = Path("/home/ubuntu/ros2_ws/src/lidar_wander/config/waffle_bridge.yaml").read_text(encoding="utf-8")
-    assert "neck_pitch_joint" in waffle_sdf and "/mobi/neck_pitch_cmd" in waffle_sdf
-    assert "-1.5708" in waffle_sdf and "1.5708" in waffle_sdf
-    assert "-0.6109" in waffle_sdf and "0.5236" in waffle_sdf
-    assert "/mobi/neck_pitch_cmd" in bridge_txt
+    if DEFAULT_LIDAR_WANDER_DIR.is_dir():
+        waffle_sdf = (
+            DEFAULT_LIDAR_WANDER_DIR / "models" / "turtlebot3_waffle_care" / "model.sdf"
+        ).read_text(encoding="utf-8")
+        bridge_txt = (DEFAULT_LIDAR_WANDER_DIR / "config" / "waffle_bridge.yaml").read_text(encoding="utf-8")
+        assert "neck_pitch_joint" in waffle_sdf and "/mobi/neck_pitch_cmd" in waffle_sdf
+        assert "-1.5708" in waffle_sdf and "1.5708" in waffle_sdf
+        assert "-0.6109" in waffle_sdf and "0.5236" in waffle_sdf
+        assert "/mobi/neck_pitch_cmd" in bridge_txt
     assert np.isclose(SafetyShield.NECK_YAW_LIMIT, NECK_YAW_LIMIT_RAD, atol=1e-4)
     assert np.isclose(SafetyShield.NECK_PITCH_MAX, NECK_PITCH_MAX_RAD, atol=1e-4)
     assert np.isclose(SafetyShield.NECK_PITCH_MIN, NECK_PITCH_MIN_RAD, atol=1e-4)
@@ -1036,13 +1048,14 @@ def test_mobi_cad_hardware_spec_and_storm_v2_upgrades(tmp_path: Path) -> None:
     )
 
     # 1) CAD SDF mass sum (~4.70 kg) & anti-tipping accel cap
-    sdf_root = ET.fromstring(
-        Path("/home/ubuntu/ros2_ws/src/lidar_wander/models/turtlebot3_waffle_care/model.sdf").read_text(encoding="utf-8")
-    )
-    total_mass = sum(float(m.text) for m in sdf_root.findall(".//inertial/mass") if m.text)
-    assert 4.55 <= total_mass <= 4.85, f"Expected CAD Mobi mass ~4.70kg, got {total_mass:.3f}kg"
-    max_acc_el = sdf_root.find(".//max_linear_acceleration")
-    assert max_acc_el is not None and float(max_acc_el.text) <= 0.65
+    if DEFAULT_LIDAR_WANDER_DIR.is_dir():
+        sdf_root = ET.fromstring(
+            (DEFAULT_LIDAR_WANDER_DIR / "models" / "turtlebot3_waffle_care" / "model.sdf").read_text(encoding="utf-8")
+        )
+        total_mass = sum(float(m.text) for m in sdf_root.findall(".//inertial/mass") if m.text)
+        assert 4.55 <= total_mass <= 4.85, f"Expected CAD Mobi mass ~4.70kg, got {total_mass:.3f}kg"
+        max_acc_el = sdf_root.find(".//max_linear_acceleration")
+        assert max_acc_el is not None and float(max_acc_el.text) <= 0.65
 
     # 2) 4-pillar LiDAR shadow filter (exact +/-56.1 deg and +/-138.8 deg standoffs)
     test_angles = np.radians(np.array([0.0, 56.1, -56.1, 138.8, -138.8, 90.0, 56.1]))

@@ -143,14 +143,14 @@ rl_training\.venv\Scripts\tensorboard.exe --logdir rl_training\runs
 
 ```powershell
 # 1) [최초 1회] ROS 2 Jazzy + Gazebo Harmonic + 통합 CUDA venv(~/mobi_wsl_venv) 설치
-wsl -d Ubuntu-24.04 -- bash /mnt/d/robotics/care-robot/rl_training/scripts/setup_wsl_ros2_gazebo.sh
+wsl -d Ubuntu-24.04 -- bash ~/care-robot/rl_training/scripts/setup_wsl_ros2_gazebo.sh
 
 # 2) [터미널 1] 3D 거실 월드 + ROS 2 브리지 실행 (화면이 검으면 뒤에 --software-gl 추가)
-wsl -d Ubuntu-24.04 -- bash /mnt/d/robotics/care-robot/rl_training/gazebo/launch_mobi_gazebo.sh
+wsl -d Ubuntu-24.04 -- bash ~/care-robot/rl_training/gazebo/launch_mobi_gazebo.sh
 
 # 3) [터미널 2] 3D Gazebo 안에서 실시간 STORM 월드모델 + 강화학습 실행
 #    (2D에서 미리 학습한 체크포인트가 있으면 --resume 으로 이어서 빠른 적응 가능!)
-wsl -d Ubuntu-24.04 -- bash -lc "source /opt/ros/jazzy/setup.bash && export ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST && source ~/mobi_wsl_venv/bin/activate && python /mnt/d/robotics/care-robot/rl_training/scripts/train_gazebo_demo.py --backend ros2 --total-steps 1000 --print-every 10"
+wsl -d Ubuntu-24.04 -- bash -lc "source /opt/ros/jazzy/setup.bash && export ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST && source ~/mobi_wsl_venv/bin/activate && python ~/care-robot/rl_training/scripts/train_gazebo_demo.py --backend ros2 --total-steps 1000 --print-every 10"
 ```
 
 ---

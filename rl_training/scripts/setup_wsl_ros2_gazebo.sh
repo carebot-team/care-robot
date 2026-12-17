@@ -60,5 +60,5 @@ fi
 
 echo ""
 echo "Setup complete! Open a new WSL2 Ubuntu-24.04 shell or run: source ~/.bashrc"
-echo "  1) Terminal 1 (3D Gazebo): bash /mnt/d/robotics/care-robot/rl_training/gazebo/launch_mobi_gazebo.sh"
-echo "  2) Terminal 2 (3D STORM):  source ~/mobi_wsl_venv/bin/activate && python /mnt/d/robotics/care-robot/rl_training/scripts/train_gazebo_demo.py --backend ros2"
+echo "  1) Terminal 1 (3D Gazebo): bash <care-robot>/rl_training/gazebo/launch_mobi_gazebo.sh"
+echo "  2) Terminal 2 (3D STORM):  source ~/mobi_wsl_venv/bin/activate && python <care-robot>/rl_training/scripts/train_gazebo_demo.py --backend ros2"

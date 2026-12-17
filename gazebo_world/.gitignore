@@ -1,0 +1,28 @@
+# ROS 2 colcon 빌드 산출물
+.ros2_build/
+build/
+install/
+log/
+
+# Python / pytest 캐시
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.venv/
+
+# 학습 체크포인트, TensorBoard 로그, 대용량 모델 바이너리 (git 미포함)
+checkpoints/
+runs/
+logs/
+outputs/
+*.pt
+*.pth
+*.ts
+*.onnx
+*.engine
+*.npz
+*.parquet
+*.bag
+*.db3
+*.mcap

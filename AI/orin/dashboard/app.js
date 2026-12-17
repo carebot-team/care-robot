@@ -144,6 +144,8 @@ function render(data) {
   text("micStatus", data.mic_status);
   text("userText", data.user_text, "아직 인식된 문장이 없습니다.");
   text("aiText", data.ai_text, "아직 생성된 답변이 없습니다.");
+  text("fallStatus", data.fall_status, "");
+  $("fallStatus").classList.toggle("hidden", !data.fall_status);
   service("qwenDot", data.services.qwen);
   service("kananaDot", data.services.kanana);
   service("typecastDot", data.services.typecast);

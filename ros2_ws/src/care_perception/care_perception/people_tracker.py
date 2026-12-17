@@ -34,8 +34,9 @@ from care_interfaces.msg import Person, PersonArray
 from care_interfaces.action import RegisterFace
 from care_perception.people_utils import (
     FER_EVERY_SEC, JUDGE_PROMPT, REGISTER_GAP_SEC, SCENE_ACTIONS, VOTE_FRAMES,
-    FaceBaseline, IdentityVote, check_registration,
-    clip_valence, deproject, face_center_depth, final_emotion_action, id_confidence, parse_judge, stable_state,
+    FaceBaseline, FaceDisplay, IdentityVote, check_registration,
+    clip_valence, deproject, face_center_depth, face_is_in_frame, final_emotion_action,
+    id_confidence, parse_judge, stable_state,
 )
 from care_perception.realsense_fall import read_image
 
@@ -105,6 +106,7 @@ class PeopleTracker(Node):
         self.latest = None             # (header, people[dict], jpeg, 받은 시각)
         self.judgments = deque(maxlen=VOTE_FRAMES)
         self.baseline = FaceBaseline()
+        self.display = FaceDisplay()
         self.last_judgment_at = float("-inf")
         self.next_vlm_at = 0.0
         self.last_vlm_error = float("-inf")
@@ -176,7 +178,8 @@ class PeopleTracker(Node):
             person = {"person_id": stable["user_id"], "id_confidence": id_confidence(stable["score"])}
 
         emotion = self.face_emotion.analyze(jpeg)
-        person["display_emotion"] = (emotion.get("emotion") or "") if emotion else ""
+        face_visible = face_is_in_frame(face, color.width, color.height)
+        person["face_scores"] = emotion["probs"] if emotion and face_visible else None
         person["raw_valence"] = emotion["valence"] if emotion else None
         person["valence"] = clip_valence(person["raw_valence"])
 
@@ -339,7 +342,11 @@ class PeopleTracker(Node):
                 self.last_face_error = now
             return
         self.latest = (future.header, people, jpeg, now)
-        self.face_display.publish(String(data=people[0]["display_emotion"] if people else ""))
+        scores = people[0]["face_scores"] if people else None
+        baseline_state = self.baseline.state
+        delta = self.baseline.delta if baseline_state in ("평소", "밝아짐", "가라앉음") else None
+        label = self.display.update(now, scores, face_present=bool(people), baseline_state=baseline_state, delta=delta)
+        self.face_display.publish(String(data=label))
         valence = people[0]["raw_valence"] if people else None
         self.baseline.update(now, bool(people), valence)
 

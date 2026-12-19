@@ -10,7 +10,7 @@ from pathlib import Path
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parent / "orin"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "orin"))
 from voice_vision_chat_whisper import STT_MAX_HINT_CHARS, STT_MAX_SAMPLES, WhisperEngine
 
 

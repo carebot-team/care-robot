@@ -38,7 +38,7 @@ PC에는 전용 가상환경에 `python -m pip install -r AI/gemma/requirements.
 ```powershell
 $env:MOBI_SSH = 'my-orin'
 $env:MOBI_WHISPER = 'C:\models\faster-whisper-small'
-.\AI\start-mobi-gemma.cmd
+.\AI\gemma\start-mobi-gemma.cmd
 ```
 
 MOBI_SSH는 호스트 키를 사전 확인한 본인 장치의 SSH 별칭입니다. 시작 시 Typecast에 안내문을 합성 요청합니다. `g`는 1턴, `three`는 최대 3턴, `q`는 종료입니다. 안내 후 한 번에 최대 15초 동안 듣습니다. 마이크 음성은 SSH로 PC에 전달되고 답변 텍스트는 외부 Typecast로 전송되므로 동의한 시험에서만 사용합니다. 화면에는 질문과 답변이 보입니다. 최근 문답 3쌍, 총 550자까지 유지하며 180초가 지나거나 대화를 초기화하면 비웁니다.

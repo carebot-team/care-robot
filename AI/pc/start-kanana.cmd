@@ -6,10 +6,10 @@ if not "%~1"=="" if /i not "%~1"=="--check" (
     exit /b 2
 )
 
-set "RUNTIME=%~dp0runtime"
+set "RUNTIME=%~dp0..\runtime"
 set "SERVER=%RUNTIME%\llama-server.exe"
-set "MODEL=%~dp0models\kanana-1.5-8b-q4km.gguf"
-set "LORA=%~dp0models\kanana-8b-care-lora-v9e.gguf"
+set "MODEL=%~dp0..\models\kanana-1.5-8b-q4km.gguf"
+set "LORA=%~dp0..\models\kanana-8b-care-lora-v9e.gguf"
 
 for %%F in ("%SERVER%" "%MODEL%" "%LORA%") do (
     if not exist "%%~F" (

@@ -4,8 +4,8 @@
 
 | 구분 | 실행 경로 | 상태 |
 | --- | --- | --- |
-| [Gemma 독립 시험](gemma/README.md) | `.\AI\start-mobi-gemma.cmd` | 전환 전 검증용 |
-| [Kanana 운영 경로](legacy/kanana/README.md) | `.\AI\start-mobi-pc.cmd` | 운영 및 복구 기준 |
+| [Gemma 독립 시험](gemma/README.md) | `.\AI\gemma\start-mobi-gemma.cmd` | 전환 전 검증용 |
+| [Kanana 운영 경로](pc/README.md) | `.\AI\pc\start-mobi-pc.cmd` | 운영 및 복구 기준 |
 
 [전환 계획](reports/model-migration.md) · [학습 이력](reports/gemma-training.md) · [비교 결과](reports/gemma-benchmark.md)
 
@@ -15,11 +15,10 @@ Gemma만 시험할 때는 아래 운영 절차를 실행하지 않습니다.
 
 ```text
 AI/
-├── README.md                 # 현재 운영 구성과 Gemma 전환 계획
-├── SETUP.md                  # 기존 시스템 설치와 설정
 ├── gemma/                    # 차기 주력 모델 독립 시험
-│   ├── inference/            # 4비트 Gemma와 Q 어댑터 실행
-│   ├── dialogue/             # 대화 문맥과 질문 의도 처리
+│   ├── start-mobi-gemma.cmd  # Windows Gemma 음성 시험 실행
+│   ├── inference/            # 4비트 모델과 Q 어댑터 실행
+│   ├── dialogue/             # 대화 문맥과 질문 의도
 │   ├── vision/               # 저장 사진의 인물·행동·위치 관측
 │   ├── semantic/             # 질문에 필요한 관측 항목 선택
 │   ├── voice/                # Whisper 음성 인식과 Typecast 합성
@@ -27,15 +26,16 @@ AI/
 │   ├── configs/              # 모델·프로젝터·어댑터 해시
 │   ├── experiments/          # 대화 문맥 유무 비교
 │   └── tests/                # 문맥·관측·연결 검사
-├── legacy/
-│   └── kanana/               # 기존 운영 경로와 복구 안내
-├── reports/
-│   ├── gemma-status.md       # 기존 Gemma 연구 현황
-│   ├── model-migration.md    # Kanana에서 Gemma로 전환할 계획
-│   ├── gemma-training.md     # 학습 이력과 어댑터 선정 근거
-│   └── gemma-benchmark.md    # 성능 비교와 확인된 한계
-├── start-mobi-pc.cmd         # 기존 Windows 운영 서버 실행
-└── start-mobi-gemma.cmd      # Gemma 독립 음성 시험 실행
+├── pc/                       # Windows 운영 서버
+│   ├── start-mobi-pc.cmd     # 대화·음성 인식 서버와 SSH 터널
+│   ├── start-kanana.cmd      # Kanana 모델 실행
+│   └── stt_server.py         # Whisper 음성 인식 서버
+├── orin/                     # Jetson Orin 앱과 대시보드
+│   ├── start-qwen.sh         # Qwen 비전 서버 실행
+│   └── robot-start.sh        # 단독 앱 점검과 음성 시험
+├── reports/                  # 전환 계획·학습 이력·성능 비교
+├── README.md                 # 구성과 실행 순서
+└── SETUP.md                  # 설치·설정·문제 해결
 ```
 
 ## 기존 운영 구성 실행 방법
@@ -45,13 +45,13 @@ AI/
 **1. Windows PowerShell — 대화·음성 인식 서버**
 
 ```powershell
-.\AI\start-mobi-pc.cmd
+.\AI\pc\start-mobi-pc.cmd
 ```
 
 **2. Orin 터미널 1 — 영상 인식 서버**
 
 ```bash
-bash AI/start-qwen.sh
+bash AI/orin/start-qwen.sh
 ```
 
 **3. Orin 터미널 2 — ROS 2 실행**

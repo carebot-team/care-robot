@@ -10,7 +10,7 @@
 
 이 저장소의 Kanana 실행기를 사용할 때는 `start-mobi-pc.cmd`의 `MOBI_KANANA`를 `%~dp0start-kanana.cmd`로 지정하세요. 모델은 `AI/models/`, 실행 환경은 `AI/runtime/`에 둡니다.
 
-[Gemma 독립 시험](../gemma/README.md)은 대기 메뉴에서 `q`로 종료합니다. 기존 서비스를 중단하거나 복원할 필요가 없습니다.
+[Gemma 독립 시험](../gemma/README.md)은 PC에서 `Ctrl+C`로 종료합니다. 기존 서비스를 중단하거나 복원할 필요가 없습니다.
 
 ## Windows 카나나 서버
 

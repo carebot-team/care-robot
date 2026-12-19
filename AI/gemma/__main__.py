@@ -29,48 +29,42 @@ def voice(infer):
     infer.system = GENERAL
     infer("한국어로 인사하세요.", (), None, 8)
     with connect() as exchange:
+        first = True
         while True:
-            cmd = input("g 한 번 / three 세 번 / q 종료 > ").strip()
-            if cmd == "q":
-                return
-            if cmd not in ("g", "three"):
+            print("음성 대화 중 · 종료하려면 ‘그만’ 또는 Ctrl+C", flush=True)
+            q = exchange(op="listen", cue=first)["text"].strip()
+            first = False
+            if not q:
                 continue
-            try:
-                for _ in range(3 if cmd == "three" else 1):
-                    q = exchange(op="listen")["text"].strip()
-                    if not q:
-                        break
-                    if q.strip(" .?!") in ("그만", "종료", "테스트 종료", "멈춰"):
-                        dialogue.clear(guide)
-                        break
-                    h = dialogue.prepare(q, guide)
-                    infer.system, prompt, h = dialogue_request(q, h, intro_index=intro)
-                    if infer.system == IDENTITY and not re.search(r"모델|이름\s*만", q):
-                        intro += 1
-                    guide.previous = not needs_local_evidence(q) and guide.eligible(
-                        q, request_kind(q)
+            if q.strip(" .?!") in ("그만", "종료", "테스트 종료", "멈춰"):
+                return
+            h = dialogue.prepare(q, guide)
+            infer.system, prompt, h = dialogue_request(q, h, intro_index=intro)
+            if infer.system == IDENTITY and not re.search(r"모델|이름\s*만", q):
+                intro += 1
+            guide.previous = not needs_local_evidence(q) and guide.eligible(
+                q, request_kind(q)
+            )
+            if guide.previous:
+                gen = guide.generate(q, infer)
+                tail = gen.get("invitation")
+                if tail:
+                    exchange(
+                        op="lead", text=gen["text"].removesuffix(tail).strip()
                     )
-                    if guide.previous:
-                        gen = guide.generate(q, infer)
-                        tail = gen.get("invitation")
-                        if tail:
-                            exchange(
-                                op="lead", text=gen["text"].removesuffix(tail).strip()
-                            )
-                            play = exchange(op="tail", text=tail)
-                        else:
-                            play = exchange(op="say", text=gen["text"])
-                    else:
-                        gen, play = answer(
-                            infer.port, prompt, exchange, infer.system, h
-                        )
-                    print("질문", q, "답변", gen["text"])
-                    if not dialogue.commit(q, gen, play):
-                        guide.previous = False
-                        print("재생 또는 응답 종료 상태를 확인하세요.")
-                        break
-            finally:
-                exchange(op="idle")
+                    play = exchange(op="tail", text=tail)
+                else:
+                    play = exchange(op="say", text=gen["text"])
+            else:
+                gen, play = answer(
+                    infer.port, prompt, exchange, infer.system, h
+                )
+            print("질문", q, "답변", gen["text"])
+            if not dialogue.commit(q, gen, play):
+                guide.previous = False
+                print("재생 또는 응답 종료 상태를 확인하세요.")
+                if play.get("exit", 0) != 0:
+                    raise RuntimeError("Orin playback failed")
 
 
 def main():
@@ -128,4 +122,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except KeyboardInterrupt:
+        print("\n모비를 종료합니다.")

@@ -3,6 +3,7 @@
 import io
 import json
 import os
+import select
 import subprocess as sp
 import sys
 import tempfile
@@ -283,6 +284,8 @@ def capture():
     end = None
     try:
         for i in range(300):
+            if select.select([sys.stdin], [], [], 0)[0]:
+                raise SystemExit(0)  # PC disconnected during capture
             b = p.stdout.read(1600)
             if len(b) != 1600:
                 raise RuntimeError("capture stopped")
@@ -342,7 +345,7 @@ if __name__ == "__main__":
                 if link is None or link.poll() is not None:
                     link = keep_awake()
                 last = None
-                if play(cue)["exit"]:
+                if req.get("cue", True) and play(cue)["exit"]:
                     raise RuntimeError("cue failed")
                 pcm, last = capture()
                 send(pcm=pcm, stt_after_voice_s=clock() - last if last else None)

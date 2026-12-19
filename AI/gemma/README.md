@@ -2,6 +2,8 @@
 
 Windows PC에서 Gemma 4 E4B IT Q4_K_M과 외부 Q LoRA를 실행합니다. 저장 이미지 분석, 텍스트 회귀 평가, Orin 음성 대화는 각각 별도 모드입니다. 음성 모드로 실시간 장면을 볼 수 없습니다. ROS, 로봇 제어, 운영 서버, 월드모델과 연결하지 않습니다.
 
+[모비 AI](../README.md) · [기존 Windows 서버](../pc/README.md) · [기존 Orin 앱](../orin/README.md)
+
 ## PC 준비
 
 Python 3.11 이상, OpenSSH 클라이언트, Gemma 4와 멀티모달 프로젝터를 지원하는 CUDA용 llama-server가 필요합니다. 권한이 있는 세 파일을 [이름과 체크섬](configs/weights.json)에 맞춰 같은 폴더에 둡니다. 시작 시 파일 해시와 로드된 LoRA 하나의 경로 및 배율 1을 확인합니다. 서버는 루프백 임시 포트만 사용합니다.

@@ -16,6 +16,7 @@ Gemma만 시험할 때는 아래 운영 절차를 실행하지 않습니다.
 ```text
 AI/
 ├── gemma/                    # 차기 주력 모델 독립 시험
+│   ├── README.md             # 모델 준비와 음성 시험
 │   ├── start-mobi-gemma.cmd  # Windows Gemma 음성 시험 실행
 │   ├── inference/            # 4비트 모델과 Q 어댑터 실행
 │   ├── dialogue/             # 대화 문맥과 질문 의도
@@ -27,20 +28,21 @@ AI/
 │   ├── experiments/          # 대화 문맥 유무 비교
 │   └── tests/                # 문맥·관측·연결 검사
 ├── pc/                       # Windows 운영 서버
+│   ├── README.md             # Kanana·Whisper 설치
 │   ├── start-mobi-pc.cmd     # 대화·음성 인식 서버와 SSH 터널
 │   ├── start-kanana.cmd      # Kanana 모델 실행
 │   └── stt_server.py         # Whisper 음성 인식 서버
 ├── orin/                     # Jetson Orin 앱과 대시보드
+│   ├── README.md             # 장치 설정과 문제 해결
 │   ├── start-qwen.sh         # Qwen 비전 서버 실행
 │   └── robot-start.sh        # 단독 앱 점검과 음성 시험
 ├── reports/                  # 전환 계획·학습 이력·성능 비교
-├── README.md                 # 구성과 실행 순서
-└── SETUP.md                  # 설치·설정·문제 해결
+└── README.md                 # 구성과 실행 순서
 ```
 
 ## 기존 운영 구성 실행 방법
 
-처음 설치할 때는 [설치·설정 안내](SETUP.md)를 먼저 확인하세요. 아래 명령은 각 장비의 **저장소 최상위 폴더**에서 실행합니다.
+처음 설치할 때는 [Windows 서버 설치](pc/README.md)와 [Orin 설정](orin/README.md)를 먼저 확인하세요. 아래 명령은 각 장비의 **저장소 최상위 폴더**에서 실행합니다.
 
 **1. Windows PowerShell — 대화·음성 인식 서버**
 
@@ -69,9 +71,13 @@ bash ros2_ws/start-mobi-ros.sh enable_motion:=false conversation:=true
 - **현재 실행:** Windows의 Kanana·Whisper, Orin의 Qwen3-VL·YOLO Pose.
 - **차기 주력:** Gemma 4 E4B IT. Qwen3-VL의 실제 교체 시점은 별도로 정합니다.
 
+v9e LoRA는 별도로 전달합니다. API 키, 얼굴 등록 데이터와 기억 DB는 각 장비에서 관리합니다.
+
 ## 상세 문서
 
-- [설치·설정·문제 해결](SETUP.md)
+- [Gemma 설치와 음성 시험](gemma/README.md)
+- [Windows Kanana·Whisper 설치](pc/README.md)
+- [Orin 설정과 문제 해결](orin/README.md)
 - [모델 파일 위치와 공유 상태](../models/README.md)
 - [Gemma 학습·평가 현황](reports/gemma-status.md)
 - [Gemma VLM ↔ 월드모델 60D 연동 규격 (gemma_scene_v2)](../rl_training/MODEL_SPEC.md)

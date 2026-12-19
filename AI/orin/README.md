@@ -1,95 +1,6 @@
-# AI 설치·설정 안내
+# Jetson Orin 앱
 
-[간단한 실행 방법으로 돌아가기](README.md)
-
-Windows PC에서 카나나 대화 서버와 Whisper 음성 인식 서버를 실행합니다. Jetson Orin은 Qwen 비전 서버와 ROS 2를 실행하며, 마이크로 녹음한 음성을 SSH 터널을 통해 Windows의 Whisper로 보냅니다.
-
-- [Windows 카나나 서버](#windows-카나나-서버)
-- [Jetson Orin 앱](#jetson-orin-앱)
-- [모델과 학습 현황](#모델과-학습-현황)
-
-## Windows 카나나 서버
-
-Windows x64와 NVIDIA GPU 환경을 기준으로 합니다. 카나나 1.5 8B Instruct를 `llama-server.exe`로 실행하고, 팀에서 따로 전달한 v9e LoRA를 적용합니다.
-
-### 1. llama.cpp 실행 파일 받기
-
-[llama.cpp 공식 b12431 Release](https://github.com/ggml-org/llama.cpp/releases/tag/b12431)에서 아래 ZIP 두 개를 다운로드합니다. `b12431`은 센터 PC에서 확인한 실행 파일 버전입니다.
-
-- `llama-b12431-bin-win-cuda-13.5-x64.zip`
-- `cudart-llama-bin-win-cuda-13.5-x64.zip`
-
-두 ZIP을 `AI/` 폴더 아래 `runtime`에 풉니다. `runtime/llama-server.exe` 옆에 두 ZIP의 DLL이 같이 있어야 합니다.
-
-### 2. 카나나 기본 모델 받기
-
-공식 모델은 [카카오 Kanana 1.5 8B Instruct 2505](https://huggingface.co/kakaocorp/kanana-1.5-8b-instruct-2505)입니다. 공식 저장소의 Safetensors를 받아 `llama.cpp`에서 읽을 수 있는 Q4_K_M GGUF로 변환합니다. 이미 팀과 같은 8B Instruct의 `kanana-1.5-8b-q4km.gguf`를 보유하고 있다면 `models` 폴더에 넣고 3번으로 넘어가세요.
-
-직접 변환하는 경우 [llama.cpp b12431 소스 ZIP](https://github.com/ggml-org/llama.cpp/archive/refs/tags/b12431.zip)을 받아 `AI/` 폴더 아래 `llama.cpp-b12431`에 풉니다. Python 3.12를 설치하고, 원본과 변환 결과를 함께 둘 수 있도록 약 50GB의 여유 공간을 확보합니다.
-
-`AI/` 폴더에서 PowerShell을 열고 차례로 실행합니다. `venv`는 이 변환에 쓰는 Python 패키지를 별도 환경에 설치합니다.
-
-```powershell
-py -3.12 -m venv .venv
-$python = '.\.venv\Scripts\python.exe'
-& $python -m pip install -r .\llama.cpp-b12431\requirements\requirements-convert_hf_to_gguf.txt huggingface_hub
-& .\.venv\Scripts\hf.exe download kakaocorp/kanana-1.5-8b-instruct-2505 --local-dir .\models\kanana-hf
-```
-
-첫 명령으로 원본을 F16 GGUF 형식으로 변환한 뒤, 두 번째 명령으로 Q4_K_M으로 줄입니다.
-
-```powershell
-& $python .\llama.cpp-b12431\convert_hf_to_gguf.py .\models\kanana-hf --outfile .\models\kanana-1.5-8b-f16.gguf --outtype f16
-& .\runtime\llama-quantize.exe .\models\kanana-1.5-8b-f16.gguf .\models\kanana-1.5-8b-q4km.gguf Q4_K_M
-```
-
-### 3. v9e LoRA를 넣고 서버 켜기
-
-팀에서 별도로 받은 `kanana-8b-care-lora-v9e.gguf`를 `models`에 넣습니다. 실행에 쓰이는 경로는 다음과 같습니다.
-
-```text
-pc/start-kanana.cmd
-runtime/
-  llama-server.exe
-  … DLL 파일
-models/
-  kanana-1.5-8b-q4km.gguf
-  kanana-8b-care-lora-v9e.gguf
-```
-
-```powershell
-.\pc\start-kanana.cmd --check
-.\pc\start-kanana.cmd
-```
-
-`--check`는 파일 위치와 서버 실행 파일 버전을 확인합니다. 서버 창을 켜둔 상태에서 새 PowerShell 창에서 아래 명령을 실행하면 로딩 상태를 확인할 수 있습니다.
-
-```powershell
-curl.exe --max-time 5 http://127.0.0.1:8081/health
-```
-
-Orin에서는 `start-mobi-pc.cmd`의 SSH 터널로 `127.0.0.1:18081`에 접속합니다. 카나나 서버는 PC의 `127.0.0.1`에서만 열려 있어 Wi-Fi에서는 접속할 수 없습니다. 벤치마크를 PC에서 돌리면 `config.json`에 `127.0.0.1:8081`, Orin에서 돌리면 `127.0.0.1:18081`을 지정합니다.
-
-### 4. 외부 Whisper와 통합 실행 파일 준비
-
-Windows에 Python 3.12가 준비되어 있다면 PowerShell에서 다음 명령으로 외부 STT용 가상환경을 한 번 만듭니다.
-
-```powershell
-py -3.12 -m venv "$env:LOCALAPPDATA\MobiStt\venv"
-& "$env:LOCALAPPDATA\MobiStt\venv\Scripts\python.exe" -m pip install faster-whisper numpy
-```
-
-`AI/pc/start-mobi-pc.cmd` 위쪽의 한글 주석을 보고 다음 값을 설정합니다.
-
-| 항목 | 설정할 값 |
-| --- | --- |
-| `MOBI_ORIN_HOST` | SSH로 접속할 Orin의 IP 주소 |
-| `MOBI_KANANA` | 사용할 `start-kanana.cmd`의 전체 경로. 위 절차로 저장소에 설치했다면 저장소 안의 `AI/pc/start-kanana.cmd` 경로를 사용합니다. |
-| `MOBI_STT_PYTHON` | 외부 Whisper를 실행할 Python 경로. 위 명령으로 설치했다면 기본값을 사용합니다. |
-
-Windows와 Orin을 같은 네트워크에 연결합니다. 처음 Whisper를 켤 때는 `small` 모델 다운로드로 시간이 걸릴 수 있습니다.
-
-## Jetson Orin 앱
+[모비 AI](../README.md) · [Windows 서버 설치](../pc/README.md) · [Gemma 독립 시험](../gemma/README.md)
 
 Jetson Orin의 ROS 2가 마이크와 RealSense 카메라를 읽습니다. **Windows의 Whisper로 받아쓰기 → Windows의 카나나로 답변 생성 → Orin에서 Typecast로 음성 재생** 순서로 대화합니다. Orin의 Qwen3-VL은 카메라 장면을 해석하고, ROS 2 대화 노드가 웹 대시보드를 제공합니다.
 
@@ -100,7 +11,7 @@ Jetson Orin의 ROS 2가 마이크와 RealSense 카메라를 읽습니다. **Wind
 | ROS 2 Jazzy | Orin에 설치. `colcon`으로 이 저장소의 ROS 2 워크스페이스를 빌드합니다. |
 | Orin용 `llama-server` | `~/llama.cpp/build/bin/llama-server` |
 | Qwen3-VL 모델과 이미지 프로젝터 | `~/models/qwen3vl-4b.gguf`, `~/models/qwen3vl-4b-mmproj.gguf` |
-| 카나나 1.5 8B Instruct + v9e LoRA | **Windows 서버 PC**에 설치. 별도로 전달받은 v9e를 적용한 카나나 서버의 LAN 주소와 포트 `8081`을 확인 |
+| 카나나 1.5 8B Instruct + v9e LoRA | **Windows 서버 PC**에 설치. 별도로 전달받은 v9e를 적용한 PC의 로컬 포트 `8081`과 Orin의 SSH 터널 포트 `18081`을 확인 |
 | RealSense와 USB 마이크 | Orin에 연결. RealSense Python 모듈 `pyrealsense2`를 Orin 가상환경에서 불러올 수 있어야 함 |
 | Typecast와 스피커 | Typecast API 키를 Orin 설정에 넣고, 스피커를 PipeWire 출력 장치로 선택. 앱은 `pw-play`로 재생 |
 
@@ -137,7 +48,7 @@ wpctl status
 | `VLM_URL` | Qwen이 같은 Orin에서 포트 `8080`으로 실행되면 기본값 사용 |
 | `USE_FALL_POSE` | TensorRT 엔진 준비 전에는 `False`로 두면 카메라·대화 기능만 시험 가능 |
 
-Typecast를 사용할 때 API 키를 현재 터미널에 입력할 수 있습니다. 아래 방식은 키 입력을 화면에 표시하지 않습니다.
+Typecast API 키는 별도로 발급받아 장비에서만 관리합니다. API 키를 현재 터미널에 입력할 수 있습니다. 아래 방식은 키 입력을 화면에 표시하지 않습니다.
 
 ```bash
 read -rsp 'Typecast API key: ' TYPECAST_API_KEY
@@ -196,7 +107,7 @@ curl -fsS --max-time 5 http://127.0.0.1:18083/health
 
 #### Orin 네트워크 보안 (방화벽)
 
-ROS 2는 기본 설정에서 같은 네트워크의 기기끼리 인증 없이 토픽을 주고받습니다. 그래서 방화벽이 없으면 같은 Wi-Fi의 다른 컴퓨터가 D435 카메라 토픽을 볼 수 있습니다. [아키텍처 문서](../docs/architecture.md) 3장대로 ROS 토픽은 Orin 안과 터틀봇 파이(이더넷선) 사이에서만 오가고, 외부 PC와는 HTTP와 SSH 터널로만 연결합니다. 이를 위해 Orin에 아래 방화벽을 적용했습니다(2026-12-17).
+ROS 2는 기본 설정에서 같은 네트워크의 기기끼리 인증 없이 토픽을 주고받습니다. 그래서 방화벽이 없으면 같은 Wi-Fi의 다른 컴퓨터가 D435 카메라 토픽을 볼 수 있습니다. [아키텍처 문서](../../docs/architecture.md) 3장대로 ROS 토픽은 Orin 안과 터틀봇 파이(이더넷선) 사이에서만 오가고, 외부 PC와는 HTTP와 SSH 터널로만 연결합니다. 이를 위해 Orin에 아래 방화벽을 적용했습니다(2026-12-17).
 
 | 경로 | 허용 |
 | --- | --- |
@@ -232,7 +143,7 @@ sudo systemctl stop ufw-safety.timer
 
 ### 3. 코드별 역할
 
-Python 코드, 설치 목록, 대시보드 웹 파일은 `orin/` 폴더에 있습니다.
+아래 경로는 `AI/` 기준입니다. Python 코드, 설치 목록, 대시보드 웹 파일은 `orin/` 폴더에 있습니다.
 
 일반 실행에서는 Windows의 `start-mobi-pc.cmd`가 카나나, Whisper, SSH 터널을 켜고, Orin의 `start-mobi-ros.sh`가 외부 Whisper 주소를 설정한 뒤 ROS 2를 실행합니다.
 
@@ -266,25 +177,3 @@ Python 코드, 설치 목록, 대시보드 웹 파일은 `orin/` 폴더에 있�
 - **단독 앱의 Whisper WAV 시험**은 `AI/` 폴더에서 `bash orin/robot-start.sh --wav /경로/테스트.wav`로 진행합니다. 한 개의 녹음을 인식해 스피커로 답하는 시험이며 Typecast를 사용합니다.
 - **카메라가 사용 중**이라는 오류가 나면 이미 실행된 로봇 앱이나 별도 카메라 테스트가 RealSense를 사용 중인지 확인합니다.
 - **대화가 늦으면** Windows의 Whisper 준비 상태, Orin의 `[외부 STT 기본 인식 …s]` 로그, `AI:` 응답과 스피커 첫 소리 시점을 차례로 확인합니다.
-
-## 모델과 학습 현황
-
-2026-12-10에 확인한 `AI` 브랜치의 실행 설정입니다. 실제 장비의 실행 버전과 전체 통합 검증 결과는 별도로 확인합니다.
-
-| 역할 | 현재 실행 설정 | 관련 파일 |
-| --- | --- | --- |
-| 대화 | Windows의 Kanana 1.5 8B Instruct + v9e LoRA | [start-kanana.cmd](pc/start-kanana.cmd) |
-| 음성 인식 | Windows의 Whisper small (CPU INT8), Orin에서 SSH 터널로 호출 | [stt_server.py](pc/stt_server.py), [ROS 실행 파일](../ros2_ws/start-mobi-ros.sh) |
-| 장면 이해 | Orin의 Qwen3-VL 4B | [start-qwen.sh](orin/start-qwen.sh) |
-| 자세·낙상 | Orin의 YOLO Pose TensorRT 경로 | [pose_fall_runtime.py](orin/pose_fall_runtime.py) |
-| 젬마 연구 | 순정 Gemma 4 E4B IT를 실험 기준으로 유지. 8에포크 후보는 연구용 보존 | [학습·평가 현황](reports/gemma-status.md) |
-
-젬마 후보는 개발 영상에서 개선됐지만 일반 이미지 퇴행과 질문 형식에 따른 오류가 남아 있습니다. 현재 실행 코드에 젬마를 통합한 상태로 표시하지 않습니다. 학습 설정·평가 조건·후속 계획은 위 보고서에서 함께 관리합니다.
-
-모델 파일의 배치 경로와 공유 상태는 [models/README.md](../models/README.md)를 참고합니다.
-
-## 별도로 관리하는 파일
-
-v9e LoRA는 별도로 전달합니다. API 키, 얼굴 등록 데이터와 기억 DB는 각 장비에서 관리합니다.
-
-typecast API키는 별로 발급 필요.

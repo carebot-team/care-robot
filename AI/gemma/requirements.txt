@@ -1,0 +1,4 @@
+# PC voice worker only. Install in an isolated CUDA-compatible environment.
+faster-whisper==1.2.1
+ctranslate2==4.9.4
+numpy

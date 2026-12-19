@@ -1,8 +1,44 @@
 # 모비 AI
 
-대화·음성·영상 인식 실행 코드와 모델 실험 기록입니다.
+**모비의 차기 주력 AI는 Gemma 4 E4B IT입니다.** 한국어 대화를 Kanana에서 Gemma로 전환할 계획입니다. 현재 운영은 Kanana와 Qwen3-VL을 유지합니다.
 
-## 실행 방법
+| 구분 | 실행 경로 | 상태 |
+| --- | --- | --- |
+| [Gemma 독립 시험](gemma/README.md) | `.\AI\start-mobi-gemma.cmd` | 전환 전 검증용 |
+| [Kanana 운영 경로](legacy/kanana/README.md) | `.\AI\start-mobi-pc.cmd` | 운영 및 복구 기준 |
+
+[전환 계획](reports/model-migration.md) · [학습 이력](reports/gemma-training.md) · [비교 결과](reports/gemma-benchmark.md)
+
+Gemma만 시험할 때는 아래 운영 절차를 실행하지 않습니다.
+
+## AI 폴더 안내
+
+```text
+AI/
+├── README.md                 # 현재 운영 구성과 Gemma 전환 계획
+├── SETUP.md                  # 기존 시스템 설치와 설정
+├── gemma/                    # 차기 주력 모델 독립 시험
+│   ├── inference/            # 4비트 Gemma와 Q 어댑터 실행
+│   ├── dialogue/             # 대화 문맥과 질문 의도 처리
+│   ├── vision/               # 저장 사진의 인물·행동·위치 관측
+│   ├── semantic/             # 질문에 필요한 관측 항목 선택
+│   ├── voice/                # Whisper 음성 인식과 Typecast 합성
+│   ├── integration/          # PC와 Orin 간 음성 통신
+│   ├── configs/              # 모델·프로젝터·어댑터 해시
+│   ├── experiments/          # 대화 문맥 유무 비교
+│   └── tests/                # 문맥·관측·연결 검사
+├── legacy/
+│   └── kanana/               # 기존 운영 경로와 복구 안내
+├── reports/
+│   ├── gemma-status.md       # 기존 Gemma 연구 현황
+│   ├── model-migration.md    # Kanana에서 Gemma로 전환할 계획
+│   ├── gemma-training.md     # 학습 이력과 어댑터 선정 근거
+│   └── gemma-benchmark.md    # 성능 비교와 확인된 한계
+├── start-mobi-pc.cmd         # 기존 Windows 운영 서버 실행
+└── start-mobi-gemma.cmd      # Gemma 독립 음성 시험 실행
+```
+
+## 기존 운영 구성 실행 방법
 
 처음 설치할 때는 [설치·설정 안내](SETUP.md)를 먼저 확인하세요. 아래 명령은 각 장비의 **저장소 최상위 폴더**에서 실행합니다.
 
@@ -31,7 +67,7 @@ bash ros2_ws/start-mobi-ros.sh enable_motion:=false conversation:=true
 ## 모델 현황
 
 - **현재 실행:** Windows의 Kanana·Whisper, Orin의 Qwen3-VL·YOLO Pose.
-- **전환 검토:** Gemma 멀티모달 모델. 현재 실행 구성에는 아직 반영하지 않았습니다.
+- **차기 주력:** Gemma 4 E4B IT. Qwen3-VL의 실제 교체 시점은 별도로 정합니다.
 
 ## 상세 문서
 

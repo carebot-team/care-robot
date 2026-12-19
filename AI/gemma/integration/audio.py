@@ -1,0 +1,83 @@
+"""Use a trusted OpenSSH alias. No recording or shell command supplied by the model."""
+
+import json
+import os
+import re
+import subprocess as sp
+import sys
+from contextlib import ExitStack, contextmanager
+
+
+def ssh():
+    alias = os.environ["MOBI_SSH"]
+    if not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]*", alias):
+        raise ValueError("Use a configured SSH alias")
+    return [
+        "ssh",
+        "-T",
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "StrictHostKeyChecking=yes",
+        "-o",
+        "UpdateHostKeys=no",
+        "-o",
+        "ConnectTimeout=7",
+        alias,
+    ]
+
+
+def check():
+    sp.run(
+        ssh() + ["~/mobi-gemma-trial/orin.sh check"],
+        check=True,
+        timeout=25,
+        stdin=sp.DEVNULL,
+    )
+
+
+def close(process):
+    try:
+        process.stdin.close()
+    except BrokenPipeError:
+        pass
+    try:
+        process.wait(timeout=15)
+    except sp.TimeoutExpired:
+        process.terminate()
+        process.wait(timeout=5)
+
+
+@contextmanager
+def connect():
+    with ExitStack() as stack:
+
+        def start(cmd):
+            p = sp.Popen(cmd, stdin=sp.PIPE, stdout=sp.PIPE)
+            stack.callback(close, p)
+            return p
+
+        worker = start([sys.executable, "-Bu", "-m", "gemma.voice.stt"])
+        peer = start(ssh() + ["~/mobi-gemma-trial/orin.sh voice"])
+
+        def exchange(**req):
+            if req:
+                peer.stdin.write(json.dumps(req).encode() + b"\n")
+                peer.stdin.flush()
+            response = json.loads(peer.stdout.readline())
+            if "error" in response:
+                raise RuntimeError(response["error"])
+            if "pcm" in response:
+                pcm = response.pop("pcm")
+                if pcm:
+                    worker.stdin.write(pcm.encode("ascii") + b"\n")
+                    worker.stdin.flush()
+                    response.update(json.loads(worker.stdout.readline()))
+                else:
+                    response["text"] = ""
+            return response
+
+        ready = exchange()
+        if not ready.get("ready") and not (ready.get("mic") and ready.get("speaker")):
+            raise RuntimeError("Orin audio unavailable")
+        yield exchange

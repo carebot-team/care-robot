@@ -1,0 +1,46 @@
+# Gemma 독립 시험
+
+Windows PC에서 Gemma 4 E4B IT Q4_K_M과 외부 Q LoRA를 실행합니다. 저장 이미지 분석, 텍스트 회귀 평가, Orin 음성 대화는 각각 별도 모드입니다. 음성 모드로 실시간 장면을 볼 수 없습니다. ROS, 로봇 제어, 운영 서버, 월드모델과 연결하지 않습니다.
+
+## PC 준비
+
+Python 3.11 이상, OpenSSH 클라이언트, Gemma 4와 멀티모달 프로젝터를 지원하는 CUDA용 llama-server가 필요합니다. 권한이 있는 세 파일을 [이름과 체크섬](configs/weights.json)에 맞춰 같은 폴더에 둡니다. 시작 시 파일 해시와 로드된 LoRA 하나의 경로 및 배율 1을 확인합니다. 서버는 루프백 임시 포트만 사용합니다.
+
+저장소 루트에서 PowerShell로 실행합니다. 예시 경로는 실제 경로로 바꾸세요.
+
+```powershell
+$env:MOBI_WEIGHTS = 'C:\models\mobi'
+$env:MOBI_SERVER = 'C:\llama\llama-server.exe'
+cd AI
+python -B -m unittest discover -s gemma/tests
+python -Bu -m gemma eval
+python -Bu -m gemma image --image 'C:\samples\room.jpg' --target '오른쪽 사람'
+cd ..
+```
+
+평가 결과는 AI/gemma/runs 아래에 저장합니다. 8개 고정 사례의 문맥 유무를 비교하고 이어서 새 약속을 정정하는 3턴 대화를 실행합니다. 문자열 일치는 보조 지표입니다. 원문을 함께 검토하세요. 이미지 모드는 관측 결과를 출력합니다. 모델이 지어낸 설명이 포함될 수 있으므로 독립 센서 증거로 사용하지 않습니다.
+
+## Orin 음성 시험 준비
+
+시험 장치의 빈 `~/mobi-gemma-trial/`에 [orin_peer.py](voice/orin_peer.py)와 [orin.sh](voice/orin.sh)를 복사합니다. 기존 서비스나 기존 시험 실행기를 덮어쓰지 않습니다. `chmod 700 ~/mobi-gemma-trial/orin.sh`를 적용합니다. Orin에는 NumPy가 있는 `~/pyvenv/bin/python`과 arecord, sox, pactl, paplay, pacat이 필요합니다.
+
+Orin의 비대화형 SSH 환경에 다음 값을 준비하세요. 이 디렉터리의 권한 600인 로컬 파일 `voice.local.env`에서 export할 수 있습니다. 키는 장치의 비밀 관리 경로에서만 읽으세요.
+
+| 항목 | 설정 |
+| --- | --- |
+| MOBI_SINK | pactl list short sinks의 정확한 출력 장치 이름 |
+| MOBI_MIC_NAME | USB 마이크의 ALSA stream0 이름 일부. 기본 USB PnP Sound Device |
+| MOBI_TYPECAST_VOICE | 승인된 Typecast 음성 ID |
+| TYPECAST_API_KEY | 승인된 장치 인증 정보 |
+
+PC에는 전용 가상환경에 `python -m pip install -r AI/gemma/requirements.txt`로 음성 의존성을 설치합니다. Whisper small 모델은 로컬 파일만 읽습니다. 필요하면 MOBI_CUDA_DIRS에 CUDA DLL 폴더를 세미콜론으로 구분해 지정합니다.
+
+```powershell
+$env:MOBI_SSH = 'my-orin'
+$env:MOBI_WHISPER = 'C:\models\faster-whisper-small'
+.\AI\start-mobi-gemma.cmd
+```
+
+MOBI_SSH는 호스트 키를 사전 확인한 본인 장치의 SSH 별칭입니다. 시작 시 Typecast에 안내문을 합성 요청합니다. `g`는 1턴, `three`는 최대 3턴, `q`는 종료입니다. 안내 후 한 번에 최대 15초 동안 듣습니다. 마이크 음성은 SSH로 PC에 전달되고 답변 텍스트는 외부 Typecast로 전송되므로 동의한 시험에서만 사용합니다. 화면에는 질문과 답변이 보입니다. 최근 문답 3쌍, 총 550자까지 유지하며 180초가 지나거나 대화를 초기화하면 비웁니다.
+
+[전환 계획](../reports/model-migration.md) · [벤치마크](../reports/gemma-benchmark.md)

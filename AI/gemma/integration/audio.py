@@ -27,9 +27,19 @@ def ssh():
     ]
 
 
+def peer_command(mode):
+    launcher = {
+        "trial": "~/mobi-gemma-trial/orin.sh",
+        "mobi": "~/mobi/mobi",
+    }.get(os.environ.get("MOBI_ORIN_LAYOUT", "trial"))
+    if not launcher or mode not in ("check", "voice"):
+        raise ValueError("Invalid Orin launcher or mode")
+    return ssh() + [f"{launcher} {mode}"]
+
+
 def check():
     sp.run(
-        ssh() + ["~/mobi-gemma-trial/orin.sh check"],
+        peer_command("check"),
         check=True,
         timeout=25,
         stdin=sp.DEVNULL,
@@ -58,7 +68,7 @@ def connect():
             return p
 
         worker = start([sys.executable, "-Bu", "-m", "gemma.voice.stt"])
-        peer = start(ssh() + ["~/mobi-gemma-trial/orin.sh voice"])
+        peer = start(peer_command("voice"))
 
         def exchange(**req):
             if req:

@@ -31,7 +31,8 @@ def voice(infer):
     with connect() as exchange:
         first = True
         while True:
-            print("음성 대화 중 · 종료하려면 ‘그만’ 또는 Ctrl+C", flush=True)
+            if first:
+                print("음성 대화 중 · 종료하려면 ‘그만’ 또는 Ctrl+C", flush=True)
             q = exchange(op="listen", cue=first)["text"].strip()
             first = False
             if not q:

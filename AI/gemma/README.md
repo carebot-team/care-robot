@@ -24,7 +24,9 @@ cd ..
 
 ## Orin 음성 시험 준비
 
-시험 장치의 빈 `~/mobi-gemma-trial/`에 [orin_peer.py](voice/orin_peer.py)와 [orin.sh](voice/orin.sh)를 복사합니다. 기존 서비스나 기존 시험 실행기를 덮어쓰지 않습니다. `chmod 700 ~/mobi-gemma-trial/orin.sh`를 적용합니다. Orin에는 NumPy가 있는 `~/pyvenv/bin/python`과 arecord, sox, pactl, paplay, pacat이 필요합니다.
+이미 개인 시험용 `~/mobi/mobi`와 연속 대화용 음성 수신기를 설치한 경우 PC에서 `$env:MOBI_ORIN_LAYOUT = 'mobi'`를 설정해 사용합니다. 이때 아래 새 수신기 설치는 건너뜁니다. 경로가 달라도 자동으로 다른 서비스를 실행하지 않습니다.
+
+새 장치에서는 빈 `~/mobi-gemma-trial/`에 [orin_peer.py](voice/orin_peer.py)와 [orin.sh](voice/orin.sh)를 복사합니다. 기존 서비스나 기존 시험 실행기를 덮어쓰지 않습니다. `chmod 700 ~/mobi-gemma-trial/orin.sh`를 적용합니다. Orin에는 NumPy가 있는 `~/pyvenv/bin/python`과 arecord, sox, pactl, paplay, pacat이 필요합니다.
 
 Orin의 비대화형 SSH 환경에 다음 값을 준비하세요. 이 디렉터리의 권한 600인 로컬 파일 `voice.local.env`에서 export할 수 있습니다. 키는 장치의 비밀 관리 경로에서만 읽으세요.
 

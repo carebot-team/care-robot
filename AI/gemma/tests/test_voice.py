@@ -38,3 +38,15 @@ class ContinuousVoiceTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "playback"):
             self.run_voice(exchange, lambda *args: ({"text": "빛", "finish": "stop"}, {"exit": 1}))
         exchange.assert_called_once()
+
+    @patch.dict("os.environ", {"MOBI_SSH": "test-orin", "MOBI_ORIN_LAYOUT": "mobi"})
+    def test_check_and_voice_use_same_peer(self):
+        from gemma.integration.audio import peer_command
+
+        for mode in ("check", "voice"):
+            self.assertEqual(peer_command(mode)[-1], "~/mobi/mobi " + mode)
+        with patch.dict("os.environ", MOBI_ORIN_LAYOUT="trial"):
+            self.assertEqual(peer_command("voice")[-1], "~/mobi-gemma-trial/orin.sh voice")
+        with patch.dict("os.environ", MOBI_ORIN_LAYOUT="invalid"):
+            with self.assertRaises(ValueError):
+                peer_command("voice")

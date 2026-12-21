@@ -12,11 +12,15 @@ setup(
     ],
     install_requires=["setuptools"],
     zip_safe=True,
+    tests_require=["pytest"],
     maintainer="dev-gabin",
     maintainer_email="tgb5808@gmail.com",
-    description="Gazebo LED adapter for Mobi expressions",
+    description="Mobi hardware adapters: Gazebo LED, MCU serial bridge",
     license="MIT",
     entry_points={"console_scripts": [
         "gazebo_led = care_hardware.gazebo_led:main",
+        "serial_bridge = care_hardware.serial_bridge:main",
+        "fake_mcu = care_hardware.fake_mcu:main",
+        "serial_loop_check = care_hardware.serial_loop_check:main",
     ]},
 )

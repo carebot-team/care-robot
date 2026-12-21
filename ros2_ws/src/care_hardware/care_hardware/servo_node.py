@@ -10,6 +10,7 @@ import math
 import time
 
 import rclpy
+from rclpy.clock import Clock, ClockType
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
@@ -63,17 +64,19 @@ class ServoNode(Node):
 
         rate = self.get_parameter("rate_hz").value
         self.last_tick = time.monotonic()
-        self.create_timer(1.0 / rate, self.tick)
+        # dt를 time.monotonic()으로 재므로 타이머도 벽시계(STEADY)로 맞춘다 (use_sim_time에서도 30Hz 유지)
+        self.create_timer(1.0 / rate, self.tick, clock=Clock(clock_type=ClockType.STEADY_TIME))
         self.get_logger().info(
             f"서보 노드 시작 ({'가짜' if use_mock else '실제'} 서보, {rate:.0f}Hz): {', '.join(JOINTS)}")
 
     def on_expression(self, msg):
         now = time.monotonic()
         gaze = msg.gaze or Expression.GAZE_HOLD
-        if not self.motion.set_gaze(gaze, now):
+        if self.motion.set_gaze(gaze, now):
+            self.target_person = msg.target_person_id   # 시선을 받아들였을 때만 대상도 바꾼다
+        else:
             self.get_logger().warning(f"모르는 시선 '{msg.gaze}'는 무시합니다 (follow, search, hold)")
             gaze = f"(무시, {self.motion.gaze_mode} 유지)"
-        self.target_person = msg.target_person_id
         gesture = msg.gesture or "none"
         if not self.motion.set_gesture(gesture, now):
             self.get_logger().warning(f"모르는 몸짓 '{msg.gesture}'는 무시합니다 (none, nod, shake, wave, flap, droop)")

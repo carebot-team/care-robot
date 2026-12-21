@@ -88,6 +88,7 @@ def test_look_error_optical_frame():
     _, tilt = look_error((0.0, 0.5, 1.0), "camera_color_optical_frame")
     assert tilt > 0
     assert look_error((math.nan, 0, 1), "camera_color_optical_frame") is None
+    assert look_error((0, 0, math.inf), "camera_color_optical_frame") is None   # inf도 위치 모름
 
 
 def test_pick_person():
@@ -96,6 +97,7 @@ def test_pick_person():
     assert pick_person([far, near], "b") == far[1]                # 대상이 있으면 멀어도 그 사람
     assert pick_person([near], "b") is None                       # 대상이 안 보이면 다른 사람을 보지 않음
     assert pick_person([lost, ("d", (0.0, math.nan, 2.0))], "") is None   # 위치 모름(NaN)은 건너뜀
+    assert pick_person([("e", (math.inf, 0.0, 0.0)), near], "") == near[1]   # inf도 건너뜀
     assert pick_person([], "") is None
 
 

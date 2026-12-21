@@ -91,10 +91,10 @@ def look_error(position, frame_id):
     """카메라 기준 사람 위치 → (좌우 오차, 위아래 오차) 도. 고개를 그만큼 더 돌리면 사람이 가운데 온다.
 
     *_optical_frame이면 x 오른쪽·y 아래·z 앞 (D435 color), 아니면 ROS 기본 x 앞·y 왼쪽·z 위.
-    위치를 모르면(NaN, 뒤쪽) None.
+    위치를 모르면(NaN·inf, 뒤쪽) None.
     """
     x, y, z = position
-    if any(math.isnan(v) for v in (x, y, z)):
+    if not all(math.isfinite(v) for v in (x, y, z)):
         return None
     if "optical" in frame_id:
         forward, left, up = z, -x, -y
@@ -115,7 +115,7 @@ def pick_person(people, target_id):
     """
     if target_id:
         return next((pos for pid, pos in people if pid == target_id), None)
-    known = [pos for _, pos in people if not any(math.isnan(v) for v in pos)]
+    known = [pos for _, pos in people if all(math.isfinite(v) for v in pos)]
     return min(known, key=lambda pos: math.hypot(*pos), default=None)
 
 

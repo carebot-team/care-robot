@@ -30,7 +30,10 @@ AI/
 │   ├── configs/              # 모델·프로젝터·어댑터 해시
 │   ├── experiments/          # 대화 문맥 유무 비교
 │   └── tests/                # 문맥·관측·연결 검사
-├── pc/                       # 기존 Windows 서버 보존
+├── legacy/                   # 이전 구성과 연결 안내
+│   ├── kanana/               # Windows 카나나 서버와 SSH 터널
+│   └── qwen/                 # Orin Qwen 비전 서버
+├── pc/                       # Whisper STT 서버
 ├── orin/                     # 기존 Orin 앱과 대시보드 보존
 ├── reports/                  # 전환 계획·학습 이력·성능 비교
 └── README.md                 # 구성과 실행 순서
@@ -40,4 +43,4 @@ AI/
 
 [모델 전환 계획](reports/model-migration.md) · [학습 이력](reports/gemma-training.md) · [비교 결과](reports/gemma-benchmark.md) · [월드모델 연동 규격](../rl_training/MODEL_SPEC.md)
 
-기존 운영 환경의 [PC 문서](pc/README.md)와 [Orin 문서](orin/README.md)는 유지보수용입니다. Gemma 실행에는 해당 서버를 시작할 필요가 없습니다.
+기존 운영 환경의 [Kanana·Qwen 연결 안내](legacy/SETUP.md)와 [Orin 문서](orin/README.md)는 유지보수용입니다. Gemma 실행에는 해당 서버를 시작할 필요가 없습니다.

@@ -1,10 +1,10 @@
 # Windows PC와 Orin 연결
 
-기존 로봇 앱의 SSH 터널과 방화벽 설정입니다. [Gemma 독립 시험](gemma/README.md)은 별도의 실행 절차를 사용합니다.
+기존 로봇 앱의 SSH 터널과 방화벽 설정입니다. [Gemma 독립 시험](../gemma/README.md)은 별도의 실행 절차를 사용합니다.
 
 ## PC 서버 연결 확인
 
-[Windows 설치 안내](pc/README.md)에 따라 서버를 준비한 뒤 PowerShell에서 확인합니다.
+[Windows 설치 안내](kanana/README.md)에 따라 서버를 준비한 뒤 PowerShell에서 확인합니다.
 
 ```powershell
 curl.exe --max-time 5 http://127.0.0.1:8081/health
@@ -14,11 +14,11 @@ Orin에서는 `start-mobi-pc.cmd`의 SSH 터널로 `127.0.0.1:18081`에 접속�
 
 ### Whisper와 통합 실행 파일 준비
 
-[Windows 음성 인식 설정](pc/README.md#4-외부-whisper와-통합-실행-파일-준비)을 완료한 뒤 아래 순서대로 연결합니다.
+[Windows 음성 인식 설정](kanana/README.md#4-외부-whisper와-통합-실행-파일-준비)을 완료한 뒤 아래 순서대로 연결합니다.
 
 ## 1. Orin 연결 설정
 
-[Orin 설치 안내](orin/README.md)를 확인하세요. 아래 파일 경로는 AI 폴더 기준입니다.
+[Orin 설치 안내](../orin/README.md)를 확인하세요. 아래 파일 경로는 AI 폴더 기준입니다.
 
 `orin/robot_runtime.py` 위쪽에서 마이크 장치와 카나나·Qwen 서버 주소를 설치 환경에 맞춥니다.
 
@@ -37,7 +37,7 @@ Orin에서는 `start-mobi-pc.cmd`의 SSH 터널로 `127.0.0.1:18081`에 접속�
 
    ```powershell
    cd "$HOME\Documents\GitHub\care-robot"
-   .\AI\pc\start-mobi-pc.cmd
+   .\AI\legacy\kanana\start-mobi-pc.cmd
    ```
 
    Windows에서 카나나는 `8081`, Whisper는 `8082`를 사용합니다. Orin은 SSH 터널을 통해 `127.0.0.1:18083`에서 Windows의 Whisper에 연결합니다.
@@ -48,7 +48,7 @@ Orin에서는 `start-mobi-pc.cmd`의 SSH 터널로 `127.0.0.1:18081`에 접속�
 
    ```bash
    cd ~/care-robot-ai-readme
-   bash AI/orin/start-qwen.sh
+   bash AI/legacy/qwen/start-qwen.sh
    ```
 
 3. **Orin SSH 창 2**에서 ROS 2를 시작합니다. 아래는 로봇 움직임을 끄고 카메라와 대화를 확인하는 실행 방법입니다.
@@ -78,7 +78,7 @@ curl -fsS --max-time 5 http://127.0.0.1:18083/health
 
 #### Orin 네트워크 보안 (방화벽)
 
-ROS 2는 기본 설정에서 같은 네트워크의 기기끼리 인증 없이 토픽을 주고받습니다. 그래서 방화벽이 없으면 같은 Wi-Fi의 다른 컴퓨터가 D435 카메라 토픽을 볼 수 있습니다. [아키텍처 문서](../docs/architecture.md) 3장대로 ROS 토픽은 Orin 안과 터틀봇 파이(이더넷선) 사이에서만 오가고, 외부 PC와는 HTTP와 SSH 터널로만 연결합니다. 이를 위해 Orin에 아래 방화벽을 적용했습니다(2026-12-17).
+ROS 2는 기본 설정에서 같은 네트워크의 기기끼리 인증 없이 토픽을 주고받습니다. 그래서 방화벽이 없으면 같은 Wi-Fi의 다른 컴퓨터가 D435 카메라 토픽을 볼 수 있습니다. [아키텍처 문서](../../docs/architecture.md) 3장대로 ROS 토픽은 Orin 안과 터틀봇 파이(이더넷선) 사이에서만 오가고, 외부 PC와는 HTTP와 SSH 터널로만 연결합니다. 이를 위해 Orin에 아래 방화벽을 적용했습니다(2026-12-17).
 
 | 경로 | 허용 |
 | --- | --- |
@@ -118,4 +118,4 @@ Python 코드, 설치 목록, 대시보드 웹 파일은 `orin/` 폴더에 있�
 
 일반 실행에서는 Windows의 `start-mobi-pc.cmd`가 카나나, Whisper, SSH 터널을 켜고, Orin의 `start-mobi-ros.sh`가 외부 Whisper 주소를 설정한 뒤 ROS 2를 실행합니다.
 
-[Orin 코드별 역할](orin/README.md#3-코드별-역할) · [Windows 실행 파일](pc/README.md)
+[Orin 코드별 역할](../orin/README.md#3-코드별-역할) · [Windows 실행 파일](kanana/README.md)

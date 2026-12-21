@@ -1,16 +1,16 @@
 # Windows 대화·음성 서버
 
-저장소 루트에서 `.\AI\pc\start-mobi-pc.cmd`를 실행합니다. 처음 설치한다면 아래 절차를 먼저 진행하세요.
+저장소 루트에서 `.\AI\legacy\kanana\start-mobi-pc.cmd`를 실행합니다. 처음 설치한다면 아래 절차를 먼저 진행하세요.
 
 | 파일 | 역할 |
 | --- | --- |
 | [start-mobi-pc.cmd](start-mobi-pc.cmd) | 대화 및 음성 인식 서버 확인, Orin SSH 터널 연결 |
 | [start-kanana.cmd](start-kanana.cmd) | Kanana와 v9e LoRA 실행. `--check`로 파일과 서버 버전 확인 |
-| [stt_server.py](stt_server.py) | Whisper 음성 인식. [Orin 공통 모듈](../orin/voice_vision_chat_whisper.py) 사용 |
+| [stt_server.py](../../pc/stt_server.py) | Whisper 음성 인식. [Orin 공통 모듈](../../orin/voice_vision_chat_whisper.py) 사용 |
 
-이 폴더의 실행 파일은 한 단계 위 `AI/`의 원본을 호출합니다. [공통 실행 설정](../start-mobi-pc.cmd)에서 이 저장소의 Kanana 실행기를 사용할 때는 `start-mobi-pc.cmd`의 `MOBI_KANANA`를 `%~dp0start-kanana.cmd`로 지정하세요. 모델은 `AI/models/`, 실행 환경은 `AI/runtime/`에 둡니다.
+기본 실행기는 같은 폴더의 `start-kanana.cmd`입니다. 외부 실행기를 사용하려면 MOBI_KANANA 환경 변수에 전체 경로를 지정하세요. 모델과 실행 환경은 기존 AI/models/, AI/runtime/에 둡니다.
 
-[Gemma 독립 시험](../gemma/README.md)은 PC에서 `Ctrl+C`로 종료합니다. 기존 서비스를 중단하거나 복원할 필요가 없습니다.
+[Gemma 독립 시험](../../gemma/README.md)은 PC에서 `Ctrl+C`로 종료합니다. 기존 서비스를 중단하거나 복원할 필요가 없습니다.
 
 ## Windows 카나나 서버
 
@@ -52,7 +52,7 @@ $python = '.\.venv\Scripts\python.exe'
 `AI/` 폴더를 기준으로 작업합니다. 팀에서 별도로 받은 `kanana-8b-care-lora-v9e.gguf`를 `models`에 넣습니다. 실행에 쓰이는 경로는 다음과 같습니다.
 
 ```text
-pc/start-kanana.cmd
+legacy/kanana/start-kanana.cmd
 runtime/
   llama-server.exe
   … DLL 파일
@@ -62,8 +62,8 @@ models/
 ```
 
 ```powershell
-.\pc\start-kanana.cmd --check
-.\pc\start-kanana.cmd
+.\legacy\kanana\start-kanana.cmd --check
+.\legacy\kanana\start-kanana.cmd
 ```
 
 `--check`는 파일 위치와 서버 실행 파일 버전을 확인합니다. 서버 창을 켜둔 상태에서 새 PowerShell 창에서 아래 명령을 실행하면 로딩 상태를 확인할 수 있습니다.
@@ -83,16 +83,16 @@ py -3.12 -m venv "$env:LOCALAPPDATA\MobiStt\venv"
 & "$env:LOCALAPPDATA\MobiStt\venv\Scripts\python.exe" -m pip install faster-whisper numpy
 ```
 
-`AI/start-mobi-pc.cmd` 위쪽의 한글 주석을 보고 다음 값을 설정합니다.
+`AI/legacy/kanana/start-mobi-pc.cmd` 위쪽의 한글 주석을 보고 다음 값을 설정합니다.
 
 | 항목 | 설정할 값 |
 | --- | --- |
 | `MOBI_ORIN_HOST` | SSH로 접속할 Orin의 IP 주소 |
-| `MOBI_KANANA` | 사용할 `start-kanana.cmd`의 전체 경로. 위 절차로 저장소에 설치했다면 저장소 안의 `AI/start-kanana.cmd` 경로를 사용합니다. |
+| `MOBI_KANANA` | 사용할 `start-kanana.cmd`의 전체 경로. 위 절차로 저장소에 설치했다면 저장소 안의 `AI/legacy/kanana/start-kanana.cmd` 경로를 사용합니다. |
 | `MOBI_STT_PYTHON` | 외부 Whisper를 실행할 Python 경로. 위 명령으로 설치했다면 기본값을 사용합니다. |
 
 Windows와 Orin을 같은 네트워크에 연결합니다. 처음 Whisper를 켤 때는 `small` 모델 다운로드로 시간이 걸릴 수 있습니다.
 
-설치 후 [Orin 서버 실행 순서](../orin/README.md#2-서버-실행-순서)에 따라 두 장비를 연결하세요.
+설치 후 [Orin 서버 실행 순서](../../orin/README.md#2-서버-실행-순서)에 따라 두 장비를 연결하세요.
 
-[모비 AI](../README.md)
+[모비 AI](../../README.md)

@@ -2,7 +2,7 @@
 
 Windows PC에서 Gemma 4 E4B IT Q4_K_M과 외부 Q LoRA를 실행합니다. 저장 이미지 분석, 텍스트 회귀 평가, Orin 음성 대화는 각각 별도 모드입니다. 음성 모드로 실시간 장면을 볼 수 없습니다. ROS와 운영 제어는 사용하지 않습니다. [Orin 월드모델 입력 시험](integration/README.md)에서는 저장 사진으로 상태 집계와 대상별 조회까지 확인할 수 있습니다. 학습된 월드모델 추론은 실행하지 않습니다.
 
-[모비 AI](../README.md) · [기존 Windows 서버](../pc/README.md) · [기존 Orin 앱](../orin/README.md)
+[모비 AI](../README.md) · [기존 Windows 서버](../legacy/kanana/README.md) · [기존 Orin 앱](../orin/README.md)
 
 ## PC 준비
 

@@ -1,6 +1,6 @@
 # Jetson Orin 앱
 
-[모비 AI](../README.md) · [Windows 서버 설치](../pc/README.md) · [Gemma 독립 시험](../gemma/README.md)
+[모비 AI](../README.md) · [Windows 서버 설치](../legacy/kanana/README.md) · [Gemma 독립 시험](../gemma/README.md)
 
 Jetson Orin의 ROS 2가 마이크와 RealSense 카메라를 읽습니다. **Windows의 Whisper로 받아쓰기 → Windows의 카나나로 답변 생성 → Orin에서 Typecast로 음성 재생** 순서로 대화합니다. Orin의 Qwen3-VL은 카메라 장면을 해석하고, ROS 2 대화 노드가 웹 대시보드를 제공합니다.
 
@@ -39,7 +39,7 @@ wpctl status
 
 #### 로컬 설정
 
-[서버 주소와 로컬 설정](../SETUP.md#1-orin-연결-설정)을 확인하세요.
+[서버 주소와 로컬 설정](../legacy/SETUP.md#1-orin-연결-설정)을 확인하세요.
 
 Typecast API 키는 별도로 발급받아 장비에서만 관리합니다. API 키를 현재 터미널에 입력할 수 있습니다. 아래 방식은 키 입력을 화면에 표시하지 않습니다.
 
@@ -53,7 +53,7 @@ export TYPECAST_API_KEY
 
 ### 2. 서버 실행 순서
 
-[PC와 Orin 연결 순서](../SETUP.md#2-서버-실행-순서)에서 SSH 터널, 서버 상태와 방화벽을 확인하세요.
+[PC와 Orin 연결 순서](../legacy/SETUP.md#2-서버-실행-순서)에서 SSH 터널, 서버 상태와 방화벽을 확인하세요.
 
 ### 3. 코드별 역할
 
@@ -63,12 +63,12 @@ export TYPECAST_API_KEY
 
 | 파일 | 역할과 연결 관계 |
 | --- | --- |
-| `pc/start-mobi-pc.cmd` | Windows에서 카나나와 Whisper 서버를 켜고 Orin과 SSH 터널을 연결합니다. |
+| `legacy/kanana/start-mobi-pc.cmd` | Windows에서 카나나와 Whisper 서버를 켜고 Orin과 SSH 터널을 연결합니다. |
 | `pc/stt_server.py` | Windows에서 Whisper `small`을 CPU INT8로 실행하고 `127.0.0.1:8082`에서 음성 인식 요청을 받습니다. |
 | `../ros2_ws/start-mobi-ros.sh` | Orin에서 외부 STT 주소로 `http://127.0.0.1:18083`을 설정하고 ROS 2를 시작합니다. |
 | `orin/robot-start.sh` | 단독 앱의 점검과 WAV 시험에 사용합니다. `~/pyvenv`와 로컬 설정을 불러오고 `--check`, `--model`, `--wav` 인자를 Whisper 실행 코드에 전달합니다. |
-| `pc/start-kanana.cmd` | Windows에서 카나나 기본 모델과 v9e LoRA를 확인하고 `8081`에서 대화 서버를 실행합니다. `--check`로 모델 경로와 서버 실행 파일 버전을 확인합니다. |
-| `orin/start-qwen.sh` | Orin의 `llama-server`, Qwen GGUF, 이미지 프로젝터 경로를 확인하고 `8080`에서 비전 서버를 실행합니다. 이미 포트를 쓰는 서버가 있으면 중복 실행을 막습니다. |
+| `legacy/kanana/start-kanana.cmd` | Windows에서 카나나 기본 모델과 v9e LoRA를 확인하고 `8081`에서 대화 서버를 실행합니다. `--check`로 모델 경로와 서버 실행 파일 버전을 확인합니다. |
+| `legacy/qwen/start-qwen.sh` | Orin의 `llama-server`, Qwen GGUF, 이미지 프로젝터 경로를 확인하고 `8080`에서 비전 서버를 실행합니다. 이미 포트를 쓰는 서버가 있으면 중복 실행을 막습니다. |
 | `orin/requirements.txt` | 공유 코드에서 직접 사용하는 Whisper, OpenCV, HSEmotion, ONNX Runtime 등 Python 패키지 목록입니다. RealSense와 TensorRT는 Orin 환경에서 준비합니다. |
 | `orin/voice_vision_chat_whisper.py` | `STT_URL`이 설정되면 녹음한 음성을 외부 Whisper에 보내고 전사 결과를 받습니다. 복약이나 가족 연락처럼 문맥이 중요한 경우에는 필요에 따라 다시 인식하거나 확인 질문으로 연결합니다. |
 | `orin/robot_runtime.py` | 마이크 녹음의 시작·종료, 카메라 관찰, Qwen·카나나 호출, 대화 이력과 사용자별 기억, Typecast 음성 생성, 스피커 재생, 대시보드를 관리합니다. 마이크 장치와 서버 주소는 이 파일에서 설정합니다. |

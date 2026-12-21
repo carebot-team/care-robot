@@ -136,7 +136,7 @@ ros2 topic echo /interaction/heard
 
 ## 대시보드 (Orin 전용)
 
-기존 웹 대시보드(`dashboard_server.py`)를 대화 노드 안에서 켭니다. Orin 방화벽이 Wi-Fi에서 8090 직접 접속을 막으므로, PC에서 `AI/start-mobi-pc.cmd`가 여는 SSH 터널 주소 `http://127.0.0.1:18090/`으로 엽니다([AI/SETUP.md](../../../AI/SETUP.md) 참고). 관리자 PIN 설정 방법은 기존과 같습니다.
+기존 웹 대시보드(`dashboard_server.py`)를 대화 노드 안에서 켭니다. Orin 방화벽이 Wi-Fi에서 8090 직접 접속을 막으므로, PC에서 `AI/legacy/kanana/start-mobi-pc.cmd`가 여는 SSH 터널 주소 `http://127.0.0.1:18090/`으로 엽니다([AI/legacy/SETUP.md](../../../AI/legacy/SETUP.md) 참고). 관리자 PIN 설정 방법은 기존과 같습니다.
 
 | 화면 | 어디서 받나 |
 | --- | --- |

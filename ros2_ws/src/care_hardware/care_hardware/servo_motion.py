@@ -15,7 +15,6 @@ R_ARM_ROLL = "right_arm_roll_joint"
 
 JOINTS = (NECK_PAN, NECK_TILT, L_ARM_PITCH, L_ARM_ROLL, R_ARM_PITCH, R_ARM_ROLL)
 NECK = (NECK_PAN, NECK_TILT)
-ARMS = (L_ARM_PITCH, L_ARM_ROLL, R_ARM_PITCH, R_ARM_ROLL)
 
 # [가정] 움직일 수 있는 범위 (최소, 최대). 끄덕임은 06 머리 프레임 nod_up 20°, nod_down 30°
 LIMITS = {
@@ -59,6 +58,7 @@ SEARCH_PERIOD = 8.0     # 한 번 왕복하는 시간 (초)
 SEARCH_TILT = 15.0      # 찾을 때는 조금 아래를 봄 (쓰러진 사람)
 FOLLOW_GAIN = 0.5       # 쳐다보기: 한 번에 오차의 몇 배만큼 따라갈지 (흔들림 방지)
 FOLLOW_DEADBAND = 2.0   # 이보다 작은 오차는 무시 (도)
+MAX_DT = 0.1            # 한 번에 계산하는 시간 상한 (초). Orin이 잠깐 멈췄다 돌아와도 크게 꺾이지 않게
 
 
 def clamp(name, value):
@@ -107,22 +107,25 @@ def look_error(position, frame_id):
     return pan, tilt
 
 
-def pick_person(people, target_id):
-    """쳐다볼 사람의 위치. people은 (person_id, (x, y, z)) 목록.
+def pick_person(people, target_id, frame_id):
+    """쳐다볼 사람의 위치. people은 (person_id, (x, y, z)) 목록, frame_id는 그 좌표의 기준 프레임.
 
+    쳐다볼 수 있는 위치(look_error가 None이 아님: 값이 정상이고 카메라 앞)만 후보로 삼는다.
     target_id가 있으면 그 사람만 본다. 안 보이면 None (다른 사람에게 고개를 돌리지 않음).
-    target_id가 비었으면 위치를 아는 사람 중 가장 가까운 사람.
+    target_id가 비었으면 후보 중 가장 가까운 사람.
     """
+    known = [(pid, pos) for pid, pos in people if look_error(pos, frame_id) is not None]
     if target_id:
-        return next((pos for pid, pos in people if pid == target_id), None)
-    known = [pos for _, pos in people if all(math.isfinite(v) for v in pos)]
-    return min(known, key=lambda pos: math.hypot(*pos), default=None)
+        return next((pos for pid, pos in known if pid == target_id), None)
+    return min((pos for _, pos in known), key=lambda pos: math.hypot(*pos), default=None)
 
 
 class Motion:
     """목표 자세를 정하고, 속도 제한을 지키며 현재 자세를 목표 쪽으로 옮긴다."""
 
     def __init__(self, max_speed=120.0):
+        if not max_speed > 0:
+            raise ValueError(f"max_speed는 0보다 커야 합니다 (받은 값 {max_speed})")
         self.max_speed = max_speed               # 도/초. STS3215 무부하 약 300°/s보다 낮게
         self.current = dict(HOME)
         self.gaze_mode = "hold"
@@ -130,6 +133,7 @@ class Motion:
         self.gesture = "none"
         self.gesture_start = 0.0
         self.held = {}                            # hold 몸짓이 끝난 뒤 남는 자세
+        self.held_name = "none"                   # held를 만든 몸짓 이름
         self.pose = {}                            # 지금 몸짓이 정한 자세 (목은 차이값)
         self.search_start = 0.0
 
@@ -138,14 +142,22 @@ class Motion:
         """몸짓 시작. 모르는 이름이면 False. none이면 팔을 내리고 남은 자세를 푼다."""
         if name not in GESTURES and name != "none":
             return False
+        if GESTURES.get(name, {}).get("hold") and name in (self.gesture, self.held_name):
+            # 같은 유지 몸짓(droop)이 진행 중이거나 이미 유지 중이면 처음(0°)부터 다시 하지 않는다
+            return True
         self.gesture = name
         self.gesture_start = now
         self.held = {}
+        self.held_name = "none"
         return True
 
     def set_gaze(self, mode, now):
         if mode not in ("follow", "search", "hold"):
             return False
+        if mode != self.gaze_mode:
+            # 모드가 바뀌면 이전 목표가 아니라 지금 고개 방향(몸짓 차이값을 뺀 것)에서 시작한다.
+            # hold면 그 자리에 멈추고, search면 그 방향에서 훑기를 시작한다
+            self.gaze = {n: clamp(n, self.current[n] - self.pose.get(n, 0.0)) for n in NECK}
         if mode == "search" and self.gaze_mode != "search":
             # 지금 고개 방향에서 훑기를 시작해 갑자기 꺾이지 않게 한다
             start = math.asin(max(-1.0, min(1.0, self.gaze[NECK_PAN] / SEARCH_PAN)))
@@ -158,9 +170,11 @@ class Motion:
         if self.gaze_mode != "follow" or error is None:
             return
         for name, value in zip(NECK, error):
-            if abs(value) > FOLLOW_DEADBAND:
-                # 끄덕이는 중이면 그 차이값을 빼고 시선만 옮긴다
-                self.gaze[name] = clamp(name, self.current[name] - self.pose.get(name, 0.0) + FOLLOW_GAIN * value)
+            # 카메라가 머리에 있어 오차는 지금 머리 각도(몸짓 포함) 기준이다.
+            # 몸 기준 사람 방향 = current + value. 시선(몸짓 전)과의 차이로 옮기면 끄덕이는 중에도 시선이 흔들리지 않는다
+            diff = self.current[name] + value - self.gaze[name]
+            if abs(diff) > FOLLOW_DEADBAND:
+                self.gaze[name] = clamp(name, self.gaze[name] + FOLLOW_GAIN * diff)
 
     # ---- 계산 ----
     def target(self, now):
@@ -175,6 +189,7 @@ class Motion:
             if t >= gesture_length(self.gesture):
                 if GESTURES[self.gesture].get("hold"):
                     self.held = dict(pose)
+                    self.held_name = self.gesture
                 self.gesture = "none"
         self.pose = pose
 
@@ -189,6 +204,7 @@ class Motion:
 
     def step(self, now, dt):
         """dt초 동안 움직인 뒤의 자세와 속도(도/초)."""
+        dt = min(max(dt, 0.0), MAX_DT)
         goal = self.target(now)
         velocity = {}
         limit = self.max_speed * dt

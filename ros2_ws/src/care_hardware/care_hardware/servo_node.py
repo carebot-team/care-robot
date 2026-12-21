@@ -49,6 +49,9 @@ class ServoNode(Node):
         self.declare_parameter("log_every_s", 1.0)
 
         use_mock = self.get_parameter("use_mock").value
+        rate = self.get_parameter("rate_hz").value
+        if not rate > 0:
+            raise ValueError(f"rate_hz는 0보다 커야 합니다 (받은 값 {rate})")
         self.servos = MockServos() if use_mock else RealServos(self.get_parameter("port").value)
         self.motion = Motion(self.get_parameter("max_speed_deg").value)
         self.target_person = ""
@@ -62,7 +65,6 @@ class ServoNode(Node):
         self.create_subscription(PersonArray, "/perception/people", self.on_people, 10)
         self.joint_pub = self.create_publisher(JointState, "/joint_states", 10)
 
-        rate = self.get_parameter("rate_hz").value
         self.last_tick = time.monotonic()
         # dt를 time.monotonic()으로 재므로 타이머도 벽시계(STEADY)로 맞춘다 (use_sim_time에서도 30Hz 유지)
         self.create_timer(1.0 / rate, self.tick, clock=Clock(clock_type=ClockType.STEADY_TIME))
@@ -88,7 +90,7 @@ class ServoNode(Node):
 
     def on_people(self, msg):
         people = [(p.person_id, (p.position.x, p.position.y, p.position.z)) for p in msg.people]
-        position = pick_person(people, self.target_person)
+        position = pick_person(people, self.target_person, msg.header.frame_id)
         if position is not None:
             self.motion.see(look_error(position, msg.header.frame_id))
 
@@ -121,10 +123,10 @@ def main():
     rclpy.init()
     try:
         node = ServoNode()
-    except NotImplementedError as error:
+    except (NotImplementedError, ValueError) as error:
         rclpy.logging.get_logger("servo_node").error(str(error))
         rclpy.try_shutdown()
-        return
+        raise SystemExit(1)  # launch·스크립트가 실패를 알 수 있게 0이 아닌 코드로 끝낸다
     try:
         rclpy.spin(node)
     except (KeyboardInterrupt, ExternalShutdownException):

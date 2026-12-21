@@ -13,7 +13,7 @@ if [[ ! -r "$state/install/care_bringup/share/care_bringup/package.xml" ]]; then
 fi
 source "$state/install/local_setup.bash"
 
-# AI/robot-start.sh와 같은 설정 파일 (TYPECAST_API_KEY, DASHBOARD_ADMIN_PIN 등)
+# AI/orin/robot-start.sh와 같은 설정 파일 (TYPECAST_API_KEY, DASHBOARD_ADMIN_PIN 등)
 config="${XDG_CONFIG_HOME:-$HOME/.config}/care-robot/env"
 if [[ -r "$config" ]]; then
     source "$config"

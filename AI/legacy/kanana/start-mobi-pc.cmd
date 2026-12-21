@@ -5,10 +5,10 @@ rem 아래 세 값은 사용하는 오린과 Windows PC 환경에 맞게 바꾸�
 rem SSH로 접속할 오린의 IP 주소입니다.
 if not defined MOBI_ORIN_HOST set "MOBI_ORIN_HOST=10.10.16.202"
 rem 이 PC에서 Kanana를 켜는 실행 파일의 경로입니다.
-set "MOBI_KANANA=C:\llama\start-kanana.cmd"
+if not defined MOBI_KANANA set "MOBI_KANANA=%~dp0start-kanana.cmd"
 rem 이 PC에서 외부 Whisper STT를 실행할 Python의 경로입니다.
 set "MOBI_STT_PYTHON=%LOCALAPPDATA%\MobiStt\venv\Scripts\python.exe"
-set "MOBI_STT_SERVER=%~dp0stt_server.py"
+set "MOBI_STT_SERVER=%~dp0..\..\pc\stt_server.py"
 
 call :server_open 8081 Kanana
 if errorlevel 1 (

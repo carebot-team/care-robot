@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -e
 
-cd -- "$(dirname -- "${BASH_SOURCE[0]}")/orin"
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 venv="${ROBOT_VENV:-$HOME/pyvenv}"
 if [[ ! -r "$venv/bin/activate" ]]; then
     printf 'Python virtual environment not found: %s\n' "$venv" >&2

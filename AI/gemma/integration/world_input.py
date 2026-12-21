@@ -406,34 +406,45 @@ class Bridge:
         )
 
 
+def dispatch(b, req):
+    op = req["op"]
+    if op == "start":
+        result = b.start(req["source"], req["targets"])
+    elif op == "accept":
+        result = b.accept(req["meta"], req["data"])
+    elif op == "query":
+        result = b.query(req["text"])
+    elif op == "sensor_replay":
+        result = b.replay_sensor(
+            req["target"], req["session"], req["fields"], req["depth"]
+        )
+    elif op == "snapshot":
+        result, _ = b.snapshot(req["target"])
+    else:
+        raise ValueError("unsupported operation")
+    return result
+
+
 def serve():
     b = Bridge()
     print(json.dumps({"ready": True}), flush=True)
     for line in sys.stdin:
-        req = json.loads(line)
         start = time.monotonic()
-        op = req["op"]
-        if op == "start":
-            result = b.start(req["source"], req["targets"])
-        elif op == "accept":
-            result = b.accept(req["meta"], req["data"])
-        elif op == "query":
-            result = b.query(req["text"])
-        elif op == "sensor_replay":
-            result = b.replay_sensor(
-                req["target"], req["session"], req["fields"], req["depth"]
-            )
-        elif op == "snapshot":
-            result, _ = b.snapshot(req["target"])
-        else:
-            raise ValueError("unsupported operation")
-        print(
-            json.dumps(
+        try:
+            result = dispatch(b, json.loads(line))
+            reply = json.dumps(
                 dict(result=result, orin_ms=(time.monotonic() - start) * 1000),
                 allow_nan=False,
-            ),
-            flush=True,
-        )
+            )
+        except Exception as exc:
+            # Never echo the request, transcript or arbitrary exception text.
+            reply = json.dumps(
+                dict(
+                    error=type(exc).__name__, orin_ms=(time.monotonic() - start) * 1000
+                )
+            )
+        # A broken transport must still terminate the worker.
+        print(reply, flush=True)
 
 
 if __name__ == "__main__":

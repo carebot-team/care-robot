@@ -46,6 +46,11 @@ def load_scene(rpc, infer, image, target):
         raise ValueError("saved image required")
     digest = hashlib.sha256(path.read_bytes()).hexdigest()
     start = rpc("start", source=digest, targets=[target])
+    if "error" in start:
+        return dict(
+            start=start,
+            accepted=dict(error=start["error"], result=dict(reason="start_failed")),
+        )
     meta = start["result"][target]
     begin = time.monotonic()
     calls, facts = observe(
@@ -57,17 +62,25 @@ def load_scene(rpc, infer, image, target):
     seconds = time.monotonic() - begin
     if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
         raise RuntimeError("saved image changed during inference")
+    accepted = rpc("accept", meta=meta, data=facts)
+    if "error" in accepted:
+        accepted["result"] = dict(reason="accept_failed")
     return dict(
         start=start,
         calls=calls,
         pc_seconds=seconds,
         facts=facts,
-        accepted=rpc("accept", meta=meta, data=facts),
+        accepted=accepted,
     )
 
 
 def route(rpc, question, exchange):
     packet = rpc("query", text=question)
+    if "error" in packet:
+        # Do not let a failed lookup turn into a guessed visual answer.
+        packet["result"] = dict(
+            status="scene_error", answer="장면을 확인하지 못했어요."
+        )
     result = packet["result"]
     if result["status"] == "dialogue":
         return packet

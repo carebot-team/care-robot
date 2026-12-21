@@ -119,7 +119,7 @@ def infer(q, files=(), grammar=None, limit=96, reuse=False, detail=None, history
                 type="image_url",
                 image_url=dict(
                     url="data:image/"
-                    + ("jpeg" if f.endswith(".jpg") else "png")
+                    + ("jpeg" if Path(f).suffix.lower() in (".jpg", ".jpeg") else "png")
                     + ";base64,"
                     + base64.b64encode(Path(f).read_bytes()).decode()
                 ),
@@ -129,7 +129,8 @@ def infer(q, files=(), grammar=None, limit=96, reuse=False, detail=None, history
     if getattr(infer, "system", None) and not files and not reuse and not grammar:
         messages.insert(0, dict(role="system", content=infer.system))
     if reuse:
-        assert reuse["text"] == "Y"
+        if reuse.get("text") != "Y":
+            raise RuntimeError("Image reuse requires a confirmed person")
         parts.append(dict(type="text", text=reuse["prompt"]))
         if detail:
             parts.append(

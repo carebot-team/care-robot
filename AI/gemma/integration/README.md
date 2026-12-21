@@ -11,6 +11,8 @@ cd ~/mobi/world-input-01/AI
 ~/pyvenv/bin/python -B -m unittest -v gemma.tests.test_world_input
 ```
 
+다른 시험 폴더를 사용하면 PC PowerShell에서 `$env:MOBI_WORLD_DIR = '~/mobi/trial/AI'`처럼 Orin의 `AI` 디렉터리를 지정하세요. 절대 경로 또는 `~/`로 시작하는 경로를 사용합니다. 미설정 시 기본값은 `~/mobi/world-input-01/AI`입니다. 위 테스트의 작업 경로도 같은 디렉터리로 맞추세요.
+
 PC에서는 [Gemma 실행 환경](../README.md)과 호스트 키가 확인된 `MOBI_SSH` 별칭을 준비합니다. 아래 명령은 저장소 루트에서 실행합니다. 첫 예시는 음성 합성이나 마이크 없이 장면 질문만 재생합니다. PC가 SSH로 Orin의 전용 프로세스를 시작하고 종료합니다.
 
 ```powershell

@@ -2,6 +2,8 @@
 
 import hashlib
 import json
+import os
+import shlex
 import subprocess
 import time
 from contextlib import contextmanager
@@ -13,8 +15,15 @@ from ..vision.observe import observe
 
 @contextmanager
 def world_link(command=None):
+    directory = os.getenv("MOBI_WORLD_DIR") or "~/mobi/world-input-01/AI"
+    if directory.startswith("~/"):
+        remote = '"$HOME"/' + shlex.quote(directory[2:])
+    elif directory.startswith("/"):
+        remote = shlex.quote(directory)
+    else:
+        raise ValueError("MOBI_WORLD_DIR must start with / or ~/")
     cmd = (command or ssh()) + [
-        'cd "$HOME/mobi/world-input-01/AI" && exec "$HOME/pyvenv/bin/python" -Bu -m gemma.integration.world_input'
+        f'cd {remote} && exec "$HOME/pyvenv/bin/python" -Bu -m gemma.integration.world_input'
     ]
     p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
 

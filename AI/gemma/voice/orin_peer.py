@@ -39,9 +39,7 @@ def encode_pcm(audio):
 
 os.environ["HF_HUB_OFFLINE"] = "1"
 clock = time.monotonic
-sink = os.environ["MOBI_SINK"]
-if not sink:
-    raise ValueError("Missing sink")
+sink = os.getenv("MOBI_SINK", "").strip()
 
 
 def output():
@@ -142,11 +140,9 @@ def synth(text, tempo=1.12, *, warm=False, is_cue=False):
             timeout=8,
         )
         with wave.open(f.name) as w:
-            assert (
-                (1.16 if is_cue else 0.78 if warm else 1.7)
-                < w.getnframes() / w.getframerate()
-                < 180
-            )
+            minimum = 1.16 if is_cue else 0.78 if warm else 1.7
+            if not minimum < w.getnframes() / w.getframerate() < 180:
+                raise RuntimeError("Invalid synthesized audio duration")
         return f.read()
 
 
@@ -203,7 +199,8 @@ def pcm_part(text, lead):
     with wave.open(
         io.BytesIO(synth(text, warm=link is not None and link.poll() is None))
     ) as w:
-        assert (w.getframerate(), w.getnchannels(), w.getsampwidth()) == (48000, 1, 2)
+        if (w.getframerate(), w.getnchannels(), w.getsampwidth()) != (48000, 1, 2):
+            raise RuntimeError("Expected 48 kHz mono 16-bit PCM")
         samples = w.readframes(w.getnframes())
     # Keep Bluetooth wake-up padding only at the start, drain padding only at the end.
     return tighten(samples, lead, not lead), clock() - start
@@ -308,7 +305,7 @@ def capture():
 
 
 if __name__ == "__main__":
-    if not mic() or not output():
+    if not sink or not mic() or not output():
         raise SystemExit("Check MOBI_MIC_NAME and MOBI_SINK")
     if "--check" in sys.argv:
         print("Audio devices found")

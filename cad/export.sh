@@ -18,5 +18,9 @@ done
 # 시트 전개도 (2D): 칼로 자를 때 1:1로 출력하거나 레이저 업체에 보냄
 "$OPENSCAD" -q -D 'part="sheet"' -o stl/11_body_sheet_flat.dxf parts/11_body_sheet.scad
 "$OPENSCAD" -q -D 'part="sheet"' -o stl/11_body_sheet_flat.svg parts/11_body_sheet.scad
-"$OPENSCAD" -q -o stl/12_head_sheet_flat.dxf parts/12_head_sheet.scad
-"$OPENSCAD" -q -o stl/12_head_sheet_flat.svg parts/12_head_sheet.scad
+# 머리 겉면은 19 껍데기가 기본 (params의 head_cover). 12 시트를 쓰려면 06도 head_cover="sheet"로 뽑아야 구멍이 맞음
+"$OPENSCAD" -q -D 'head_cover="sheet"' -o stl/12_head_sheet_flat.dxf parts/12_head_sheet.scad
+"$OPENSCAD" -q -D 'head_cover="sheet"' -o stl/12_head_sheet_flat.svg parts/12_head_sheet.scad
+# 19c 검은 얼굴 판 (1mm 시트)
+"$OPENSCAD" -q -D 'part="face"' -o stl/19c_face_panel.dxf parts/19_head_shell.scad
+"$OPENSCAD" -q -D 'part="face"' -o stl/19c_face_panel.svg parts/19_head_shell.scad

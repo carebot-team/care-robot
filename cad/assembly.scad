@@ -17,6 +17,7 @@ use <parts/09_hub_holder.scad>
 use <parts/10_front_cover.scad>
 use <parts/11_body_sheet.scad>
 use <parts/12_head_sheet.scad>
+use <parts/19_head_shell.scad>
 use <parts/13_battery_clip.scad>
 use <parts/14_board_stand.scad>
 use <parts/15_nucleo_tray.scad>
@@ -143,7 +144,11 @@ items = concat(plates, supports, [
     head_item("06 머리 프레임", [[head_x_back(), -head_half_w(), head_zr[0]], [head_x_front() - head_x_back(), 2 * head_half_w(), head_zr[1] - head_zr[0]]],
               m_head_frame, [1, 1, 1, 0.25], true),
     head_item("화면", head_screen_box(), m_screen, "navy"),
-    for (b = head_sheet_boxes()) head_item("12 머리 뒤 시트", b, m_head_sheet / len(head_sheet_boxes()), [1, 1, 1, 0.3], true),
+    if (head_cover == "shell") each [
+        head_item("19 머리 껍데기", head_shell_box(), m_head_shell, [1, 1, 1, 0.3], true),
+        for (s = [-1, 1]) head_item("19b 귀 덮개", place(ear_box(), [0, 0, 0], s), m_ear, [1, 1, 1, 0.3], true),
+        head_item("19c 얼굴 판", face_box(), m_face, "black", true)]
+    else for (b = head_sheet_boxes()) head_item("12 머리 뒤 시트", b, m_head_sheet / len(head_sheet_boxes()), [1, 1, 1, 0.3], true),
     head_item("D435", head_cam_box(), m_d435, "dimgray"),
     // 10 앞면 커버 (판 근사 상자들, 그림은 show_parts) + 10b 받침 + 나사 기둥
     for (b = cover_boxes()) BX("10 앞면 커버", [[xf + b[0][0], b[0][1], b[0][2]], b[1]], m_front_cover * b[2], "khaki", 0, "커버", true),
@@ -163,7 +168,7 @@ function contains(s, p) = len(s) >= len(p) && len([for (i = [0 : len(s) - len(p)
 // ---------- 그리기 ----------
 if (show_tb) dummy_waffle_pi();
 if (show_items)
-    for (it = items) if (it[5] != "virtual" && it[5] != "tb" && !(show_parts && (it[5] == "neck" || contains(it[5], "어깨") || contains(it[0], "08") || it[0] == "09 USB 허브 거치대" || it[5] == "배터리클립" || it[0] == "14 MPR121 세움 받침" || it[0] == "16 서보 어댑터 거치판" || contains(it[0], "17 ") || it[0] == "15 Nucleo 받침" || it[5] == "커버" || it[5] == "시트" || it[0] == "마이크 XVF3800" || contains(it[0], "18b") || (it[5] == "head" && (contains(it[0], "목") || it[0] == "06 머리 프레임" || it[0] == "12 머리 뒤 시트" || it[0] == "화면" || it[0] == "D435")))))
+    for (it = items) if (it[5] != "virtual" && it[5] != "tb" && !(show_parts && (it[5] == "neck" || contains(it[5], "어깨") || contains(it[0], "08") || it[0] == "09 USB 허브 거치대" || it[5] == "배터리클립" || it[0] == "14 MPR121 세움 받침" || it[0] == "16 서보 어댑터 거치판" || contains(it[0], "17 ") || it[0] == "15 Nucleo 받침" || it[5] == "커버" || it[5] == "시트" || it[0] == "마이크 XVF3800" || contains(it[0], "18b") || (it[5] == "head" && (contains(it[0], "목") || it[0] == "06 머리 프레임" || it[0] == "12 머리 뒤 시트" || contains(it[0], "19") || it[0] == "화면" || it[0] == "D435")))))
         color(it[4], it[6] ? 0.25 : undef) translate(it[1]) cube(it[2]);
 if (show_parts) {
     if (show_sheet) color("white", 0.35) sheet_3d();
@@ -200,7 +205,8 @@ if (show_parts) {
     }
     translate(head_o) rotate([0, nod, 0]) {
         color("khaki") head_frame_assembled();
-        if (show_sheet) color("white", 0.35) head_sheet_3d();
+        if (show_sheet && head_cover == "sheet") color("white", 0.35) head_sheet_3d();
+        if (show_sheet && head_cover == "shell") { color("white") head_shell_assembled(); color([0.07, 0.07, 0.09]) face_assembled(); }
         color("navy") translate(head_screen_box()[0]) cube(head_screen_box()[1]);
         color("dimgray") translate(head_cam_box()[0]) cube(head_cam_box()[1]);
     }
@@ -233,7 +239,8 @@ eps = 0.01;
 function ov1(a0, as, b0, bs) = a0 < b0 + bs - eps && b0 < a0 + as - eps;
 function ov(a, b) = ov1(a[1][0], a[2][0], b[1][0], b[2][0]) && ov1(a[1][1], a[2][1], b[1][1], b[2][1]) && ov1(a[1][2], a[2][2], b[1][2], b[2][2]);
 // 머리 프레임 상자는 목 아래쪽과 상자끼리 겹치지만 실제 간섭은 "끄덕임 범위"로 따로 본다
-function skip(a, b) = a[5] == "virtual" || b[5] == "virtual" || (a[0] == "06 머리 프레임" && b[5] == "neck") || (b[0] == "06 머리 프레임" && a[5] == "neck") || (a[5] == b[5] && a[5] != "" && (a[5] == "tb" || a[6] || b[6]));
+function neck_head(a, b) = (a[0] == "06 머리 프레임" || contains(a[0], "19")) && b[5] == "neck";
+function skip(a, b) = a[5] == "virtual" || b[5] == "virtual" || neck_head(a, b) || neck_head(b, a) || (a[5] == b[5] && a[5] != "" && (a[5] == "tb" || a[6] || b[6]));
 n = len(items);
 clashes = [for (i = [0 : n - 2], j = [i + 1 : n - 1]) if (!skip(items[i], items[j]) && ov(items[i], items[j])) str(items[i][0], " ↔ ", items[j][0])];
 // 층 밖으로 나간 항목
@@ -275,7 +282,7 @@ nod_obst = [
     [mic_cx - mic_r - head_o[0], mic_cx + mic_r - head_o[0], -1000, neck_z0 + mic_case_top() - tilt_ax_z, mic_r],
     [xf + cover_top()[0] - head_o[0], xf + cover_top()[1] - head_o[0], -1000, cover_top()[2] - tilt_ax_z, cover_top()[3]]];
 function rot_xz(p, a) = [p[0] * cos(a) + p[1] * sin(a), -p[0] * sin(a) + p[1] * cos(a)];   // 아래로 숙이면 +a
-function hit(a) = len([for (p = concat(head_low_pts(), head_sheet_pts()), o = nod_obst) let(q = rot_xz(p, a))
+function hit(a) = len([for (p = concat(head_low_pts(), head_cover == "shell" ? head_shell_pts() : head_sheet_pts()), o = nod_obst) let(q = rot_xz(p, a))
     if (q[0] > o[0] && q[0] < o[1] && q[1] > o[2] && q[1] < o[3] && p[2] < o[4]) 1]) > 0;
 function free_to(a, step, lim) = (abs(a + step) > lim || hit(a + step)) ? a : free_to(a + step, step, lim);
 nod_free_down = free_to(0, 1, 60);

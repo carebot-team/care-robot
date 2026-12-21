@@ -2,7 +2,7 @@
 // 끄덕임 서보의 출력 혼과 보조 혼 양쪽에 팔(arm)로 붙고, 앞판에 화면(ESP32-S3 4.3")과 D435를 단다.
 // - 화면: 앞판 창 뒤에 유리를 대고, 뒤에서 누름 막대 2개(06b)로 누른다. 막대 돌기는 PCB 고정 구멍 자리(모서리, 부품 없음)를 누른다.
 // - D435: 02 D435 마운트의 바닥 날개를 선반 위에 M3 2개(50mm 간격)로 고정. 렌즈 앞은 앞판 창.
-// - 겉은 PP 시트(12)로 덮는다 (앞판 양옆 리브에 M2 2개씩). 화면 USB-C, D435 케이블은 리브 홈을 지나 뒤로 돌아 시트 아래 트인 곳으로 나간다.
+// - 겉은 출력 껍데기(19) 또는 PP 시트(12)로 덮는다 (params의 head_cover. 둘레 리브에 M2 4개). 화면 USB-C, D435 케이블은 리브 홈을 지나 뒤로 돌아 시트 아래 트인 곳으로 나간다.
 // 좌표: 끄덕임 축 = 원점, x 앞, y 왼쪽, z 위 (고개를 들지도 숙이지도 않은 상태).
 // 출력: 앞판을 바닥에 눕혀서 (앞면 표면이 깨끗하게). 팔의 혼 구멍은 눈물방울.
 include <../params.scad>
@@ -46,7 +46,10 @@ z_bot     = glass_z0 - 5;
 z_top     = cam_z0 + d435_h + 5;
 horn_y    = sts_horn_z1;                              // 혼 바깥면 |y|
 
-rib_holes = [[x_f - rib_d / 2 - 1.5, z_bot + 4], [x_f - rib_d / 2 - 1.5, z_top - 5]];   // 머리 뒤 시트(12) M2 구멍 [x, z], 양 리브
+// 겉면 M2 구멍. 시트(12): 양 리브에 위아래. 껍데기(19): 양 리브 아래쪽 + 위 리브 (옆 위쪽은 귀 창 자리)
+rib_holes = head_cover == "sheet" ? [[x_f - rib_d / 2 - 1.5, z_bot + 4], [x_f - rib_d / 2 - 1.5, z_top - 5]]
+                                  : [[x_f - rib_d / 2 - 1.5, hole_rows[0] + 8]];   // [x, z]
+top_holes = head_cover == "sheet" ? [] : [[x_f - rib_d / 2 - 1.5, 38]];            // [x, |y|]
 usb_hi = 12.93 - 6;  usb_lo = 32.90 + 7;                // 화면 USB-C 홈: 유리 위 끝에서 아래로 (포트 12.93, 32.90)
 
 // 앞에서 봐서 오른쪽 = -y. 표시 영역 창
@@ -61,6 +64,7 @@ function head_cam_box() = [[cam_x - d435_d, -d435_l / 2, cam_z0], [d435_d, d435_
 function head_x_back() = min(shelf_x0, -arm_r);
 function head_half_w() = half_w;
 function head_rib_holes() = rib_holes;
+function head_top_holes() = top_holes;
 // 고개를 움직일 때 확인할 바깥 점들 [x, z, |y| 최소]: 아래쪽 모서리·누름 막대·선반 뒤는 가운데(0)까지, 팔은 혼 바깥(|y| ≥ horn_y)에만
 function head_low_pts() = concat([for (p = [[x_f, z_bot], [x_f - rib_d, z_bot], [bar_x - bar_t, hole_rows[0] - bar_h / 2], [bar_x, hole_rows[0] - bar_h / 2],
                                               [shelf_x0, shelf_z1 - shelf_t], [shelf_x0, shelf_z1]]) [p[0], p[1], 0]],
@@ -72,15 +76,33 @@ function head_nod() = [nod_up, nod_down];
 module td_y(d, t = 30) { rotate([0, -90, 0]) rotate([90, 0, 0]) teardrop_hole(d, t); }   // y 방향 구멍
 module td_z(d, t = 30) { rotate([0, 0, 90]) teardrop_hole(d, t); }                        // z 방향 구멍
 
+// y-z 평면 그림을 x0부터 앞으로 h만큼 밀어냄
+module yz_extrude(x0, h) { translate([x0, 0, 0]) rotate([90, 0, 90]) linear_extrude(h) children(); }
+// 앞판 외곽 (2D: y, z). d만큼 키움. 19 껍데기·얼굴 판도 같은 외곽을 씀
+module head_outline(d = 0) {
+    if (head_r_top == 0) translate([-half_w - d, z_bot - d]) square([2 * (half_w + d), z_top - z_bot + 2 * d]);
+    else hull() for (s = [-1, 1]) {
+        translate([s * (half_w - head_r_top), z_top - head_r_top]) circle(r = head_r_top + d);
+        translate([s * (half_w - head_r_bot), z_bot + head_r_bot]) circle(r = head_r_bot + d);
+    }
+}
+
+// 화면·카메라 창 (2D: y, z)
+module head_windows(d = 0) {
+    translate([win_y0 - 0.3 - d, win_z0 - 0.3 - d]) square([screen_active[0] + 0.6 + 2 * d, screen_active[1] + 0.6 + 2 * d]);
+    translate([0, cam_z0 + d435_h / 2]) hull() for (s = [-1, 1]) translate([s * 36, 0]) circle(d = 18 + 2 * d);
+}
+
 module head_frame() {
     difference() {
         union() {
-            // 앞판
-            translate([x_f - plate_t, -half_w, z_bot]) cube([plate_t, 2 * half_w, z_top - z_bot]);
-            // 양옆 리브
-            for (s = [-1, 1]) translate([x_f - rib_d, s > 0 ? half_w - 2 : -half_w, z_bot]) cube([rib_d, 2, z_top - z_bot]);
-            // 아래 리브 (앞판 아래 끝 휨 방지)
-            translate([x_f - rib_d, -half_w, z_bot]) cube([rib_d, 2 * half_w, 2]);
+            // 앞판 + 둘레 리브 (옆·아래는 휨 방지와 겉면 고정, 껍데기(19)일 때는 위까지 두름)
+            yz_extrude(x_f - plate_t, plate_t) head_outline();
+            difference() {
+                yz_extrude(x_f - rib_d, rib_d) head_outline();
+                yz_extrude(x_f - rib_d - 1, rib_d + 2) head_outline(-head_rib_t);
+                if (head_cover == "sheet") translate([x_f - rib_d - 1, -half_w + head_rib_t, z_top - head_rib_t - 1]) cube([rib_d + 2, 2 * (half_w - head_rib_t), head_rib_t + 2]);
+            }
             // 유리 모서리 가이드 (L자 4개)
             for (sy = [-1, 1], sz = [0, 1]) {
                 gy = sy * (glass_w / 2 + c);  gz = sz ? glass_top + c : glass_z0 - c;
@@ -106,11 +128,9 @@ module head_frame() {
         translate([x_f - rib_d - 1, -half_w - 3, glass_top - usb_lo]) cube([rib_d - plate_t + 1, 6, usb_lo - usb_hi]);
         // 머리 뒤 시트(12) M2 구멍 (리브 관통, 안쪽에 너트)
         for (h = rib_holes, s = [-1, 1]) translate([h[0], s * (half_w - 1), h[1]]) td_y(m2_hole, 6);   // 리브만 (안쪽 누름 막대 기둥은 피함)
-        // 화면 창 (표시 영역 + 0.3)
-        translate([x_f - plate_t - 1, win_y0 - 0.3, win_z0 - 0.3]) cube([plate_t + 2, screen_active[0] + 0.6, screen_active[1] + 0.6]);
-        // D435 창 (렌즈 줄, 둥근 긴 구멍)
-        translate([x_f - plate_t - 1, 0, cam_z0 + d435_h / 2]) rotate([0, 90, 0])
-            linear_extrude(plate_t + 2) hull() for (s = [-1, 1]) translate([0, s * 36]) circle(d = 18);
+        for (h = top_holes, s = [-1, 1]) translate([h[0], s * h[1], z_top - 1]) td_z(m2_hole, 6);
+        // 화면 창 (표시 영역 + 0.3), D435 창 (렌즈 줄, 둥근 긴 구멍)
+        yz_extrude(x_f - plate_t - 1, plate_t + 2) head_windows();
         // 누름 막대 나사: 기둥에 M3 자가 탭 구멍 (Ø2.8, 깊이 8)
         for (sy = [-1, 1], zr = hole_rows) translate([bar_x - 1, sy * post_y, zr]) rotate([0, 90, 0]) cylinder(d = 2.8, h = 9);
         // 선반: 02 마운트 날개 M3 2개

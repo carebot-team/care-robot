@@ -19,11 +19,13 @@ tab_len  = 12;     // 뒤쪽 케이블 타이 날개
 
 c   = fit_clear;
 sx  = -sts_shaft_x;                 // 끄덕임 서보 몸체 가운데 x (출력축이 좌우 축 바로 위)
-zc  = floor_t + sts_w / 2 + c;      // 끄덕임 서보 몸체 가운데 높이 = 끄덕임 축 높이
+shelf_t = 3;                        // 끄덕임 서보를 받치는 선반 (뒤쪽 볼 사이)
+z_sv = floor_t + neck_lift;         // 끄덕임 서보 아랫면 높이. neck_lift만큼 띄워 고개를 돌려 숙여도 좌우 서보 몸체에 안 닿음
+zc  = z_sv + sts_w / 2 + c;      // 끄덕임 서보 몸체 가운데 높이 = 끄덕임 축 높이
 in_t = sts_t + 2 * c;               // 서보 두께 방향(y) 안쪽 폭
 x_back = sx - sts_l / 2 - c;        // 서보 뒤 끝
 x_front = sts_horn_sq / 2 + 5;      // 바닥 앞 끝 (혼 나사 자리까지)
-top_z = floor_t + sts_w + 2 * c;
+top_z = z_sv + sts_w + 2 * c;
 horn_screw_len = floor_t - cb_depth + 2;
 case_screw_len = cheek_t + 3;
 
@@ -42,6 +44,12 @@ module neck_tilt_bracket() {
             // 옆 볼 2개
             for (s = [-1, 1]) translate([x_back - back_t, s > 0 ? in_t / 2 : -in_t / 2 - cheek_t, 0])
                 cube([sx + cheek_front - (x_back - back_t), cheek_t, top_z]);
+            // 서보 받침 선반 (볼 사이 다리. 앞쪽은 비워 혼 나사를 위에서 조임)
+            if (neck_lift > shelf_t) translate([x_back - back_t, -in_t / 2 - cheek_t, z_sv - shelf_t])
+                cube([sx + cheek_front - (x_back - back_t), in_t + 2 * cheek_t, shelf_t]);
+            // 볼 앞 보강: 바닥 앞 끝에서 서보 아래까지 비스듬히
+            if (neck_lift > 0) for (s = [-1, 1]) translate([0, s > 0 ? in_t / 2 + cheek_t : -in_t / 2, 0]) rotate([90, 0, 0]) linear_extrude(cheek_t)
+                polygon([[sx + cheek_front - 1, 0], [x_front, 0], [x_front, floor_t], [sx + cheek_front, z_sv], [sx + cheek_front - 1, z_sv]]);
             // 뒷벽
             translate([x_back - back_t, -in_t / 2 - cheek_t, 0]) cube([back_t, in_t + 2 * cheek_t, top_z]);
             // 케이블 타이 날개

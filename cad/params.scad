@@ -174,12 +174,35 @@ sh_pitch_y   = 1.5 + 2 + sh_slot_len + 3.5 + 3 + 0.3 + sts_t / 2;
 sh_lift_y_in = layer_out / 2 + 1 + 3 + 0.3;
 sh_lift_dz   = -20;    // 1축 축 → 2축 축 높이 차 (2축 축이 아래, 팔이 그 아래로 매달림)
 
+// ---------- 목 (04) ----------
+neck_lift    = 21;     // 끄덕임 서보를 04 바닥에서 띄우는 높이. 0이면 고개를 오른쪽 45°로만 돌려도 앞판 아래가 좌우 서보 몸체에 닿음 (tools/check_head_sweep.py)
+
+// ---------- 머리 겉면 (06 앞판 모서리, 19 머리 껍데기) ----------
+head_cover   = "shell"; // "shell" = 19 출력 껍데기, "sheet" = 12 PP 시트 (06 앞판 모서리가 각짐)
+head_r_top   = head_cover == "shell" ? 14 : 0;   // 앞판 위 모서리 둥글기 [결정]
+head_r_bot   = head_cover == "shell" ? 10 : 0;   // 아래 모서리. 더 크면 누름 막대 기둥이 밖으로 나옴
+head_rib_t   = 2;      // 06 앞판 둘레 리브 두께
+hsh_t        = 1.6;    // 19 껍데기 벽 (0.4 노즐 4줄)
+hsh_back     = 5;      // 06 선반 뒤 끝 → 껍데기 뒤판 안쪽
+hsh_round    = 40;     // 뒤 모서리 둥글기. 45°에서 시작하는 호라 뒤판을 바닥에 놓고 받침 없이 출력
+face_t       = 1.0;    // 19c 검은 얼굴 판 두께 (PP·PET 시트) [가정]
+face_rim     = 0.2;    // 껍데기 앞 테두리가 얼굴 판보다 나온 길이
+hsh_cut      = [30, 25];  // 아래 뒤를 비스듬히 비움: [앞쪽 시작 x, 뒤판 아래 끝 z] (끄덕임 축 기준)
+hsh_boss     = [6, 5, 1.7]; // 귀 덮개 나사 기둥 [지름, 길이, M2 자가 탭 구멍]
+ear_x        = [13, 38];  // 옆 창 x 범위 (화면 USB-C, D435 USB-C 플러그가 나오는 곳)
+ear_z        = [10, 77];  // 옆 창 z 범위
+ear_rim      = 3;      // 귀 덮개가 창 둘레를 덮는 폭
+ear_foot     = 10;     // 귀 덮개가 창 아래로 더 내려오는 길이 (나사 자리)
+ear_out      = 14;     // 귀 덮개가 옆으로 나온 길이 [실측] USB-C 플러그를 꽂고 케이블을 꺾은 길이로 정함
+ear_scr_x    = [-7, 3]; // 귀 덮개 나사 2개 x (창 가운데 기준). 앞쪽은 06 리브(x 32)를 피함
+ear_scr_z    = 8;       // 귀 덮개 나사 높이
+
 // 무게 g
 m_mt65 = 335;  m_lb012 = 106;  m_orin = 250;  m_hub = 110;  m_adapter = 15;  // 오린·허브 [가정]
 m_nucleo = 45; m_mpr121 = 5;   m_speaker = 60; m_xvf = 120;  m_screen = 70;  // 스피커·XVF·화면 [가정]
 m_d435 = 72;   m_sts = 55;     m_wires = 150;  m_power_misc = 40;           // 서보 55g [확정], 배선 [가정]
 m_head_frame = 80; m_neck_bracket = 40; m_shoulder_bracket = 40; m_arm = 30; // 출력 부품 [가정]
-m_orin_spacer = 30; m_shoulder_cradle = 20; m_spk_bracket = 20; m_mic_spacer = 4; m_hub_holder = 25; m_front_cover = 95; m_cover_anchor = 3; m_body_sheet = 85; m_sheet_clip = 4; m_head_sheet = 25; m_battery_clip = 6; m_board_stand = 6; m_adapter_mount = 12; m_power_holder = 8; m_nucleo_tray = 15;   // 시트: PP 1mm 0.9g/cm3 x 485x153 - 구멍 [가정]
+m_orin_spacer = 30; m_shoulder_cradle = 20; m_spk_bracket = 20; m_mic_spacer = 4; m_hub_holder = 25; m_front_cover = 95; m_cover_anchor = 3; m_body_sheet = 85; m_sheet_clip = 4; m_head_sheet = 25; m_head_shell = 49; m_ear = 9; m_face = 8; m_battery_clip = 6; m_board_stand = 6; m_adapter_mount = 12; m_power_holder = 8; m_nucleo_tray = 15;   // 시트: PP 1mm 0.9g/cm3 x 485x153 - 구멍 [가정]
 
 // 판정 기준 (계획 페이지)
 tip_min_deg       = 15;   // 넘어가는 각도 최소

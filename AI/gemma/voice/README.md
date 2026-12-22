@@ -45,8 +45,14 @@ ReSpeaker를 통해 스피커로 내보낸 오디오는 온보드 에코 제거�
 
 PC Whisper가 문장 첫머리의 “모비야”를 확인합니다. 대기 중에도 마이크와 SSH 전송, PC 음성 인식은 동작합니다. 호출어만 말하면 안내 뒤에 질문하고, “모비야, 오늘 뭐 할까?”라고 한 번에 질문해도 됩니다. 후속 질문은 호출 없이 가능합니다. 15초 무음 후에는 다시 불러 주세요.
 
-Orin 시험 환경에서 PyUSB(시험 가상환경에서 python -m pip install pyusb)와 libusb, 해당 USB 장치의 읽기 권한이 필요합니다. 권한이나 장치가 없으면 방향은 미확인으로 두고 음성 처리만 계속합니다. ALSA 카드에 대응하는 USB 장치로 [DOA_VALUE](https://github.com/respeaker/reSpeaker_XVF3800_USB_4MIC_ARRAY/blob/master/python_control/xvf_host.py)를 읽습니다. 음성 감지 표본이 2개 미만이거나 단위벡터 평균 길이가 0.85 미만이면 방향을 표시하지 않습니다. 이 기준은 실측 정확도를 뜻하지 않습니다.
+### 말한 방향은 어떻게 알까요?
 
-설치 후 로봇 정면과 오른쪽에서 각각 “모비야”를 말하고 PC에 표시되는 보드 각도를 확인합니다. Orin voice.local.env에 각각 export MOBI_DOA_FRONT=정면측정각, export MOBI_DOA_RIGHT=오른쪽측정각 형식으로 실제 정수 각도를 넣고 재시작하세요. 두 기준의 각도 차가 60~120°인 경우만 네 방향을 표시합니다. 각도 숫자는 보드 기준이며 방향은 해당 발화의 음원 추정입니다. 사람의 신원이나 카메라 속 인물을 확정하지 않습니다.
+1. **감지** — ReSpeaker가 마이크 4개로 소리가 온 방향을 추정합니다. Orin은 USB로 [DOA_VALUE](https://github.com/respeaker/reSpeaker_XVF3800_USB_4MIC_ARRAY/blob/master/python_control/xvf_host.py)를 읽어 음성이 감지된 각도(0~359°)만 모읍니다.
+2. **계산** — 한 번의 발화에서 얻은 각도를 원형으로 평균냅니다. 예를 들어 359°와 1°의 평균은 0°입니다. 측정값이 2개 미만이거나 방향이 크게 흩어지면 미확인으로 둡니다.
+3. **표시** — 보정 전에는 보드 기준 각도만, 보정 후에는 모비 기준 **앞·오른쪽·뒤·왼쪽**도 표시합니다. 화자 식별이나 로봇 회전에는 사용하지 않습니다.
+
+**최초 보정** — 모비 정면과 오른쪽에서 각각 “모비야”라고 부릅니다. PC에 표시된 각도를 Orin의 `voice.local.env`에 `MOBI_DOA_FRONT`, `MOBI_DOA_RIGHT`로 각각 export하고 재시작하세요. 두 방향의 각도 차가 60~120°여야 합니다.
+
+방향 조회에는 Orin의 PyUSB(`python -m pip install pyusb`), libusb, USB 장치 읽기 권한이 필요합니다.
 
 공식 자료: [XVF3800 하드웨어·연결](https://wiki.seeedstudio.com/respeaker_xvf3800_introduction/), [USB 채널·음성인식 FAQ](https://wiki.seeedstudio.com/respeaker_xvf3800_faq/), [현재 채널 라우팅 설명](https://github.com/respeaker/reSpeaker_XVF3800_USB_4MIC_ARRAY/blob/master/python_control/readme.md).

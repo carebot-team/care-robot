@@ -8,16 +8,27 @@
 #include "esp_lcd_panel_ops.h"
 #include "esp_lcd_panel_rgb.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 
 static const char *TAG = "lcd_panel";
 
 static volatile uint32_t s_frames;
+static SemaphoreHandle_t s_buffer_free;
 
 static bool IRAM_ATTR on_vsync(esp_lcd_panel_handle_t panel, const esp_lcd_rgb_panel_event_data_t *event, void *ctx)
 {
     s_frames = s_frames + 1;
     return false;
+}
+
+/* 드라이버가 프레임 하나를 다 읽고, 다음에 내보낼 버퍼를 고른 직후에 불린다 */
+static bool IRAM_ATTR on_frame_buf_complete(esp_lcd_panel_handle_t panel, const esp_lcd_rgb_panel_event_data_t *event,
+                                            void *ctx)
+{
+    BaseType_t woken = pdFALSE;
+    xSemaphoreGiveFromISR(s_buffer_free, &woken);
+    return woken == pdTRUE;
 }
 
 static esp_err_t init_expander(void)
@@ -57,7 +68,7 @@ static esp_err_t init_rgb(esp_lcd_panel_handle_t *panel)
         },
         .data_width = 16,
         .bits_per_pixel = 16,
-        .num_fbs = 1,
+        .num_fbs = 2, /* 한 장을 내보내는 동안 다른 장에 그린다 */
         .bounce_buffer_size_px = LCD_H_RES * LCD_BOUNCE_LINES,
         .hsync_gpio_num = LCD_GPIO_HSYNC,
         .vsync_gpio_num = LCD_GPIO_VSYNC,
@@ -67,10 +78,13 @@ static esp_err_t init_rgb(esp_lcd_panel_handle_t *panel)
         .data_gpio_nums = LCD_GPIO_DATA,
         .flags.fb_in_psram = true,
     };
+    s_buffer_free = xSemaphoreCreateBinary();
+    ESP_RETURN_ON_FALSE(s_buffer_free, ESP_ERR_NO_MEM, TAG, "semaphore");
     ESP_RETURN_ON_ERROR(esp_lcd_new_rgb_panel(&cfg, panel), TAG, "new panel");
 
     const esp_lcd_rgb_panel_event_callbacks_t callbacks = {
         .on_vsync = on_vsync,
+        .on_frame_buf_complete = on_frame_buf_complete,
     };
     ESP_RETURN_ON_ERROR(esp_lcd_rgb_panel_register_event_callbacks(*panel, &callbacks, NULL), TAG, "callbacks");
     ESP_RETURN_ON_ERROR(esp_lcd_panel_reset(*panel), TAG, "reset");
@@ -92,6 +106,25 @@ esp_err_t lcd_panel_init(esp_lcd_panel_handle_t *panel)
 esp_err_t lcd_panel_display_on(void)
 {
     return ch422g_set(EXIO_DISP, true);
+}
+
+esp_err_t lcd_panel_get_buffers(esp_lcd_panel_handle_t panel, void **fb0, void **fb1)
+{
+    return esp_lcd_rgb_panel_get_frame_buffer(panel, 2, fb0, fb1);
+}
+
+esp_err_t lcd_panel_show(esp_lcd_panel_handle_t panel, const void *fb)
+{
+    /* fb가 드라이버의 프레임 버퍼라서 복사하지 않고 다음에 내보낼 버퍼만 바꾼다 */
+    ESP_RETURN_ON_ERROR(esp_lcd_panel_draw_bitmap(panel, 0, 0, LCD_H_RES, LCD_V_RES, fb), TAG, "show");
+    /* 바꾸기 전에 온 완료 신호는 버린다. 바꾼 다음에 비워야 이전 버퍼를 너무 일찍 쓰지 않는다. */
+    xSemaphoreTake(s_buffer_free, 0);
+    return ESP_OK;
+}
+
+void lcd_panel_wait_shown(void)
+{
+    xSemaphoreTake(s_buffer_free, portMAX_DELAY);
 }
 
 uint32_t lcd_panel_frame_count(void)

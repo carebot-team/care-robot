@@ -169,7 +169,7 @@ STATUS 데이터 (11바이트):
 - 전극 번호가 몸통 어디에 붙는지(위·아래, 좌·우)는 앞면 커버의 동박 테이프 배치를 정한 뒤 이 문서에 표로 적는다.
 - 모든 전극에서 손을 떼면 `electrodes=0x0000`을 한 번 보낸다. 이 프레임은 다시 보내지 않는다 (아무것도 안 닿았으면 200ms 반복도 멈춘다).
 - 닿아 있는 동안 다시 보내는 이유: 이벤트는 ACK를 받지 않으므로 "뗌" 프레임 하나가 깨지면 Orin은 계속 닿아 있다고 착각한다. Orin은 BODY_TOUCH가 500ms, HEAD_TOUCH가 300ms 동안 안 오면 손을 뗀 것으로 본다.
-- **Nucleo에서 시리얼 송신은 한 태스크만 한다.** 터치 이벤트, 몸 사건, ACK, STATUS 모두 송신 큐에 넣고, 송신 태스크 하나가 꺼내 보낸다. 여러 태스크가 동시에 쓰면 프레임 바이트가 섞인다. (Nucleo FreeRTOS 설계는 아직 main에 없다. 태스크 이름 `TouchTask`, `ImuTask`, `SerialTxTask`, `SerialRxTask`, `txQueue`는 그 설계에서 쓸 예시다.)
+- **Nucleo에서 시리얼 송신은 한 태스크만 한다.** 터치 이벤트, 몸 사건, ACK, STATUS 모두 송신 큐에 넣고, 송신 태스크 하나가 꺼내 보낸다. 여러 태스크가 동시에 쓰면 프레임 바이트가 섞인다. (태스크 이름 `TouchTask`, `ImuTask`, `SerialTxTask`, `SerialRxTask`, `txQueue`와 연결은 [firmware/nucleo_body/README.md](../firmware/nucleo_body/README.md)의 FreeRTOS 설계를 따른다.)
 - `BODY_EVENT`의 `kind` 번호는 `BodyEvent.msg`의 `LIFTED`, `PUT_DOWN`, `TILTED`와 1:1이다.
 
 **[합의] 판정을 어디서 하나.** 초안은 이렇게 나눴다.

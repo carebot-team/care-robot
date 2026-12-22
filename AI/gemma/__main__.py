@@ -23,6 +23,7 @@ from .integration.audio import check, connect
 from .integration.world_link import load_scene, route, world_link
 from .vision.observe import observe
 from .voice.wake import WakeListener
+from .voice.fall import FallResponse
 
 
 def voice(infer, image=None, target="사람"):
@@ -35,14 +36,20 @@ def voice(infer, image=None, target="사람"):
         if rpc:
             print("저장 장면", load_scene(rpc, infer, image, target)["accepted"])
         listener = WakeListener()
+        fall = FallResponse()
         print("대기 중 · 모비야로 시작 · 대화 중 그만 또는 Ctrl+C로 종료", flush=True)
         while True:
             packet = listener.listen(exchange)
             if packet is None:
+                if not listener.active or listener.cue:
+                    fall.pending = False
                 continue
             q = packet["text"]
             if q.strip(" .?!") in ("그만", "종료", "테스트 종료", "멈춰"):
                 return
+            if fall.handle(q, exchange):
+                dialogue.clear(guide)
+                continue
             if rpc:
                 packet = route(rpc, q, exchange)
                 if "playback" in packet:

@@ -3,9 +3,96 @@ from contextlib import nullcontext
 from unittest.mock import Mock, patch
 
 from gemma.__main__ import voice
+from gemma.voice.fall import CHECK, HELP_REPLY, FallResponse
 
 
 class ContinuousVoiceTests(unittest.TestCase):
+    def test_fall_precedes_scene_and_free_generation(self):
+        exchange = Mock(side_effect=[
+            {"text": "모비야, 넘어졌는데 못 일어나요."}, {"exit": 0}, {"text": "그만"}
+        ])
+        with patch("gemma.__main__.connect", return_value=nullcontext(exchange)), patch(
+            "gemma.__main__.world_link", return_value=nullcontext(Mock())
+        ), patch("gemma.__main__.load_scene"), patch("gemma.__main__.route") as route, patch(
+            "gemma.__main__.answer"
+        ) as answer, patch("builtins.print"):
+            voice(Mock(), image="saved.png")
+        route.assert_not_called()
+        answer.assert_not_called()
+        exchange.assert_any_call(op="say", text=HELP_REPLY)
+
+    def test_check_then_help(self):
+        exchange = Mock(side_effect=[
+            {"text": "모비야, 넘어졌어"}, {"exit": 0},
+            {"text": "일어날 수가 없어요"}, {"exit": 0}, {"text": "그만"}
+        ])
+        self.run_voice(exchange, AssertionError("unexpected generation"))
+        self.assertEqual(
+            [c.kwargs["text"] for c in exchange.call_args_list if c.kwargs["op"] == "say"],
+            [CHECK, HELP_REPLY],
+        )
+
+    def test_silence_resets_check(self):
+        exchange = Mock(side_effect=[
+            {"text": "모비야 넘어졌어"}, {"exit": 0}, {"text": ""},
+            {"text": "모비야, 도와주세요"}, {"text": "그만"},
+        ])
+        reply = Mock(return_value=({"text": "어떤 요리인가요?", "finish": "stop"}, {"exit": 0}))
+        self.run_voice(exchange, reply)
+        reply.assert_called_once()
+
+    def test_urgent_fall_variants(self):
+        for text in (
+            "미끄러져서 못 일어나요", "넘어졌는데 일어나질 못해요",
+            "넘어졌는데 숨이 안 쉬어져요", "넘어져서 숨을 못 쉬겠어요",
+            "넘어졌어요. 일어설 수가 없어요",
+        ):
+            with self.subTest(text=text):
+                exchange = Mock(return_value={"exit": 0})
+                self.assertTrue(FallResponse().handle(text, exchange))
+                exchange.assert_called_once_with(op="say", text=HELP_REPLY)
+
+    def test_injury_followed_by_urgent_request(self):
+        exchange = Mock(return_value={"exit": 0})
+        fall = FallResponse()
+        self.assertTrue(fall.handle("넘어졌는데 무릎이 아파요", exchange))
+        self.assertTrue(fall.handle("못 일어나요", exchange))
+        exchange.assert_called_with(op="say", text=HELP_REPLY)
+        self.assertFalse(fall.pending)
+
+    def test_fall_boundaries(self):
+        for text in ("컵이 넘어졌어", "넘어졌다면 어떻게 해?", "어제 넘어졌는데 지금은 괜찮아요",
+                     "안 넘어졌어", "영상에서 넘어졌어?", "도와주세요", "오늘 날씨는?"):
+            with self.subTest(text=text):
+                exchange = Mock()
+                self.assertFalse(FallResponse().handle(text, exchange))
+                exchange.assert_not_called()
+
+    def test_failure_does_not_start_followup(self):
+        for result in ({"exit": 1}, {"error": "failed"}, {}):
+            fall = FallResponse()
+            with self.assertRaises(RuntimeError):
+                fall.handle("미끄러졌어요", Mock(return_value=result))
+            self.assertFalse(fall.pending)
+
+    def test_check_in_is_scoped_to_the_next_answer(self):
+        for text, expected in [
+            ("괜찮아요", "다행이에요"), ("무릎이 아파요", "도움을 요청"),
+            ("도와주세요", "119"), ("괜찮지 않아요", "119"),
+            ("숙제를 도와줘", None), ("안 아파요", None),
+        ]:
+            with self.subTest(text=text):
+                fall = FallResponse()
+                exchange = Mock(return_value={"exit": 0})
+                fall.handle("넘어졌어요", exchange)
+                exchange.reset_mock()
+                self.assertEqual(fall.handle(text, exchange), expected is not None)
+                if expected:
+                    self.assertIn(expected, exchange.call_args.kwargs["text"])
+                else:
+                    exchange.assert_not_called()
+                self.assertFalse(fall.pending)
+
     def run_voice(self, exchange, reply):
         with patch("gemma.__main__.connect", return_value=nullcontext(exchange)), patch(
             "gemma.__main__.answer", side_effect=reply

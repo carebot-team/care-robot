@@ -56,16 +56,18 @@ class RuntimeChecks(unittest.TestCase):
             server.infer("test", reuse={"text": "N"})
         http.assert_not_called()
 
-    def test_missing_sink(self):
+    def test_missing_audio_device_reports_actionable_error(self):
         env = os.environ.copy()
         env.pop("MOBI_SINK", None)
+        env["MOBI_MIC_NAME"] = "missing-mobi-test-device"
         result = subprocess.run(
             [sys.executable, "-B", orin_peer.__file__, "--check"],
             env=env,
             capture_output=True,
         )
         self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(result.stderr.strip(), b"Check MOBI_MIC_NAME and MOBI_SINK")
+        self.assertIn(b"Audio device check failed:", result.stderr)
+        self.assertNotIn(b"Traceback", result.stderr)
 
     @patch.object(orin_peer, "link", None, create=True)
     @patch.object(orin_peer, "synth")

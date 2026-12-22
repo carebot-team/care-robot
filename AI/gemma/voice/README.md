@@ -4,7 +4,7 @@
 
 ## 설정과 확인
 
-`orin_peer.py`, `devices.py`, `speaker.py`, `orin.sh`를 같은 개인 시험 디렉터리에 둡니다. 기존 `voice.local.env`의 Typecast 설정은 유지하고, 예전 USB PnP 마이크나 Bluetooth 스피커를 지정한 값은 새 장치에 맞추세요. 명시한 장치가 없으면 다른 기본 장치로 넘어가지 않습니다.
+`orin_peer.py`, `devices.py`, `speaker.py`, `direction.py`, `orin.sh`를 같은 개인 시험 디렉터리에 둡니다. 기존 `voice.local.env`의 Typecast 설정은 유지하고, 예전 USB PnP 마이크나 Bluetooth 스피커를 지정한 값은 새 장치에 맞추세요. 명시한 장치가 없으면 다른 기본 장치로 넘어가지 않습니다.
 
 ReSpeaker 한 대를 사용할 때의 `voice.local.env` 오디오 설정 예시입니다.
 
@@ -22,7 +22,7 @@ unset MOBI_SINK
 ~/mobi-gemma-trial/orin.sh check
 ```
 
-이 명령은 녹음·재생·Typecast 호출 없이 선택된 입력/출력 정보를 JSON으로 출력합니다. 입력의 `rate`, `channels`, `channel`과 출력의 `name`, `bluetooth: false`, `volume_percent: 30`을 확인합니다. 이후 [PC 음성 실행](../README.md#orin-음성-시험-준비)으로 짧은 발화와 답변 재생을 시험합니다. `~/mobi/mobi`를 쓰는 기존 개인 시험 환경은 해당 수신기와 위 두 보조 모듈도 함께 업데이트해야 합니다.
+이 명령은 녹음·재생·Typecast 호출 없이 선택된 입력/출력 정보를 JSON으로 출력합니다. 입력의 `rate`, `channels`, `channel`과 출력의 `name`, `bluetooth: false`, `volume_percent: 30`을 확인합니다. 이후 [PC 음성 실행](../README.md#orin-음성-시험-준비)으로 짧은 발화와 답변 재생을 시험합니다. `~/mobi/mobi`를 쓰는 기존 개인 시험 환경은 해당 수신기와 위 세 보조 모듈도 함께 업데이트해야 합니다.
 
 ## 처리 방식
 
@@ -39,6 +39,14 @@ unset MOBI_SINK
 
 물리 마이크 4개가 USB 입력 4채널을 뜻하지는 않습니다. 공식 기본 구성의 처리 출력은 인덱스 0(Conference), 1(ASR)이지만 펌웨어 및 저장된 라우팅 설정에 따라 달라질 수 있습니다. 코드의 기본 1은 초기 선택이며 실제 장치에서 0/1의 음성인식 품질을 확인해야 합니다. 이 코드는 펌웨어나 ALSA 믹서 설정을 변경하지 않습니다.
 
-ReSpeaker를 통해 스피커로 내보낸 오디오는 온보드 에코 제거의 재생 참조 경로를 사용할 수 있습니다. 실제 에코 제거 품질과 스피커 음량은 실기기에서 확인해야 합니다. 음성 방향(DoA) 조회와 로봇의 회전·이동은 이번 입력/출력 변경에 포함하지 않습니다.
+ReSpeaker를 통해 스피커로 내보낸 오디오는 온보드 에코 제거의 재생 참조 경로를 사용할 수 있습니다. 실제 에코 제거 품질과 스피커 음량은 실기기에서 확인해야 합니다. 로봇을 회전하거나 이동시키지 않습니다.
+
+## 호출어와 음원 방향
+
+PC Whisper가 문장 첫머리의 “모비야”를 확인합니다. 대기 중에도 마이크와 SSH 전송, PC 음성 인식은 동작합니다. 호출어만 말하면 안내 뒤에 질문하고, “모비야, 오늘 뭐 할까?”라고 한 번에 질문해도 됩니다. 후속 질문은 호출 없이 가능합니다. 15초 무음 후에는 다시 불러 주세요.
+
+Orin 시험 환경에서 PyUSB(시험 가상환경에서 python -m pip install pyusb)와 libusb, 해당 USB 장치의 읽기 권한이 필요합니다. 권한이나 장치가 없으면 방향은 미확인으로 두고 음성 처리만 계속합니다. ALSA 카드에 대응하는 USB 장치로 [DOA_VALUE](https://github.com/respeaker/reSpeaker_XVF3800_USB_4MIC_ARRAY/blob/master/python_control/xvf_host.py)를 읽습니다. 음성 감지 표본이 2개 미만이거나 단위벡터 평균 길이가 0.85 미만이면 방향을 표시하지 않습니다. 이 기준은 실측 정확도를 뜻하지 않습니다.
+
+설치 후 로봇 정면과 오른쪽에서 각각 “모비야”를 말하고 PC에 표시되는 보드 각도를 확인합니다. Orin voice.local.env에 각각 export MOBI_DOA_FRONT=정면측정각, export MOBI_DOA_RIGHT=오른쪽측정각 형식으로 실제 정수 각도를 넣고 재시작하세요. 두 기준의 각도 차가 60~120°인 경우만 네 방향을 표시합니다. 각도 숫자는 보드 기준이며 방향은 해당 발화의 음원 추정입니다. 사람의 신원이나 카메라 속 인물을 확정하지 않습니다.
 
 공식 자료: [XVF3800 하드웨어·연결](https://wiki.seeedstudio.com/respeaker_xvf3800_introduction/), [USB 채널·음성인식 FAQ](https://wiki.seeedstudio.com/respeaker_xvf3800_faq/), [현재 채널 라우팅 설명](https://github.com/respeaker/reSpeaker_XVF3800_USB_4MIC_ARRAY/blob/master/python_control/readme.md).

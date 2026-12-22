@@ -17,7 +17,7 @@ class ContinuousVoiceTests(unittest.TestCase):
             voice(Mock())
 
     def test_listen_after_playback_and_silent_retry(self):
-        turns = iter([""] + ["하늘은 왜 파래요?"] * 12 + ["그만."])
+        turns = iter(["모비야", "", "모비야"] + ["하늘은 왜 파래요?"] * 12 + ["그만."])
         events = []
 
         def exchange(op, cue):
@@ -30,14 +30,14 @@ class ContinuousVoiceTests(unittest.TestCase):
             return {"text": "빛이 산란하기 때문이에요.", "finish": "stop"}, {"exit": 0}
 
         self.run_voice(exchange, reply)
-        self.assertEqual(events, ["cue"] + ["listen", "played"] * 12 + ["listen"])
+        self.assertEqual(events, ["listen", "cue", "listen", "cue", "played"] + ["listen", "played"] * 11 + ["listen"])
 
     def test_interrupt_stops_listening(self):
         with self.assertRaises(KeyboardInterrupt):
             self.run_voice(Mock(side_effect=KeyboardInterrupt), None)
 
     def test_failed_playback_stops_capture(self):
-        exchange = Mock(return_value={"text": "하늘은 왜 파래요?"})
+        exchange = Mock(return_value={"text": "모비야, 하늘은 왜 파래요?"})
         with self.assertRaisesRegex(RuntimeError, "playback"):
             self.run_voice(
                 exchange, lambda *args: ({"text": "빛", "finish": "stop"}, {"exit": 1})
@@ -60,7 +60,7 @@ class ContinuousVoiceTests(unittest.TestCase):
 
     def test_saved_scene_once_then_query_then_dialogue(self):
         speech = iter(
-            ["그 사람 어디 있어?", "무엇을 하고 있어?", "오늘 뭐 할까?", "그만"]
+            ["모비야, 그 사람 어디 있어?", "무엇을 하고 있어?", "오늘 뭐 할까?", "그만"]
         )
         played = []
 

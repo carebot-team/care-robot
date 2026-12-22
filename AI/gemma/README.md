@@ -26,7 +26,7 @@ cd ..
 
 이미 개인 시험용 `~/mobi/mobi`와 연속 대화용 음성 수신기를 설치한 경우 PC에서 `$env:MOBI_ORIN_LAYOUT = 'mobi'`를 설정해 사용합니다. 이때 아래 새 수신기 설치는 건너뜁니다. 경로가 달라도 자동으로 다른 서비스를 실행하지 않습니다.
 
-새 장치에서는 빈 `~/mobi-gemma-trial/`에 [orin_peer.py](voice/orin_peer.py), [devices.py](voice/devices.py), [speaker.py](voice/speaker.py), [orin.sh](voice/orin.sh)를 함께 복사합니다. 기존 서비스나 기존 시험 실행기를 덮어쓰지 않습니다. `chmod 700 ~/mobi-gemma-trial/orin.sh`를 적용합니다. Orin에는 NumPy가 있는 `~/pyvenv/bin/python`과 arecord, sox, pactl, paplay, pacat이 필요합니다. [ReSpeaker 마이크·4Ω 5W 스피커 설정](voice/README.md)을 참고하세요.
+새 장치에서는 빈 `~/mobi-gemma-trial/`에 [orin_peer.py](voice/orin_peer.py), [devices.py](voice/devices.py), [speaker.py](voice/speaker.py), [direction.py](voice/direction.py), [orin.sh](voice/orin.sh)를 함께 복사합니다. 기존 서비스나 기존 시험 실행기를 덮어쓰지 않습니다. `chmod 700 ~/mobi-gemma-trial/orin.sh`를 적용합니다. Orin에는 NumPy가 있는 `~/pyvenv/bin/python`과 arecord, sox, pactl, paplay, pacat이 필요합니다. [ReSpeaker 마이크·4Ω 5W 스피커 설정](voice/README.md)을 참고하세요.
 
 Orin의 비대화형 SSH 환경에 다음 값을 준비하세요. 이 디렉터리의 권한 600인 로컬 파일 `voice.local.env`에서 export할 수 있습니다. 키는 장치의 비밀 관리 경로에서만 읽으세요.
 
@@ -48,6 +48,6 @@ $env:MOBI_WHISPER = 'C:\models\faster-whisper-small'
 .\AI\gemma\start-mobi-gemma.cmd
 ```
 
-MOBI_SSH는 호스트 키를 사전 확인한 본인 장치의 SSH 별칭입니다. 시작 시 Typecast에 안내문을 합성 요청합니다. 실행하면 첫 안내 음성 후 자동으로 듣기 시작합니다. 답변 재생이 끝나면 다시 듣고, 15초 동안 말이 없으면 조용히 다음 입력을 기다립니다. 대화 횟수 제한은 없습니다. “그만” 또는 “종료”라고 말하거나 PC에서 `Ctrl+C`를 누르면 종료합니다. 한 번에 최대 15초까지 듣습니다. 기존 시험 장치에서는 [orin_peer.py](voice/orin_peer.py)도 함께 업데이트해야 매번 안내가 반복되지 않습니다. 마이크 음성은 SSH로 PC에 전달되고 답변 텍스트는 외부 Typecast로 전송되므로 동의한 시험에서만 사용합니다. 화면에는 질문과 답변이 보입니다. 최근 문답 3쌍, 총 550자까지 유지하며 180초가 지나거나 대화를 초기화하면 비웁니다.
+MOBI_SSH는 호스트 키를 사전 확인한 본인 장치의 SSH 별칭입니다. 시작 시 Typecast에 안내문을 합성 요청합니다. “모비야”라고 부르면 안내 후 질문을 듣습니다. “모비야, 오늘 뭐 할까?”처럼 한 번에 말해도 됩니다. 대화 중에는 호출 없이 이어서 말할 수 있고 15초간 발화가 없으면 호출 대기로 돌아갑니다. 대기 중에도 오린 마이크와 PC Whisper가 작동합니다. 호출어가 없는 대기 발화는 Gemma에 전달하지 않습니다. 대화 횟수 제한은 없습니다. 대화 중 “그만” 또는 “종료”라고 말하거나 대기 중 “모비야, 종료”라고 말하세요. 또는 PC에서 `Ctrl+C`를 누르면 종료합니다. 한 번에 최대 15초까지 듣습니다. 기존 시험 장치에서는 [수신기와 보조 모듈](voice/README.md)을 함께 업데이트해야 방향을 받을 수 있습니다. 마이크 음성은 SSH로 PC에 전달되고 답변 텍스트는 외부 Typecast로 전송되므로 동의한 시험에서만 사용합니다. 화면에는 질문과 답변이 보입니다. 최근 문답 3쌍, 총 550자까지 유지하며 180초가 지나거나 대화를 초기화하면 비웁니다.
 
 [전환 계획](../reports/model-migration.md) · [벤치마크](../reports/gemma-benchmark.md)

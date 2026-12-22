@@ -286,7 +286,7 @@ class PeerProtocolTests(unittest.TestCase):
             send=lambda **message: messages.append(message),
             play_pair=Mock(side_effect=lead),
             complete=Mock(side_effect=complete),
-            capture=Mock(side_effect=lambda: events.append("capture") or ("", None)),
+            capture=Mock(side_effect=lambda direction: events.append("capture") or ("", None)),
             keep_awake=Mock(side_effect=lambda: events.append("awake")),
             play=Mock(side_effect=lambda data: events.append("cue") or {"exit": 0}),
             release=Mock(side_effect=lambda proc: events.append("release")),

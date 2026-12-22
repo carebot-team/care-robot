@@ -17,9 +17,11 @@ import numpy as np
 
 if __package__:
     from .devices import capture_device
+    from .direction import Direction
     from .speaker import playback_device
 else:  # The isolated Orin launcher runs this file directly.
     from devices import capture_device
+    from direction import Direction
     from speaker import playback_device
 
 
@@ -330,10 +332,11 @@ def pcm_for_stt(samples, rate):
     ).stdout
 
 
-def capture():
+def capture(direction=None):
     dev = capture_device()
     if microphone is not None and dev != microphone:
         raise RuntimeError("Microphone changed; restart the audio device check")
+    reader = Direction(dev) if direction is not None else None
     p = sp.Popen(
         [
             "arecord",
@@ -378,14 +381,22 @@ def capture():
             frames.append(a)
             if np.mean(a * a) > 0.000035:
                 end = clock()
+                if reader is not None and i % 2 == 0:
+                    reader.sample()
             # Keep pre-roll for initial consonants, avoid transporting long idle audio.
             if end is None and len(frames) > 12:
                 frames.pop(0)
             if end and clock() - end > 0.50:
                 break
     finally:
-        release(p)
-        p.stdout.close()
+        try:
+            release(p)
+            p.stdout.close()
+        finally:
+            if reader is not None:
+                reader.close()
+    if reader is not None and end:
+        direction.update(reader.result())
     samples = (np.concatenate(frames) * 32768).astype("<i2").tobytes() if end else b""
     return encode_pcm(pcm_for_stt(samples, dev.rate)) if end else "", end
 
@@ -441,8 +452,10 @@ if __name__ == "__main__":
                     last = None
                     if req.get("cue", True) and play(cue)["exit"]:
                         raise RuntimeError("cue failed")
-                    pcm, last = capture()
-                    send(pcm=pcm, stt_after_voice_s=clock() - last if last else None)
+                    direction = {}
+                    pcm, last = capture(direction)
+                    send(pcm=pcm, stt_after_voice_s=clock() - last if last else None,
+                         **({"direction": direction} if direction else {}))
                 elif req["op"] == "say":
                     t = clock()
                     data = synth(req["text"], warm=link is not None and link.poll() is None)

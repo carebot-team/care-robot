@@ -127,10 +127,10 @@ class ReSpeakerStreamTests(unittest.TestCase):
             result = peer.complete(pair, "second")
         self.assertIn("--channels=2", popen.call_args.args[0])
         self.assertIn("--channel-map=front-left,front-right", popen.call_args.args[0])
-        self.assertEqual(len(pool.submit.call_args.args[1]), 1920)
+        self.assertEqual(len(pool.submit.call_args.args[2]), 1920)
         self.assertEqual(pool.submit.call_count, 2)
-        self.assertEqual(pool.submit.call_args.args[0], player.stdin.write)
-        self.assertEqual(len(pool.submit.call_args_list[0].args[1]), 1920)
+        self.assertEqual(pool.submit.call_args.args[:2], (peer.write_part, player.stdin))
+        self.assertEqual(len(pool.submit.call_args_list[0].args[2]), 1920)
         self.assertEqual(result["duration_first"], 0.01)
         self.assertEqual(result["duration_second"], 0.01)
         self.assertEqual(result["exit"], 0)
@@ -213,6 +213,19 @@ class ReSpeakerStreamTests(unittest.TestCase):
         recorder.kill.assert_called_once()
         self.assertEqual(recorder.wait.call_count, 2)
         recorder.stdout.close.assert_called_once()
+
+    def test_small_part_is_flushed_before_completion(self):
+        raw = io.BytesIO()
+        with io.BufferedWriter(raw) as stream:
+            peer.write_part(stream, b"tail")
+            self.assertEqual(raw.getvalue(), b"tail")
+
+    def test_flush_failure_propagates_to_writer(self):
+        stream = Mock()
+        stream.flush.side_effect = BrokenPipeError("player closed")
+        with self.assertRaises(BrokenPipeError):
+            peer.write_part(stream, b"tail")
+        stream.write.assert_called_once_with(b"tail")
 
     def test_stalled_player_reaped(self):
         player = Mock()

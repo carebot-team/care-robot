@@ -231,6 +231,12 @@ def pcm_part(text, lead):
     return tighten(samples, lead, not lead), clock() - start
 
 
+def write_part(stream, samples):
+    # Keep the final buffered bytes inside the same timeout as the write.
+    stream.write(samples)
+    stream.flush()
+
+
 def play_pair(head):
     samples, seconds = pcm_part(head, True)
     dev = output()
@@ -251,7 +257,7 @@ def play_pair(head):
         stdin=sp.PIPE,
     )
     try:
-        write = pool.submit(player.stdin.write, samples)
+        write = pool.submit(write_part, player.stdin, samples)
     except BaseException:
         release(player)
         raise
@@ -280,7 +286,7 @@ def complete(pair, text):
                 log["started"] + log["duration_first"] - clock()
             )
             write.result(timeout=45)
-            pool.submit(player.stdin.write, samples).result(timeout=45)
+            pool.submit(write_part, player.stdin, samples).result(timeout=45)
         else:
             write.result(timeout=45)
     except BaseException:

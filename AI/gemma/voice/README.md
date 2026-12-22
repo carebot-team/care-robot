@@ -43,7 +43,11 @@ ReSpeaker를 통해 스피커로 내보낸 오디오는 온보드 에코 제거�
 
 ## 호출어와 음원 방향
 
-PC Whisper가 문장 첫머리의 “모비야”를 확인합니다. 대기 중에도 마이크와 SSH 전송, PC 음성 인식은 동작합니다. 호출어만 말하면 안내 뒤에 질문하고, “모비야, 오늘 뭐 할까?”라고 한 번에 질문해도 됩니다. 후속 질문은 호출 없이 가능합니다. 15초 무음 후에는 다시 불러 주세요.
+대기 중에는 문장 첫머리의 “모비야”로 대화를 시작합니다. “모 비야.”처럼 띄어쓰기와 뒤따르는 문장부호도 허용합니다. 호출어만 말하면 안내 뒤에 질문하고, “모비야, 오늘 뭐 할까?”처럼 한 번에 질문해도 됩니다. 후속 질문은 호출 없이 가능합니다. 15초 무음 후에는 다시 불러 주세요.
+
+**대기 중 음성 처리** — Orin이 감지한 발화의 음성 데이터를 SSH로 PC에 보내고 PC의 로컬 Whisper가 받아씁니다. 호출어가 없으면 앱은 해당 음성과 인식문을 파일이나 로그에 저장하지 않고, 인식문을 화면에 표시하거나 장면 조회·Gemma·TTS로 전달하지 않습니다. 대화가 시작된 뒤에는 질문과 답변이 PC 화면에 표시됩니다.
+
+**호출 인식 점검** — “모비아”, “보비야”는 현재 호출어가 아닙니다. 변형을 추가하기 전에 동의한 시험 발화로 호출 누락과 일반 대화 중 잘못 깨어난 횟수를 각각 확인하세요. 대기 중 주변 대화를 수집하지 마세요.
 
 ### 말한 방향은 어떻게 알까요?
 
@@ -53,6 +57,26 @@ PC Whisper가 문장 첫머리의 “모비야”를 확인합니다. 대기 중
 
 **최초 보정** — 모비 정면과 오른쪽에서 각각 “모비야”라고 부릅니다. PC에 표시된 각도를 Orin의 `voice.local.env`에 `MOBI_DOA_FRONT`, `MOBI_DOA_RIGHT`로 각각 export하고 재시작하세요. 두 방향의 각도 차가 60~120°여야 합니다.
 
-방향 조회에는 Orin의 PyUSB(`python -m pip install pyusb`), libusb, USB 장치 읽기 권한이 필요합니다.
+방향은 **화면 표시 전용**입니다. 목 서보나 주행 제어에 전달하지 않습니다.
+
+### Orin에서 방향 조회 권한 확인
+
+방향 조회에는 Orin 실행 환경의 PyUSB(`python -m pip install pyusb`), libusb, USB 장치 접근 권한이 필요합니다. `usb_read_failed`가 나오면 먼저 아래 명령으로 장치 ID와 그룹을 확인하세요. 이 오류는 USB 통신 실패로도 발생할 수 있습니다.
+
+```sh
+lsusb -d 2886:001a
+getent group plugdev
+id -nG
+```
+
+장치 ID가 `direction.py`와 같은 `2886:001a`이고 `plugdev` 그룹이 있는 경우에만 다음 예시를 사용하세요. 장치가 표시되지 않으면 먼저 연결과 실제 ID를 확인하세요.
+
+접근 권한이 부족하면 관리자가 기존 규칙과 중복되지 않는지 확인한 뒤 `/etc/udev/rules.d/99-respeaker-xvf3800.rules`에 다음 한 줄을 추가합니다.
+
+```udev
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="2886", ATTR{idProduct}=="001a", MODE="0660", GROUP="plugdev"
+```
+
+실행 계정이 그룹에 없을 때만 해당 계정에서 `sudo usermod -aG plugdev "$USER"`를 실행하고 다시 로그인하세요. `sudo udevadm control --reload-rules` 실행 후 장치를 사용 중인 작업이 없을 때 ReSpeaker만 다시 연결하세요. 일반 사용자로 `lsusb`에 표시된 버스와 장치 번호에 해당하는 `/dev/bus/usb/BBB/DDD`의 권한을 확인하고 발화 시 방향 표시를 점검하세요.
 
 공식 자료: [XVF3800 하드웨어·연결](https://wiki.seeedstudio.com/respeaker_xvf3800_introduction/), [USB 채널·음성인식 FAQ](https://wiki.seeedstudio.com/respeaker_xvf3800_faq/), [현재 채널 라우팅 설명](https://github.com/respeaker/reSpeaker_XVF3800_USB_4MIC_ARRAY/blob/master/python_control/readme.md).

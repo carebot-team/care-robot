@@ -30,6 +30,23 @@ class WakeTests(unittest.TestCase):
             self.assertIsNone(self.hear(text))
         self.assertFalse(self.listener.active)
 
+    def test_standby_drops_non_calls_without_printing(self):
+        for text in ("모비아", "모비 아", "보비야", "지금 모비야?", "모비야구"):
+            with self.subTest(text=text), patch("builtins.print") as output:
+                self.exchange.return_value = dict(text=text, direction={"degrees": 45})
+                self.assertIsNone(self.listener.listen(self.exchange))
+                self.assertFalse(self.listener.active)
+                self.assertFalse(self.listener.cue)
+                output.assert_not_called()
+
+    def test_whisper_punctuation_and_spacing(self):
+        for text in ("모비야.", "모 비 야！", "모비 야…"):
+            with self.subTest(text=text):
+                self.listener = WakeListener()
+                self.assertIsNone(self.hear(text))
+                self.assertTrue(self.listener.active)
+                self.assertTrue(self.listener.cue)
+
     def test_one_breath_and_followup(self):
         self.assertEqual(self.hear("모비야, 지금 몇 시야?")["text"], "지금 몇 시야?")
         self.assertEqual(self.hear("또 뭐가 있어?")["text"], "또 뭐가 있어?")

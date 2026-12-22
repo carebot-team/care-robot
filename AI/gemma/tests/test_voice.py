@@ -7,6 +7,43 @@ from gemma.voice.fall import CHECK, HELP_REPLY, FallResponse
 
 
 class ContinuousVoiceTests(unittest.TestCase):
+    def test_urgent_without_fall_after_wake(self):
+        for text in ("숨을 못 쉬겠어요", "살려줘", "119 불러줘", "119에 전화해 주세요",
+                     "숨이 안 쉬어져요", "제발 살려주세요", "안 넘어졌지만 숨을 못 쉬겠어요"):
+            with self.subTest(text=text):
+                exchange = Mock(side_effect=[
+                    {"text": "모비야, " + text}, {"exit": 0}, {"text": "그만"}
+                ])
+                self.run_voice(exchange, AssertionError("unexpected generation"))
+                exchange.assert_any_call(op="say", text=HELP_REPLY)
+
+    def test_no_urgent_keyword_only_matches(self):
+        for text in ("119 번호가 뭐예요", "119 부르지 마세요", "119 불러주지 마",
+                     "사진을 살려줘", "번역해 줘: 살려줘", "숨을 못 쉬면 어떻게 해?",
+                     "영상에서 살려줘라고 했어", "할머니가 넘어지셨다면 어떻게 해요?",
+                     "할머니가 안 넘어지셨어요", "아버지는 넘어지지 않으셨어요",
+                     "어제 숨을 못 쉬었는데 지금은 괜찮아요"):
+            for pending in (False, True):
+                with self.subTest(text=text, pending=pending):
+                    fall = FallResponse()
+                    fall.pending = pending
+                    exchange = Mock()
+                    self.assertFalse(fall.handle(text, exchange))
+                    exchange.assert_not_called()
+        for text in ("안 괜찮아요", "괜찮지 않아요", "도움이 필요해요", "안 아파요"):
+            self.assertFalse(FallResponse().handle(text, Mock()))
+
+    def test_honorific_fall_reports(self):
+        for text, expected in [
+            ("할머니가 넘어지셨어요", CHECK), ("할아버지가 미끄러지셨어요", CHECK),
+            ("아버지가 넘어지셔서 못 일어나세요", HELP_REPLY),
+            ("어머니가 미끄러지셔서 일어나지 못하세요", HELP_REPLY),
+        ]:
+            with self.subTest(text=text):
+                exchange = Mock(return_value={"exit": 0})
+                self.assertTrue(FallResponse().handle(text, exchange))
+                exchange.assert_called_once_with(op="say", text=expected)
+
     def test_fall_precedes_scene_and_free_generation(self):
         exchange = Mock(side_effect=[
             {"text": "모비야, 넘어졌는데 못 일어나요."}, {"exit": 0}, {"text": "그만"}
@@ -79,7 +116,13 @@ class ContinuousVoiceTests(unittest.TestCase):
         for text, expected in [
             ("괜찮아요", "다행이에요"), ("무릎이 아파요", "도움을 요청"),
             ("도와주세요", "119"), ("괜찮지 않아요", "119"),
-            ("숙제를 도와줘", None), ("안 아파요", None),
+            ("숙제를 도와줘", None), ("안 아파요", "다행이에요"),
+            ("아니요 괜찮아요", "다행이에요"), ("아뇨, 괜찮아요", "다행이에요"),
+            ("안 다쳤어요", "다행이에요"), ("아프지 않아요", "다행이에요"),
+            ("아니요 안 괜찮아요", "119"), ("안 아파요 근데 못 일어나요", "119"),
+            ("제발 살려주세요 무서워요", "119"), ("119에 신고 좀 해주세요", "119"),
+            ("넘어졌어요 119 좀 불러주세요 무서워요", "119"), ("119 부탁해요", "119"),
+            ("안 아픈데 어지러워요", "도움을 요청"),
         ]:
             with self.subTest(text=text):
                 fall = FallResponse()

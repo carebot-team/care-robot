@@ -1,0 +1,5 @@
+# ESP-IDF가 만드는 파일. 설정은 sdkconfig.defaults에만 남긴다
+build/
+sdkconfig
+sdkconfig.old
+managed_components/

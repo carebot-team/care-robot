@@ -17,7 +17,9 @@
 
 #define LVGL_TASK_STACK 8192
 #define LVGL_TASK_PRIO  4
-#define LVGL_TASK_CORE  1 /* 바운스 버퍼 인터럽트는 app_main이 도는 코어 0에 있다 */
+/* 바운스 버퍼 인터럽트(코어 0)와 같은 코어에 둔다. 다른 코어에 두면 둘이 동시에 PSRAM을 써서
+ * 버퍼를 제때 못 채우고 화면이 옆으로 튄다. 같은 코어면 채우는 동안 그리기가 멈춘다. */
+#define LVGL_TASK_CORE 0
 
 static const char *TAG = "mobi_face";
 

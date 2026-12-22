@@ -35,11 +35,13 @@
 /*                      고른 값    데이터시트 최소 / 표준 / 최대 */
 #define LCD_PCLK_HZ (24 * 1000 * 1000) /* 23 / 25 / 27 MHz */
 #define LCD_HSYNC_PULSE 4              /*  2 /  4 /  8 PCLK */
-#define LCD_HSYNC_BACK  8              /*  4 /  8 / 48 PCLK */
-#define LCD_HSYNC_FRONT 8              /*  4 /  8 / 48 PCLK */
+#define LCD_HSYNC_BACK  44             /*  4 /  8 / 48 PCLK */
+#define LCD_HSYNC_FRONT 44             /*  4 /  8 / 48 PCLK */
 #define LCD_VSYNC_PULSE 4              /*  2 /  4 /  8 줄 */
 #define LCD_VSYNC_BACK  8              /*  4 /  8 / 12 줄 */
 #define LCD_VSYNC_FRONT 8              /*  4 /  8 / 12 줄 */
+
+/* 가로 여백을 표준값보다 넓혀 줄마다 바운스 버퍼를 채울 시간을 더 준다 (한 줄 892 PCLK, 최대 896) */
 
 /* 바운스 버퍼 한 개의 줄 수. 480을 나눠떨어지게 해야 한다. 내부 SRAM 32KB(2개)를 쓴다. */
 #define LCD_BOUNCE_LINES 10

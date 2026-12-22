@@ -26,14 +26,17 @@ cd ..
 
 이미 개인 시험용 `~/mobi/mobi`와 연속 대화용 음성 수신기를 설치한 경우 PC에서 `$env:MOBI_ORIN_LAYOUT = 'mobi'`를 설정해 사용합니다. 이때 아래 새 수신기 설치는 건너뜁니다. 경로가 달라도 자동으로 다른 서비스를 실행하지 않습니다.
 
-새 장치에서는 빈 `~/mobi-gemma-trial/`에 [orin_peer.py](voice/orin_peer.py)와 [orin.sh](voice/orin.sh)를 복사합니다. 기존 서비스나 기존 시험 실행기를 덮어쓰지 않습니다. `chmod 700 ~/mobi-gemma-trial/orin.sh`를 적용합니다. Orin에는 NumPy가 있는 `~/pyvenv/bin/python`과 arecord, sox, pactl, paplay, pacat이 필요합니다.
+새 장치에서는 빈 `~/mobi-gemma-trial/`에 [orin_peer.py](voice/orin_peer.py), [devices.py](voice/devices.py), [speaker.py](voice/speaker.py), [orin.sh](voice/orin.sh)를 함께 복사합니다. 기존 서비스나 기존 시험 실행기를 덮어쓰지 않습니다. `chmod 700 ~/mobi-gemma-trial/orin.sh`를 적용합니다. Orin에는 NumPy가 있는 `~/pyvenv/bin/python`과 arecord, sox, pactl, paplay, pacat이 필요합니다. [ReSpeaker 마이크·4Ω 5W 스피커 설정](voice/README.md)을 참고하세요.
 
 Orin의 비대화형 SSH 환경에 다음 값을 준비하세요. 이 디렉터리의 권한 600인 로컬 파일 `voice.local.env`에서 export할 수 있습니다. 키는 장치의 비밀 관리 경로에서만 읽으세요.
 
 | 항목 | 설정 |
 | --- | --- |
-| MOBI_SINK | pactl list short sinks의 정확한 출력 장치 이름 |
-| MOBI_MIC_NAME | USB 마이크의 ALSA stream0 이름 일부. 기본 USB PnP Sound Device |
+| MOBI_SINK | 정확한 출력 장치 이름. 생략하면 유일한 ReSpeaker XVF3800 USB 출력 선택 |
+| MOBI_MIC_NAME | ALSA USB 마이크 이름 일부. 생략하면 XVF3800 우선, 없으면 기존 USB PnP 선택 |
+| MOBI_MIC_CHANNEL | 0부터 시작하는 입력 채널. ReSpeaker 기본 1, 기존 마이크 기본 0 |
+| MOBI_MIC_RATE | 선택 사항. 실제 Capture 프로필의 16000 또는 48000; 생략 시 자동 선택 |
+| MOBI_SPEAKER_VOLUME | 재생 스트림 음량 0~100%. 유선 기본 30, 블루투스 기본 100 |
 | MOBI_TYPECAST_VOICE | 승인된 Typecast 음성 ID |
 | TYPECAST_API_KEY | 승인된 장치 인증 정보 |
 

@@ -27,7 +27,7 @@ class ReSpeakerStreamTests(unittest.TestCase):
         recorder.poll.return_value = None
         with patch.object(peer, "capture_device", return_value=dev), patch.object(
             peer.sp, "Popen", return_value=recorder
-        ) as popen, patch.object(peer.select, "select", return_value=([], [], [])), patch.object(
+        ) as popen, patch.object(peer.select, "select", return_value=([recorder.stdout], [], [])), patch.object(
             peer, "clock", side_effect=[10.0, 10.0, 10.6]
         ), patch.object(peer, "microphone", None):
             encoded, end = peer.capture()
@@ -61,7 +61,7 @@ class ReSpeakerStreamTests(unittest.TestCase):
         recorder.poll.return_value = None
         with patch.object(peer, "capture_device", return_value=dev), patch.object(
             peer.sp, "Popen", return_value=recorder
-        ), patch.object(peer.select, "select", return_value=([], [], [])), patch.object(
+        ), patch.object(peer.select, "select", return_value=([recorder.stdout], [], [])), patch.object(
             peer, "clock", side_effect=[10.0, 10.0, 10.6]
         ), patch.object(peer, "pcm_for_stt", return_value=b"\x01\x00") as resample, patch.object(
             peer, "microphone", None
@@ -128,7 +128,9 @@ class ReSpeakerStreamTests(unittest.TestCase):
         self.assertIn("--channels=2", popen.call_args.args[0])
         self.assertIn("--channel-map=front-left,front-right", popen.call_args.args[0])
         self.assertEqual(len(pool.submit.call_args.args[1]), 1920)
-        self.assertEqual(len(player.stdin.write.call_args.args[0]), 1920)
+        self.assertEqual(pool.submit.call_count, 2)
+        self.assertEqual(pool.submit.call_args.args[0], player.stdin.write)
+        self.assertEqual(len(pool.submit.call_args_list[0].args[1]), 1920)
         self.assertEqual(result["duration_first"], 0.01)
         self.assertEqual(result["duration_second"], 0.01)
         self.assertEqual(result["exit"], 0)
@@ -195,6 +197,31 @@ class ReSpeakerStreamTests(unittest.TestCase):
                     peer.complete((player, write, {"started": 0.0}, dev), "")
                 self.assertIs(caught.exception, expected)
                 player.wait.assert_called_once_with(timeout=30)
+
+
+    def test_stalled_recorder_reaped(self):
+        dev = CaptureDevice("reSpeaker 3800", "plughw:2,0", 16000, 6, 1, True)
+        recorder = Mock()
+        recorder.poll.return_value = None
+        recorder.wait.side_effect = [peer.sp.TimeoutExpired("arecord", 4), -9]
+        with patch.object(peer, "capture_device", return_value=dev), patch.object(
+            peer.sp, "Popen", return_value=recorder
+        ), patch.object(peer.select, "select", return_value=([], [], [])):
+            with self.assertRaisesRegex(TimeoutError, "stalled"):
+                peer.capture()
+        recorder.terminate.assert_called_once()
+        recorder.kill.assert_called_once()
+        self.assertEqual(recorder.wait.call_count, 2)
+        recorder.stdout.close.assert_called_once()
+
+    def test_stalled_player_reaped(self):
+        player = Mock()
+        player.poll.return_value = None
+        player.wait.side_effect = [peer.sp.TimeoutExpired("pacat", 30), -15]
+        with self.assertRaises(peer.sp.TimeoutExpired):
+            peer.complete((player, Mock(), {"started": 0.0}, None), "")
+        player.terminate.assert_called_once()
+        self.assertEqual(player.wait.call_count, 2)
 
 
 class PeerProtocolTests(unittest.TestCase):
@@ -281,6 +308,15 @@ class PeerProtocolTests(unittest.TestCase):
         self.assertEqual(events, ["lead", "tail", "awake", "capture", "release", "release"])
         self.assertEqual(messages[-1], {"idle": True})
 
+    def test_missing_tail_text_keeps_player_until_valid_tail(self):
+        _, events, messages, _ = self.run_protocol([
+            {"op": "lead", "text": "first"}, {"op": "tail"},
+            {"op": "listen"}, {"op": "tail", "text": "second"},
+        ])
+        self.assertIn("KeyError", messages[2]["error"])
+        self.assertIn("pending", messages[3]["error"])
+        self.assertEqual(events, ["lead", "tail", "release"])
+
     def test_normal_split_listen_idle_keeps_order_and_responses(self):
         namespace, events, messages, pair = self.run_protocol([
             {"op": "lead", "text": "first"},
@@ -290,6 +326,9 @@ class PeerProtocolTests(unittest.TestCase):
         ])
         self.assertEqual(events, ["lead", "tail", "awake", "cue", "capture", "release", "release"])
         self.assertTrue(messages[0]["ready"])
+        self.assertEqual(messages[0]["mic"]["channel"], 1)
+        self.assertEqual(messages[0]["speaker"]["volume_percent"], 30)
+        self.assertIsNone(messages[0]["warm_stt_s"])
         self.assertEqual(messages[1], {"first_synthesis_s": 0.1})
         self.assertEqual(messages[2], {"exit": 0})
         self.assertEqual(messages[3], {"pcm": "", "stt_after_voice_s": None})

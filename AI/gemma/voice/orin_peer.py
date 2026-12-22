@@ -78,8 +78,12 @@ def keep_awake():
         finally:
             proc.stdin.close()
 
-    Thread(target=pump, daemon=True).start()
-    time.sleep(1.5)
+    try:
+        Thread(target=pump, daemon=True).start()
+        time.sleep(1.5)
+    except BaseException:
+        release(proc)
+        raise
     if proc.poll() is not None:
         raise RuntimeError("Bluetooth link failed")
     return proc
@@ -88,7 +92,11 @@ def keep_awake():
 def release(proc):
     if proc and proc.poll() is None:
         proc.terminate()
-        proc.wait(timeout=4)
+        try:
+            proc.wait(timeout=4)
+        except sp.TimeoutExpired:
+            proc.kill()
+            proc.wait()
 
 
 def synth(text, tempo=1.12, *, warm=False, is_cue=False):
@@ -242,9 +250,14 @@ def play_pair(head):
         ],
         stdin=sp.PIPE,
     )
+    try:
+        write = pool.submit(player.stdin.write, samples)
+    except BaseException:
+        release(player)
+        raise
     return (
         player,
-        pool.submit(player.stdin.write, samples),
+        write,
         dict(
             first_synthesis_s=seconds,
             voice_end_to_play_request_s=start - last if last else None,
@@ -267,11 +280,13 @@ def complete(pair, text):
                 log["started"] + log["duration_first"] - clock()
             )
             write.result(timeout=45)
-            player.stdin.write(samples)
+            pool.submit(player.stdin.write, samples).result(timeout=45)
         else:
             write.result(timeout=45)
     except BaseException:
         failed = True
+        # Unblock a pending pipe write before closing its buffered stream.
+        release(player)
         raise
     finally:
         # A disconnected sink can fail both the write and the buffered close.
@@ -283,7 +298,8 @@ def complete(pair, text):
             close_error = exc
         try:
             log["exit"] = player.wait(timeout=30)
-        except Exception:
+        except BaseException:
+            release(player)
             if not failed and close_error is None:
                 raise
         finally:
@@ -328,17 +344,28 @@ def capture():
             "raw",
         ],
         stdout=sp.PIPE,
+        bufsize=0,
     )
     frames = []
     end = None
     chunk_bytes = dev.rate // 20 * dev.channels * 2  # 50 ms of native USB PCM
     try:
         for i in range(300):
-            if select.select([sys.stdin], [], [], 0)[0]:
-                raise SystemExit(0)  # PC disconnected during capture
-            b = p.stdout.read(chunk_bytes)
-            if len(b) != chunk_bytes:
-                raise RuntimeError("capture stopped")
+            # A stalled or unplugged recorder must not block SSH shutdown.
+            b = bytearray()
+            deadline = time.monotonic() + 3
+            while len(b) < chunk_bytes:
+                ready, _, _ = select.select(
+                    [sys.stdin, p.stdout], [], [], max(0, deadline - time.monotonic())
+                )
+                if sys.stdin in ready:
+                    raise SystemExit(0)
+                if not ready:
+                    raise TimeoutError("capture stalled")
+                part = p.stdout.read(chunk_bytes - len(b))
+                if not part:
+                    raise RuntimeError("capture stopped")
+                b.extend(part)
             # Keep the selected processed channel; never average in raw mics.
             a = np.frombuffer(b, dtype="<i2").reshape(-1, dev.channels)[:, dev.channel]
             a = a.astype("float32") / 32768
@@ -351,9 +378,8 @@ def capture():
             if end and clock() - end > 0.50:
                 break
     finally:
-        if p.poll() is None:
-            p.terminate()
-        p.wait(timeout=3)
+        release(p)
+        p.stdout.close()
     samples = (np.concatenate(frames) * 32768).astype("<i2").tobytes() if end else b""
     return encode_pcm(pcm_for_stt(samples, dev.rate)) if end else "", end
 
@@ -377,54 +403,64 @@ if __name__ == "__main__":
         check=True,
         timeout=8,
     ).stdout
-    send(ready=True, pcm=encode_pcm(pcm))
+    # The original PC launcher also consumes device details and this timing key.
+    # STT runs on the PC, so there is no Orin warm-up measurement.
+    send(ready=True, pcm=encode_pcm(pcm), mic=microphone.describe(),
+         speaker=speaker.describe(), warm_stt_s=None)
     pool = ThreadPoolExecutor(max_workers=1)
     pair = None
     link = None
-    for line in sys.stdin:
-        req = json.loads(line)
+    try:
+        for line in sys.stdin:
+            try:
+                req = json.loads(line)
+                if pair is not None and req["op"] != "tail":
+                    send(error="split playback pending; send tail before another operation")
+                    continue
+                if req["op"] == "lead" and pair is None:
+                    pair = play_pair(req["text"])
+                    send(**pair[2])
+                elif req["op"] == "tail" and pair is not None:
+                    text = req["text"]
+                    current, pair = pair, None
+                    send(**complete(current, text))
+                    last = None
+                elif req["op"] == "idle":
+                    release(link)
+                    link = None
+                    send(idle=True)
+                elif req["op"] == "listen":
+                    if link is None or link.poll() is not None:
+                        link = keep_awake()
+                    last = None
+                    if req.get("cue", True) and play(cue)["exit"]:
+                        raise RuntimeError("cue failed")
+                    pcm, last = capture()
+                    send(pcm=pcm, stt_after_voice_s=clock() - last if last else None)
+                elif req["op"] == "say":
+                    t = clock()
+                    data = synth(req["text"], warm=link is not None and link.poll() is None)
+                    elapsed = clock() - t
+                    send(
+                        synthesis_s=elapsed,
+                        **play(
+                            data,
+                            t + req["remaining"]
+                            if req.get("remaining") is not None
+                            else None,
+                        ),
+                    )
+                    last = None
+                else:
+                    send(error="invalid operation")
+            except Exception as e:
+                send(error=type(e).__name__ + " " + str(getattr(e, "code", "")))
+    finally:
         try:
-            if pair is not None and req["op"] != "tail":
-                send(error="split playback pending; send tail before another operation")
-                continue
-            if req["op"] == "lead" and pair is None:
-                pair = play_pair(req["text"])
-                send(**pair[2])
-            elif req["op"] == "tail" and pair is not None:
-                current, pair = pair, None
-                send(**complete(current, req["text"]))
-                last = None
-            elif req["op"] == "idle":
+            if pair:
+                complete(pair, "")
+        finally:
+            try:
                 release(link)
-                link = None
-                send(idle=True)
-            elif req["op"] == "listen":
-                if link is None or link.poll() is not None:
-                    link = keep_awake()
-                last = None
-                if req.get("cue", True) and play(cue)["exit"]:
-                    raise RuntimeError("cue failed")
-                pcm, last = capture()
-                send(pcm=pcm, stt_after_voice_s=clock() - last if last else None)
-            elif req["op"] == "say":
-                t = clock()
-                data = synth(req["text"], warm=link is not None and link.poll() is None)
-                elapsed = clock() - t
-                send(
-                    synthesis_s=elapsed,
-                    **play(
-                        data,
-                        t + req["remaining"]
-                        if req.get("remaining") is not None
-                        else None,
-                    ),
-                )
-                last = None
-            else:
-                send(error="invalid operation")
-        except Exception as e:
-            send(error=type(e).__name__ + " " + str(getattr(e, "code", "")))
-    if pair:
-        complete(pair, "")
-    release(link)
-    pool.shutdown()
+            finally:
+                pool.shutdown()

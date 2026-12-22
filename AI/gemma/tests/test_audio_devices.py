@@ -1,4 +1,5 @@
 import os
+import re
 import tempfile
 import unittest
 from dataclasses import FrozenInstanceError
@@ -196,7 +197,7 @@ class CaptureDeviceTests(unittest.TestCase):
         for channels, rates in (("0", "16000"), ("four", "16000"), ("6", "unknown")):
             with self.subTest(channels=channels, rates=rates):
                 path = self.write(body="Capture:\n" + profile(channels, rates))
-                with self.assertRaisesRegex(RuntimeError, str(path)):
+                with self.assertRaisesRegex(RuntimeError, re.escape(str(path))):
                     self.device()
 
     def test_unknown_native_rate_is_not_replaced_with_an_assumed_rate(self):

@@ -77,7 +77,9 @@ ROS 전체 실행에서 바퀴 주행은 기본으로 꺼져 있습니다.
 ### 개발 환경
 
 - Ubuntu 24.04, ROS 2 Jazzy (Orin은 JetPack 7.2.1)
-- ROS 2 패키지 빌드: `bash ros2_ws/build.sh` (결과는 `~/mobi_fall_ros2_build`에 생깁니다)
+- ROS 2 패키지 빌드 (코드를 고친 뒤에는 다시 빌드합니다. 실행 스크립트마다 빌드 폴더가 다릅니다)
+  - WSL, `run-sim.sh`용: `bash ros2_ws/build.sh` (결과는 `~/mobi_fall_ros2_build`)
+  - Orin, `start-mobi-ros.sh`용: `MOBI_ROS_STATE_DIR="$HOME/mobi_ai_readme_build" bash ros2_ws/build.sh`
 - 화면 펌웨어: ESP-IDF v5.5, LVGL v9.5.0
 
 ## 폴더

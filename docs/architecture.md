@@ -119,7 +119,12 @@ care-robot/
 - 표의 패키지 이름은 `care_` 를 뺀 것이다(perception = `care_perception`).
 - "기본" QoS는 ROS 2 기본값(Reliable, depth 10)이다.
 - 주기는 오린 부하를 보고 바꿀 수 있다. 바꾸면 이 표를 고친다.
-- 코드에는 약속 v1에 없는 `std_msgs/String` 토픽도 있다: `/perception/face_display`, `/perception/scene_context` (perception → interaction). 정식 메시지로 바꿀지는 아직 정하지 않았다(6장).
+- 코드에는 약속 v1에 없는 `std_msgs/String` 토픽도 있다. 정식 메시지로 바꿀지는 아직 정하지 않았다(6장). 정책 노드는 `rl_training/ros2_bridge/care_policy_node.py`이다.
+  - `/perception/face_display`: perception → interaction(대시보드)
+  - `/perception/scene_context`: perception → interaction, 정책 노드
+  - `/perception/gemma_context`, `/audio/noise_event`, `/audio/doa`: 정책 노드가 구독한다. `main`에는 아직 이 토픽을 보내는 ROS 노드가 없다
+  - `/rl/shadow_decision`: 정책 노드가 발행한다
+  - Gazebo 시뮬레이터에서만 쓰는 토픽은 이 목록에 넣지 않았다
 
 ### 4.3 메시지 요약
 

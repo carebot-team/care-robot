@@ -19,7 +19,6 @@ from pathlib import Path
 import site
 import sys
 import time
-import urllib.request
 
 import message_filters
 import rclpy
@@ -37,7 +36,7 @@ from care_perception.people_utils import (
     FER_EVERY_SEC, JUDGE_PROMPT, REGISTER_GAP_SEC, SCENE_ACTIONS, VOTE_FRAMES,
     FaceBaseline, FaceDisplay, IdentityVote, check_registration,
     clip_valence, deproject, face_center_depth, face_is_in_frame, final_emotion_action,
-    id_confidence, judgments_for, parse_judge, stable_state,
+    JudgeRequest, id_confidence, judgments_for, parse_judge, stable_state,
 )
 from care_perception.realsense_fall import read_image
 
@@ -58,7 +57,8 @@ class PeopleTracker(Node):
         self.declare_parameter("vlm_gap_s", 0.5)          # 판단 사이 쉬는 시간
         self.declare_parameter("vlm_max_age_s", 20.0)     # 마지막 Gemma 판단이 이보다 오래되면 unknown/other
         # Gemma 서버는 -np 1(요청 하나씩)이라 대화 노드가 대답을 만드는 동안(THINKING) 새 장면 판단을 보내지 않는다.
-        # 이미 보낸 판단 1회는 끝까지 기다린다. THINKING이 vlm_pause_max_s보다 길면(대화 노드 멈춤 등) 다시 판단한다.
+        # THINKING이 되면 이미 보낸 판단도 끊어 대화 요청이 기다리지 않게 한다(on_interaction_state).
+        # THINKING이 vlm_pause_max_s보다 길면(대화 노드 멈춤 등) 다시 판단한다.
         self.declare_parameter("vlm_pause_on_talk", True)
         self.declare_parameter("vlm_pause_max_s", 20.0)
 
@@ -301,6 +301,11 @@ class PeopleTracker(Node):
     def on_interaction_state(self, message):
         self.talk_state = message.state
         self.talk_state_at = time.monotonic()
+        # 대답을 만들기 시작하면 이미 보낸 장면 판단도 끊는다. 서버가 하나씩 처리해서(-np 1)
+        # 판단이 끝날 때까지 대화 요청이 기다리다 8초(SLM_TIMEOUT)를 넘기지 않게 한다.
+        if (message.state == InteractionState.THINKING and self.get_parameter("vlm_pause_on_talk").value
+                and self.vlm_future is not None):
+            self.vlm_future.request.abort()
 
     def talk_busy(self, now):
         """대화 노드가 대답을 만드는 중이면 True (그동안 새 장면 판단을 보내지 않음)."""
@@ -309,7 +314,7 @@ class PeopleTracker(Node):
                 and now - self.talk_state_at < float(self.get_parameter("vlm_pause_max_s").value))
 
     # ---------- 동작 판단 (Gemma, 작업 스레드) ----------
-    def judge(self, jpeg):
+    def judge(self, jpeg, request):
         content = [
             {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + base64.b64encode(jpeg).decode()}},
             {"type": "text", "text": JUDGE_PROMPT},
@@ -317,12 +322,9 @@ class PeopleTracker(Node):
         body = {"messages": [{"role": "user", "content": content}], "max_tokens": 120,
                 "temperature": 0.2, "response_format": {"type": "json_object"},
                 "chat_template_kwargs": {"enable_thinking": False}}   # Gemma 생각 단계 끔 (JSON만 바로)
-        request = urllib.request.Request(
-            self.get_parameter("vlm_url").value, data=json.dumps(body).encode(),
-            headers={"Content-Type": "application/json"},
-        )
-        with urllib.request.urlopen(request, timeout=float(self.get_parameter("vlm_timeout_s").value)) as reply:
-            return parse_judge(json.load(reply)["choices"][0]["message"]["content"])
+        reply = request.post(self.get_parameter("vlm_url").value, body,
+                             float(self.get_parameter("vlm_timeout_s").value))
+        return parse_judge(reply["choices"][0]["message"]["content"])
 
     def current_stable(self, judgments):
         """지금 보낼 사람의 Gemma 판단 다수결. 꺼져 있거나 남은 판단이 부족하면 None (판단 불가)."""
@@ -343,7 +345,9 @@ class PeopleTracker(Node):
             self.face_future.frame_at = frame_at
         if (self.get_parameter("use_vlm").value and self.vlm_future is None
                 and self.latest is not None and now >= self.next_vlm_at and not self.talk_busy(now)):
-            self.vlm_future = self.vlm_pool.submit(self.judge, self.latest[2])
+            request = JudgeRequest()
+            self.vlm_future = self.vlm_pool.submit(self.judge, self.latest[2], request)
+            self.vlm_future.request = request
             self.vlm_future.captured_at = self.latest[4]
             people = self.latest[1]
             self.vlm_future.scene_person_id = (
@@ -379,6 +383,8 @@ class PeopleTracker(Node):
         try:
             result = future.result()
         except Exception as error:  # Gemma 꺼짐·터널 끊김·시간 초과: action만 other로, 나머지는 계속
+            if future.request.aborted:   # 대화 때문에 일부러 끊은 판단: 경고·5초 쉬기 없이 다음 판단으로
+                return
             if now - self.last_vlm_error >= 30:
                 self.get_logger().warning(f"Gemma 장면 판단 실패 · action=other로 보냄 · {error}")
                 self.last_vlm_error = now

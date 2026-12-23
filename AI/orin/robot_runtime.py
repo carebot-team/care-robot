@@ -514,6 +514,17 @@ def vlm_chat(messages, json_mode=False, max_tokens=150):
 _slm_down_until = 0.0        # 이 시각 전까지는 대화 모델에 요청하지 않음 (연결 실패 직후)
 
 
+def slm_server_alive():
+    """대화 모델 서버의 /health가 1초 안에 답하면 True.
+    llama-server는 다른 요청을 처리하는 중에도 /health에 바로 답하므로, 대답이 늦었을 때
+    서버가 바쁜 것(살아 있음)인지 PC·와이파이·터널이 끊긴 것인지 구분하는 데 씀."""
+    try:
+        with urllib.request.urlopen(SLM_URL.split("/v1/")[0] + "/health", timeout=1) as r:
+            return json.load(r).get("status") == "ok"
+    except Exception:
+        return False
+
+
 def slm_chat(messages, max_tokens=SLM_MAX_TOKENS, temperature=None):
     """messages: [{"role", "content"}] → 대답 글자
     연결이 한 번 실패하면 SLM_RETRY_SEC초 동안은 바로 예외를 냄 → 부르는 쪽이 고정 문장으로 즉시 대답 (8초 기다림 방지)"""
@@ -534,8 +545,12 @@ def slm_chat(messages, max_tokens=SLM_MAX_TOKENS, temperature=None):
         if e.code == 503:                  # 모델 로딩 중이면 잠시 쉬었다가 다시 시도
             _slm_down_until = time.time() + SLM_RETRY_SEC
         raise
-    except (urllib.error.URLError, TimeoutError, OSError):   # PC 꺼짐·와이파이 끊김·응답 늦음
-        _slm_down_until = time.time() + SLM_RETRY_SEC
+    except (urllib.error.URLError, TimeoutError, OSError) as e:   # PC 꺼짐·와이파이 끊김·응답 늦음
+        timed_out = isinstance(e, TimeoutError) or isinstance(getattr(e, "reason", None), TimeoutError)
+        # 시간만 넘었고 서버는 살아 있으면(다른 요청 처리로 바쁨) 이번만 고정 문장, 다음 대답은 바로 다시 시도.
+        # 서버도 답이 없을 때만 SLM_RETRY_SEC초 동안 쉰다 (끊긴 PC를 매번 8초씩 기다리지 않게)
+        if not (timed_out and slm_server_alive()):
+            _slm_down_until = time.time() + SLM_RETRY_SEC
         raise
     if _slm_down_until:
         print("  [대화 모델 다시 연결됨]")

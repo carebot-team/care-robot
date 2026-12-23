@@ -1,4 +1,9 @@
-from care_perception.people_utils import judgments_for, stable_state
+import json
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from care_perception.people_utils import JudgeRequest, judgments_for, stable_state
 
 MAX_AGE = 20.0
 
@@ -41,3 +46,138 @@ def test_expired_votes_drop_out_one_by_one():
     recent = [judgment("A", "clap", captured_at=70.0)] * 2 + [judgment("A", "none", captured_at=95.0)] * 3
     assert stable_for(recent, "A")["action"] == "none"
     assert len(judgments_for(recent, "A", 100.0, MAX_AGE)) == 3
+
+
+class SlowGemma:
+    """delay초 뒤에 답하는 가짜 llama-server. 클라이언트가 끊었는지 기록한다."""
+
+    def __init__(self, delay, status=200):
+        self.disconnected = threading.Event()
+        owner = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                self.rfile.read(int(self.headers["Content-Length"]))
+                end = time.monotonic() + delay
+                while time.monotonic() < end:
+                    time.sleep(0.05)
+                body = json.dumps({"choices": [{"message": {"content": "{}"}}]}).encode()
+                try:
+                    self.send_response(status)
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    self.wfile.flush()
+                    self.connection.settimeout(1)
+                    if self.connection.recv(1) == b"":   # 클라이언트가 소켓을 닫음
+                        owner.disconnected.set()
+                except OSError:
+                    owner.disconnected.set()
+
+            def log_message(self, *args):
+                pass
+
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.httpd.server_address[1]}/v1/chat/completions"
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+
+def run_post(request, url, timeout=10):
+    out = {}
+
+    def target():
+        t0 = time.monotonic()
+        try:
+            out["reply"] = request.post(url, {"messages": []}, timeout)
+        except Exception as error:
+            out["error"] = error
+        out["took"] = time.monotonic() - t0
+
+    thread = threading.Thread(target=target)
+    thread.start()
+    return thread, out
+
+
+def test_judge_request_returns_reply():
+    server = SlowGemma(0.0)
+    try:
+        reply = JudgeRequest().post(server.url, {"messages": []}, 5)
+        assert reply["choices"][0]["message"]["content"] == "{}"
+    finally:
+        server.close()
+
+
+def test_judge_request_non_200_is_error():
+    server = SlowGemma(0.0, status=503)
+    try:
+        try:
+            JudgeRequest().post(server.url, {"messages": []}, 5)
+            raise AssertionError("503 must raise")
+        except OSError as error:
+            assert "503" in str(error) and not isinstance(error, ConnectionAbortedError)
+    finally:
+        server.close()
+
+
+def test_abort_wakes_waiting_request():
+    # 대화가 대답을 만들기 시작하면 5초 걸릴 판단을 기다리지 않고 바로 끊는다
+    server = SlowGemma(5.0)
+    try:
+        request = JudgeRequest()
+        thread, out = run_post(request, server.url)
+        time.sleep(0.5)
+        request.abort()
+        thread.join(3)
+        assert not thread.is_alive()
+        assert isinstance(out.get("error"), ConnectionAbortedError)
+        assert out["took"] < 2.0
+        assert request.aborted
+        # 서버 쪽에서도 연결이 닫힌 것이 보여야 llama-server가 그 작업을 취소한다
+        assert server.disconnected.wait(8)
+    finally:
+        server.close()
+
+
+def test_slow_reply_times_out():
+    server = SlowGemma(3.0)
+    try:
+        t0 = time.monotonic()
+        try:
+            JudgeRequest().post(server.url, {"messages": []}, 1)
+            raise AssertionError("slow reply must time out")
+        except TimeoutError:
+            pass
+        assert time.monotonic() - t0 < 2.0
+    finally:
+        server.close()
+
+
+def test_abort_before_send_skips_request():
+    server = SlowGemma(5.0)
+    try:
+        request = JudgeRequest()
+        request.abort()
+        t0 = time.monotonic()
+        try:
+            request.post(server.url, {"messages": []}, 10)
+            raise AssertionError("aborted request must raise")
+        except ConnectionAbortedError:
+            pass
+        assert time.monotonic() - t0 < 1.0
+    finally:
+        server.close()
+
+
+def test_abort_after_finish_is_harmless():
+    server = SlowGemma(0.0)
+    try:
+        request = JudgeRequest()
+        reply = request.post(server.url, {"messages": []}, 5)
+        request.abort()
+        assert reply["choices"][0]["message"]["content"] == "{}"
+    finally:
+        server.close()

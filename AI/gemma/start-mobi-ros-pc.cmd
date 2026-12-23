@@ -41,6 +41,14 @@ if not "%gemma%"=="10" if not "%gemma%"=="12" (
     goto :fail_pop
 )
 set /a tries+=1
+rem 창의 Gemma 서버가 해시 불일치 등으로 바로 끝났으면 5분을 기다리지 않고 알린다
+if "%gemma%"=="10" if %tries% geq 3 (
+    call :serve_running
+    if errorlevel 1 (
+        echo Gemma server stopped before it was ready. Read the error in the "Mobi Gemma" window.
+        goto :fail_pop
+    )
+)
 if %tries% geq 100 (
     echo Gemma was not ready within about 5 minutes. Check the "Mobi Gemma" window.
     goto :fail_pop
@@ -88,6 +96,10 @@ exit /b 0
 python -X utf8 -B -m gemma.inference.serve --probe >nul
 set "gemma=%errorlevel%"
 exit /b 0
+
+:serve_running
+powershell.exe -NoProfile -Command "if (Get-CimInstance Win32_Process | Where-Object { $_.Name -like 'python*' -and $_.CommandLine -match 'gemma\.inference\.serve' -and $_.CommandLine -notmatch '--probe' }) { exit 0 }; exit 1"
+exit /b %errorlevel%
 
 :server_open
 curl.exe -fsS --max-time 2 "http://127.0.0.1:%~1/health" >nul 2>&1

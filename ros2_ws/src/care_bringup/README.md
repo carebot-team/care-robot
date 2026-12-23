@@ -95,6 +95,7 @@ ros2 topic echo /navigation/result
 - 얼굴은 안 보이지만 Gemma가 사람을 봤으면(예: 손으로 얼굴 가림) `person_id`가 `unknown`인 한 명을 보냅니다. 동작(`cover_face` 등)은 그대로 들어갑니다.
 - 카메라 영상이 1초 넘게 분석되지 않으면 보내지 않습니다. 받는 쪽은 이를 인식 노드 멈춤으로 봅니다.
 - 장면 판단 요청은 이 노드만 보냅니다(대화 요청은 `conversation` 노드가 같은 Gemma 서버로 보냅니다). `AI/orin/robot-start.sh`로 켜는 독립 앱(`voice_vision_chat_whisper.py` → `robot_runtime.py`)도 카메라를 직접 열기 때문에 동시에 켜지 않습니다.
+- Gemma 서버는 요청을 하나씩 처리합니다(`-np 1`). 대화 노드가 대답을 만드는 동안(`/interaction/state`가 `thinking`) 새 장면 판단을 보내지 않아 대화가 뒤로 밀리지 않게 합니다. 이미 보낸 판단 1회는 기다립니다. `thinking`이 20초(`vlm_pause_max_s`)를 넘으면 다시 판단하고, `vlm_pause_on_talk:=false`로 끌 수 있습니다.
 - 끄려면 `people:=false`, Gemma 없이 시험하려면 `use_vlm:=false`를 지정합니다. 다른 서버 주소는 `vlm_url:=`로 지정합니다.
 
 ```bash
@@ -117,6 +118,7 @@ ros2 topic echo /perception/people
 | 관찰 | 카메라 대신 `/perception/people` 구독. 장면 판단은 `people_tracker`만 요청합니다 |
 | 먼저 말 걸기 | 기존 규칙 그대로 (사람 등장·웃음·얼굴 가림·표정 흐름, 간격 설정 포함) |
 
+- Gemma 서버 문맥이 2048토큰이라 시스템 문장, 대화 기록, 이번 질문을 합쳐 1500자(`SLM_PROMPT_CHARS`)를 넘으면 오래된 대화부터 뺍니다. 서버가 요청을 거절(HTTP 400 등)하면 그 한 번만 고정 문장으로 답합니다.
 - 대화 모델 주소는 `robot_runtime.py`의 `SLM_URL`(기본 Gemma 18081)이며 Orin에서 `MOBI_SLM_URL` 환경 변수로 바꿀 수 있습니다.
 - 기존 대화 앱(`AI/orin/robot-start.sh`)과 동시에 켜지 않습니다. 마이크와 스피커를 같이 쓰기 때문입니다.
 - `memory.db`, `chat_log.csv`는 `talk_runtime_dir`(`run-real.sh`에서 기본 `AI/orin`)에 그대로 씁니다.

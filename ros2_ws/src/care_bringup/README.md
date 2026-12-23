@@ -89,9 +89,10 @@ ros2 topic echo /navigation/result
 | `face_emotion` | Gemma 표정 5회 다수결 + `AI/orin/face_emotion.py` 평소 대비 상태 | 기존 대화 코드와 같은 규칙. Gemma의 슬픔·화남을 표정 모델이 뒷받침하지 않으면 `unknown`. Gemma가 판단 못 하면 `unknown` |
 | `valence` | `AI/orin/face_emotion.py` | 표정 모델 점수 그대로 (-1~+1) |
 | `position` | 얼굴 중심의 정렬된 Depth | 카메라 광학 좌표(m). Depth가 없으면 NaN |
-| `action` | Gemma(`vlm_url`, 기본 `http://127.0.0.1:18081/v1/chat/completions`), 사람이 보인 최근 3회 다수결 | 기존 대화 코드와 같은 프롬프트와 JSON 형식. Gemma·터널이 끊겼거나 15초 안에 답이 없거나 20초 넘게 판단이 없으면 `other` |
+| `action` | Gemma(`vlm_url`, 기본 `http://127.0.0.1:18081/v1/chat/completions`), 사람이 보인 최근 3회 다수결 | 기존 대화 코드와 같은 프롬프트와 JSON 형식. Gemma·터널이 끊겼거나 15초 안에 답이 없거나, 지금 보내는 사람을 찍은 판단 중 20초(`vlm_max_age_s`, 사진 프레임을 받은 시각 기준) 안의 것이 3회 미만이면 `other` |
 
 - 가장 큰 얼굴 한 명만 보냅니다. 얼굴이 없으면 빈 목록을 보냅니다.
+- 표정·동작 다수결은 판단을 보낼 때 화면에 있던 사람(`person_id`)별로 따로 셉니다. 사람이 바뀌면 앞사람의 판단은 쓰지 않습니다. 등록되지 않은 사람끼리는 모두 `unknown`이라 구분하지 못합니다.
 - 얼굴은 안 보이지만 Gemma가 사람을 봤으면(예: 손으로 얼굴 가림) `person_id`가 `unknown`인 한 명을 보냅니다. 동작(`cover_face` 등)은 그대로 들어갑니다.
 - 카메라 영상이 1초 넘게 분석되지 않으면 보내지 않습니다. 받는 쪽은 이를 인식 노드 멈춤으로 봅니다.
 - 장면 판단 요청은 이 노드만 보냅니다(대화 요청은 `conversation` 노드가 같은 Gemma 서버로 보냅니다). `AI/orin/robot-start.sh`로 켜는 독립 앱(`voice_vision_chat_whisper.py` → `robot_runtime.py`)도 카메라를 직접 열기 때문에 동시에 켜지 않습니다.
@@ -118,7 +119,7 @@ ros2 topic echo /perception/people
 | 관찰 | 카메라 대신 `/perception/people` 구독. 장면 판단은 `people_tracker`만 요청합니다 |
 | 먼저 말 걸기 | 기존 규칙 그대로 (사람 등장·웃음·얼굴 가림·표정 흐름, 간격 설정 포함) |
 
-- Gemma 서버 문맥이 2048토큰이라 시스템 문장, 대화 기록, 이번 질문을 합쳐 1500자(`SLM_PROMPT_CHARS`)를 넘으면 오래된 대화부터 뺍니다. 서버가 요청을 거절(HTTP 400 등)하면 그 한 번만 고정 문장으로 답합니다.
+- Gemma 서버 문맥이 2048토큰이라 시스템 문장, 대화 기록, 이번 질문을 합쳐 1500자(`SLM_PROMPT_CHARS`)를 넘으면 오래된 대화부터 뺍니다. 글자 수는 토큰 수의 어림값이라, 서버가 400(문맥 초과 등)으로 거절하면 대화 기록을 빼고 한 번 더 요청합니다. 그래도 안 되면 그 한 번만 고정 문장으로 답합니다.
 - 대화 모델 주소는 `robot_runtime.py`의 `SLM_URL`(기본 Gemma 18081)이며 Orin에서 `MOBI_SLM_URL` 환경 변수로 바꿀 수 있습니다.
 - 기존 대화 앱(`AI/orin/robot-start.sh`)과 동시에 켜지 않습니다. 마이크와 스피커를 같이 쓰기 때문입니다.
 - `memory.db`, `chat_log.csv`는 `talk_runtime_dir`(`run-real.sh`에서 기본 `AI/orin`)에 그대로 씁니다.

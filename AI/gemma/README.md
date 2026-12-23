@@ -58,6 +58,6 @@ Orin의 ROS 2(`ros2_ws/start-mobi-ros.sh`)는 장면 판단과 대화를 PC의 G
 .\AI\gemma\start-mobi-ros-pc.cmd
 ```
 
-`python -m gemma.inference.serve`가 음성 시험과 같은 모델, 해시 확인, LoRA 확인, 서버 옵션(`-c 2048`, `-np 1`)으로 llama-server를 켜되 포트만 `127.0.0.1:8081`로 고정합니다. `--probe`는 포트 상태만 종료 코드로 알려 줍니다(0 Gemma, 10 비어 있음, 11 다른 서버, 12 로딩 중). 실행 파일은 Whisper(`AI/pc/stt_server.py`, 8082)도 켜고 Orin 18081→PC 8081, Orin 18083→PC 8082, PC 18090→Orin 8090 SSH 터널을 엽니다. 음성 시험(`start-mobi-gemma.cmd`)과 동시에 실행하지 마세요. GPU 메모리를 나눠 쓰게 됩니다.
+`python -m gemma.inference.serve`가 음성 시험과 같은 모델, 해시 확인, LoRA 확인, 서버 옵션(`-c 2048`, `-np 1`)으로 llama-server를 켜되 포트만 `127.0.0.1:8081`로 고정합니다. `--probe`는 포트 상태만 종료 코드로 알려 줍니다(0 Gemma, 10 비어 있음, 11 다른 서버, 12 로딩 중). 실행 파일은 Whisper(`AI/pc/stt_server.py`, 8082)도 켜서 `/health`가 답할 때(모델 로딩 끝)까지 최대 약 2분 기다리고, Orin 18081→PC 8081, Orin 18083→PC 8082, PC 18090→Orin 8090 SSH 터널을 엽니다. 18090이 이미 열려 있으면 SSH로 Orin에서 18081·18083의 `/health`를 확인하고, 닿지 않으면 예전 터널을 닫으라고 알리고 멈춥니다(Orin에 `python3` 필요). 음성 시험(`start-mobi-gemma.cmd`)과 동시에 실행하지 마세요. GPU 메모리를 나눠 쓰게 됩니다.
 
 [전환 기록](../reports/model-migration.md) · [벤치마크](../reports/gemma-benchmark.md)

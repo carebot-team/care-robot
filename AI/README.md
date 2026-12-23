@@ -21,6 +21,7 @@ AI/
 ├── gemma/                    # Gemma 대화·장면 이해
 │   ├── README.md             # 모델 준비와 음성 시험
 │   ├── start-mobi-gemma.cmd  # Windows Gemma 음성 시험 실행
+│   ├── start-mobi-ros-pc.cmd # ROS 2 실행용 PC 준비 (Gemma 8081, Whisper, SSH 터널)
 │   ├── inference/            # 4비트 모델과 Q 어댑터 실행
 │   ├── dialogue/             # 대화 문맥과 질문 의도
 │   ├── vision/               # 저장 사진의 인물·행동·위치 관측

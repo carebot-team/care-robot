@@ -1,12 +1,12 @@
 # Gemma 독립 시험
 
-Windows PC에서 Gemma 4 E4B IT Q4_K_M과 외부 Q LoRA를 실행합니다. 저장 이미지 분석, 텍스트 회귀 평가, Orin 음성 대화는 각각 별도 모드입니다. 음성 모드로 실시간 장면을 볼 수 없습니다. ROS와 운영 제어는 사용하지 않습니다. [Orin 월드모델 입력 시험](integration/README.md)에서는 저장 사진으로 상태 집계와 대상별 조회까지 확인할 수 있습니다. 학습된 월드모델 추론은 실행하지 않습니다.
+Windows PC에서 Gemma 4 E4B IT Q4_K_M과 외부 Q LoRA를 실행합니다. 저장 이미지 분석, 텍스트 회귀 평가, Orin 음성 대화는 각각 별도 모드입니다. 음성 모드로 실시간 장면을 볼 수 없습니다. 이 모드들은 ROS와 운영 제어를 사용하지 않습니다. Orin ROS 2용 서버는 [아래](#ros-2-실행용-서버)를 보세요. [Orin 월드모델 입력 시험](integration/README.md)에서는 저장 사진으로 상태 집계와 대상별 조회까지 확인할 수 있습니다. 학습된 월드모델 추론은 실행하지 않습니다.
 
 [모비 AI](../README.md) · [기존 Windows 서버](../legacy/kanana/README.md) · [기존 Orin 앱](../orin/README.md)
 
 ## PC 준비
 
-Python 3.11 이상, OpenSSH 클라이언트, Gemma 4와 멀티모달 프로젝터를 지원하는 CUDA용 llama-server가 필요합니다. 권한이 있는 세 파일을 [이름과 체크섬](configs/weights.json)에 맞춰 같은 폴더에 둡니다. 시작 시 파일 해시와 로드된 LoRA 하나의 경로 및 배율 1을 확인합니다. 서버는 루프백 임시 포트만 사용합니다.
+Python 3.11 이상, OpenSSH 클라이언트, Gemma 4와 멀티모달 프로젝터를 지원하는 CUDA용 llama-server가 필요합니다. 권한이 있는 세 파일을 [이름과 체크섬](configs/weights.json)에 맞춰 같은 폴더에 둡니다. 시작 시 파일 해시와 로드된 LoRA 하나의 경로 및 배율 1을 확인합니다. 서버는 루프백 임시 포트만 사용합니다(ROS 2용 서버만 `127.0.0.1:8081` 고정).
 
 저장소 루트에서 PowerShell로 실행합니다. 예시 경로는 실제 경로로 바꾸세요.
 
@@ -49,5 +49,15 @@ $env:MOBI_WHISPER = 'C:\models\faster-whisper-small'
 ```
 
 MOBI_SSH는 호스트 키를 사전 확인한 본인 장치의 SSH 별칭입니다. 시작 시 Typecast에 안내문을 합성 요청합니다. “모비야”라고 부르면 안내 후 질문을 듣습니다. “모비야, 오늘 뭐 할까?”처럼 한 번에 말해도 됩니다. 대화 중에는 호출 없이 이어서 말할 수 있고 15초간 발화가 없으면 호출 대기로 돌아갑니다. 대기 중에도 오린 마이크와 PC Whisper가 작동합니다. 호출어가 없는 대기 발화는 Gemma에 전달하지 않습니다. 대화 횟수 제한은 없습니다. 대화 중 “그만” 또는 “종료”라고 말하거나 대기 중 “모비야, 종료”라고 말하세요. 또는 PC에서 `Ctrl+C`를 누르면 종료합니다. 한 번에 최대 15초까지 듣습니다. 기존 시험 장치에서는 [수신기와 보조 모듈](voice/README.md)을 함께 업데이트해야 방향을 받을 수 있습니다. 마이크 음성은 SSH로 PC에 전달되고 답변 텍스트는 외부 Typecast로 전송되므로 동의한 시험에서만 사용합니다. 화면에는 질문과 답변이 보입니다. 최근 문답 3쌍, 총 550자까지 유지하며 180초가 지나거나 대화를 초기화하면 비웁니다.
+
+## ROS 2 실행용 서버
+
+Orin의 ROS 2(`ros2_ws/start-mobi-ros.sh`)는 장면 판단과 대화를 PC의 Gemma에 요청합니다. 이때는 음성 시험 대신 아래를 실행합니다. 위 `MOBI_WEIGHTS`, `MOBI_SERVER`, `MOBI_SSH`를 그대로 씁니다.
+
+```powershell
+.\AI\gemma\start-mobi-ros-pc.cmd
+```
+
+`python -m gemma.inference.serve`가 음성 시험과 같은 모델, 해시 확인, LoRA 확인, 서버 옵션(`-c 2048`, `-np 1`)으로 llama-server를 켜되 포트만 `127.0.0.1:8081`로 고정합니다. `--probe`는 포트 상태만 종료 코드로 알려 줍니다(0 Gemma, 10 비어 있음, 11 다른 서버, 12 로딩 중). 실행 파일은 Whisper(`AI/pc/stt_server.py`, 8082)도 켜고 Orin 18081→PC 8081, Orin 18083→PC 8082, PC 18090→Orin 8090 SSH 터널을 엽니다. 음성 시험(`start-mobi-gemma.cmd`)과 동시에 실행하지 마세요. GPU 메모리를 나눠 쓰게 됩니다.
 
 [전환 기록](../reports/model-migration.md) · [벤치마크](../reports/gemma-benchmark.md)

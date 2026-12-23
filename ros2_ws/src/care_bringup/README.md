@@ -47,7 +47,7 @@ ros2 topic echo /navigation/result
 | ROS 2 패키지 | 연결과 역할 |
 | --- | --- |
 | `care_interfaces` | 팀 공용 메시지. `RobotAction`과 `NavigationResult`는 `uint32 action_id`로 짝을 맞추고, 위치의 시각과 좌표계는 `target_point.header`를 사용합니다. |
-| `care_perception` | `people_tracker`는 D435 영상에서 등록 얼굴·표정·위치를 읽고 Qwen으로 동작을 판단해 `/perception/people`(5Hz)에 보냅니다. Gazebo는 모형에 맞춰 모의 `FallEvent`를 보냅니다. Orin은 D435 컬러와 정렬된 Depth를 기존 `FallPoseProcessor`에 연결하고, 낙상 의심 상태에서 시간상 가까운 3D 하강 근거가 있으면 `confirmed`를 보냅니다. |
+| `care_perception` | `people_tracker`는 D435 영상에서 등록 얼굴·표정·위치를 읽고 PC의 Gemma 4 E4B로 장면(표정·동작)을 판단해 `/perception/people`(5Hz)에 보냅니다. Gazebo는 모형에 맞춰 모의 `FallEvent`를 보냅니다. Orin은 D435 컬러와 정렬된 Depth를 기존 `FallPoseProcessor`에 연결하고, 낙상 의심 상태에서 시간상 가까운 3D 하강 근거가 있으면 `confirmed`를 보냅니다. |
 | `care_emotion` | `/perception/fall`의 `confirmed`에서 걱정 표정과 `approach`를 보냅니다. 같은 번호의 `/navigation/result`가 `succeeded`면 `check_on`을 보냅니다. 실물에서는 안부 뒤 `/interaction/heard`를 보고 괜찮음이면 표정을 되돌리고, 도움 요청·무응답이면 걱정 표정을 유지하며 `[모의] 가족 알림 발생`을 남깁니다(실제 발송 없음). |
 | `care_navigation` | TF로 사람 위치를 `map`으로 변환해 Nav2 `NavigateToPose`에 요청하고, 도착 거리를 확인합니다. 주행 속도 토픽 `/cmd_vel`은 Nav2가 보냅니다. |
 | `care_interaction` | `conversation`: 기존 AI 대화 앱(`robot_runtime.py` + Whisper 실행본)을 ROS에 연결한 대화 노드. `/perception/people`을 보고 먼저 말 걸기·대답하고, `check_on`이면 "괜찮으세요?"(Typecast)를 말합니다. `/interaction/state`, `/interaction/heard`를 보냅니다. `fall_check_in`: Gazebo 시험용 안부 음성과 모의 응답입니다. |
@@ -81,19 +81,21 @@ ros2 topic echo /navigation/result
 
 `run-real.sh`를 실행하면 `people_tracker`가 함께 켜집니다. Gazebo에는 실제 얼굴이 없어서 Orin과 D435에서만 확인할 수 있습니다.
 
+장면 판단과 대화는 PC의 Gemma 서버 하나를 씁니다. Orin에서 `start-mobi-ros.sh`를 실행하기 전에 PC에서 `AI\gemma\start-mobi-ros-pc.cmd`를 켜 두세요. PC `127.0.0.1:8081`의 Gemma를 SSH 터널로 Orin `127.0.0.1:18081`에 연결하며, 두 쪽 모두 외부에는 열지 않습니다([AI/orin/README.md](../../../AI/orin/README.md#2-서버-실행-순서)).
+
 | 필드 | 어디서 오나 | 비고 |
 | --- | --- | --- |
 | `person_id`, `id_confidence` | `AI/orin/face_identity.py` (등록 얼굴) | 등록 기준 0.45 미만이면 `unknown`, 신뢰도 0 |
-| `face_emotion` | Qwen 표정 5회 다수결 + `AI/orin/face_emotion.py` 평소 대비 상태 | 기존 대화 코드와 같은 규칙. Qwen의 슬픔·화남을 표정 모델이 뒷받침하지 않으면 `unknown`. Qwen이 판단 못 하면 `unknown` |
+| `face_emotion` | Gemma 표정 5회 다수결 + `AI/orin/face_emotion.py` 평소 대비 상태 | 기존 대화 코드와 같은 규칙. Gemma의 슬픔·화남을 표정 모델이 뒷받침하지 않으면 `unknown`. Gemma가 판단 못 하면 `unknown` |
 | `valence` | `AI/orin/face_emotion.py` | 표정 모델 점수 그대로 (-1~+1) |
 | `position` | 얼굴 중심의 정렬된 Depth | 카메라 광학 좌표(m). Depth가 없으면 NaN |
-| `action` | Qwen(8080), 사람이 보인 최근 3회 다수결 | 기존 대화 코드와 같은 프롬프트. Qwen이 꺼졌거나 20초 넘게 판단이 없으면 `other` |
+| `action` | Gemma(`vlm_url`, 기본 `http://127.0.0.1:18081/v1/chat/completions`), 사람이 보인 최근 3회 다수결 | 기존 대화 코드와 같은 프롬프트와 JSON 형식. Gemma·터널이 끊겼거나 15초 안에 답이 없거나 20초 넘게 판단이 없으면 `other` |
 
 - 가장 큰 얼굴 한 명만 보냅니다. 얼굴이 없으면 빈 목록을 보냅니다.
-- 얼굴은 안 보이지만 Qwen이 사람을 봤으면(예: 손으로 얼굴 가림) `person_id`가 `unknown`인 한 명을 보냅니다. 동작(`cover_face` 등)은 그대로 들어갑니다.
+- 얼굴은 안 보이지만 Gemma가 사람을 봤으면(예: 손으로 얼굴 가림) `person_id`가 `unknown`인 한 명을 보냅니다. 동작(`cover_face` 등)은 그대로 들어갑니다.
 - 카메라 영상이 1초 넘게 분석되지 않으면 보내지 않습니다. 받는 쪽은 이를 인식 노드 멈춤으로 봅니다.
-- Qwen은 이 노드만 부릅니다. `AI/orin/robot-start.sh`로 켜는 독립 앱(`voice_vision_chat_whisper.py` → `robot_runtime.py`)도 카메라를 직접 열기 때문에 동시에 켜지 않습니다.
-- 끄려면 `people:=false`, Qwen 없이 시험하려면 `use_vlm:=false`를 지정합니다.
+- 장면 판단 요청은 이 노드만 보냅니다(대화 요청은 `conversation` 노드가 같은 Gemma 서버로 보냅니다). `AI/orin/robot-start.sh`로 켜는 독립 앱(`voice_vision_chat_whisper.py` → `robot_runtime.py`)도 카메라를 직접 열기 때문에 동시에 켜지 않습니다.
+- 끄려면 `people:=false`, Gemma 없이 시험하려면 `use_vlm:=false`를 지정합니다. 다른 서버 주소는 `vlm_url:=`로 지정합니다.
 
 ```bash
 bash run-real.sh python_site_packages:="$HOME/pyvenv/lib/python3.12/site-packages"
@@ -110,11 +112,12 @@ ros2 topic echo /perception/people
 | 하는 일 | 쓰는 코드 |
 | --- | --- |
 | 듣기 | `voice_vision_chat_whisper.py`의 Whisper (마이크·녹음 설정은 `robot_runtime.py` 그대로) |
-| 대사 | `robot_runtime.make_line` (PC의 Kanana, 기억·약·응급·날씨·시간 대답) |
+| 대사 | `robot_runtime.make_line` (PC의 Gemma, 기억·약·응급·날씨·시간 대답은 코드가 바로 함. Gemma가 끊기면 고정 문장) |
 | 말하기 | `robot_runtime.Speaker` (Typecast 은경) |
-| 관찰 | 카메라 대신 `/perception/people` 구독. Qwen은 `people_tracker`만 부릅니다 |
+| 관찰 | 카메라 대신 `/perception/people` 구독. 장면 판단은 `people_tracker`만 요청합니다 |
 | 먼저 말 걸기 | 기존 규칙 그대로 (사람 등장·웃음·얼굴 가림·표정 흐름, 간격 설정 포함) |
 
+- 대화 모델 주소는 `robot_runtime.py`의 `SLM_URL`(기본 Gemma 18081)이며 Orin에서 `MOBI_SLM_URL` 환경 변수로 바꿀 수 있습니다.
 - 기존 대화 앱(`AI/orin/robot-start.sh`)과 동시에 켜지 않습니다. 마이크와 스피커를 같이 쓰기 때문입니다.
 - `memory.db`, `chat_log.csv`는 `talk_runtime_dir`(`run-real.sh`에서 기본 `AI/orin`)에 그대로 씁니다.
 - 대화 노드를 켜면 낙상 안부는 대화 노드가 말하고(`fall_check_in` 꺼짐), 대답은 `care_emotion`이 판단합니다.
@@ -136,7 +139,7 @@ ros2 topic echo /interaction/heard
 
 ## 대시보드 (Orin 전용)
 
-기존 웹 대시보드(`dashboard_server.py`)를 대화 노드 안에서 켭니다. Orin 방화벽이 Wi-Fi에서 8090 직접 접속을 막으므로, PC에서 `AI/legacy/kanana/start-mobi-pc.cmd`가 여는 SSH 터널 주소 `http://127.0.0.1:18090/`으로 엽니다([AI/legacy/SETUP.md](../../../AI/legacy/SETUP.md) 참고). 관리자 PIN 설정 방법은 기존과 같습니다.
+기존 웹 대시보드(`dashboard_server.py`)를 대화 노드 안에서 켭니다. Orin 방화벽이 Wi-Fi에서 8090 직접 접속을 막으므로, PC에서 `AI/gemma/start-mobi-ros-pc.cmd`가 여는 SSH 터널 주소 `http://127.0.0.1:18090/`으로 엽니다([AI/legacy/SETUP.md](../../../AI/legacy/SETUP.md)의 방화벽 설명 참고). 시스템 상태의 `Gemma 서버 (장면·대화)`는 30초마다 Gemma `/health`를 확인합니다. 관리자 PIN 설정 방법은 기존과 같습니다.
 
 | 화면 | 어디서 받나 |
 | --- | --- |

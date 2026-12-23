@@ -83,7 +83,7 @@ class DashboardState:
             "conversation_enabled": True,
             "admin_available": bool(self.admin_pin or self.admin_pin_hash),
             "registration": {"active": False, "progress": 0, "total": 0, "message": ""},
-            "services": {"qwen": False, "kanana": False, "typecast": False},
+            "services": {"gemma": False, "typecast": False},
             "pose": {
                 "available": False,
                 "state": "DISABLED",

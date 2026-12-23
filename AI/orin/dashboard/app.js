@@ -60,7 +60,7 @@ async function refresh() {
     startVideoFrames();
   } catch (_) {
     text("micStatus", "대시보드 연결 끊김");
-    ["qwenDot", "kananaDot", "typecastDot", "micDot"].forEach(id => service(id, false));
+    ["gemmaDot", "typecastDot", "micDot"].forEach(id => service(id, false));
   } finally {
     refreshRunning = false;
   }
@@ -146,11 +146,10 @@ function render(data) {
   text("aiText", data.ai_text, "아직 생성된 답변이 없습니다.");
   text("fallStatus", data.fall_status, "");
   $("fallStatus").classList.toggle("hidden", !data.fall_status);
-  service("qwenDot", data.services.qwen);
-  service("kananaDot", data.services.kanana);
+  service("gemmaDot", data.services.gemma);
   service("typecastDot", data.services.typecast);
   service("micDot", data.mic_status !== "오류");
-  const allReady = data.services.qwen && data.services.kanana && data.services.typecast && data.mic_status !== "오류";
+  const allReady = data.services.gemma && data.services.typecast && data.mic_status !== "오류";
   text("overallStatus", allReady ? "모든 시스템 정상" : "일부 시스템 확인 필요");
   $("overallStatus").classList.toggle("warning", !allReady);
   $("conversationBtn").textContent = data.conversation_enabled ? "대화 일시정지" : "대화 재개";

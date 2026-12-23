@@ -27,11 +27,11 @@ from rclpy.action import ActionServer, CancelResponse, GoalResponse
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
+from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from sensor_msgs.msg import CameraInfo, Image
 from std_msgs.msg import String
 
-from care_interfaces.msg import Person, PersonArray
+from care_interfaces.msg import InteractionState, Person, PersonArray
 from care_interfaces.action import RegisterFace
 from care_perception.people_utils import (
     FER_EVERY_SEC, JUDGE_PROMPT, REGISTER_GAP_SEC, SCENE_ACTIONS, VOTE_FRAMES,
@@ -57,6 +57,10 @@ class PeopleTracker(Node):
         self.declare_parameter("vlm_timeout_s", 15.0)
         self.declare_parameter("vlm_gap_s", 0.5)          # 판단 사이 쉬는 시간
         self.declare_parameter("vlm_max_age_s", 20.0)     # 마지막 Gemma 판단이 이보다 오래되면 unknown/other
+        # Gemma 서버는 -np 1(요청 하나씩)이라 대화 노드가 대답을 만드는 동안(THINKING) 새 장면 판단을 보내지 않는다.
+        # 이미 보낸 판단 1회는 끝까지 기다린다. THINKING이 vlm_pause_max_s보다 길면(대화 노드 멈춤 등) 다시 판단한다.
+        self.declare_parameter("vlm_pause_on_talk", True)
+        self.declare_parameter("vlm_pause_max_s", 20.0)
 
         runtime = Path(self.get_parameter("runtime_dir").value).expanduser()
         site_packages = self.get_parameter("python_site_packages").value
@@ -113,6 +117,8 @@ class PeopleTracker(Node):
         self.last_vlm_error = float("-inf")
         self.last_face_error = float("-inf")
         self.last_summary = None
+        self.talk_state = InteractionState.IDLE
+        self.talk_state_at = 0.0
 
         self.publisher = self.create_publisher(PersonArray, "/perception/people", 10)
         self.face_display = self.create_publisher(String, "/perception/face_display", 1)
@@ -128,6 +134,10 @@ class PeopleTracker(Node):
         )
         self.sync = message_filters.ApproximateTimeSynchronizer([color, depth], queue_size=3, slop=0.035)
         self.sync.registerCallback(self.on_frames)
+        self.create_subscription(
+            InteractionState, "/interaction/state", self.on_interaction_state,
+            QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),   # 대화 노드 발행 QoS와 같게
+        )
         self.create_timer(1.0 / float(self.get_parameter("rate_hz").value), self.tick)
         vlm = "켜짐" if self.get_parameter("use_vlm").value else "꺼짐"
         self.get_logger().info(f"D435 영상 대기 중 · Gemma 장면 판단 {vlm} ({self.get_parameter('vlm_url').value})")
@@ -289,6 +299,16 @@ class PeopleTracker(Node):
             self.registration = None
             registration["done"].set()
 
+    def on_interaction_state(self, message):
+        self.talk_state = message.state
+        self.talk_state_at = time.monotonic()
+
+    def talk_busy(self, now):
+        """대화 노드가 대답을 만드는 중이면 True (그동안 새 장면 판단을 보내지 않음)."""
+        return (self.get_parameter("vlm_pause_on_talk").value
+                and self.talk_state == InteractionState.THINKING
+                and now - self.talk_state_at < float(self.get_parameter("vlm_pause_max_s").value))
+
     # ---------- 동작 판단 (Gemma, 작업 스레드) ----------
     def judge(self, jpeg):
         content = [
@@ -324,7 +344,7 @@ class PeopleTracker(Node):
             self.face_future = self.face_pool.submit(self.analyze_face, color, depth, info)
             self.face_future.header = color.header
         if (self.get_parameter("use_vlm").value and self.vlm_future is None
-                and self.latest is not None and now >= self.next_vlm_at):
+                and self.latest is not None and now >= self.next_vlm_at and not self.talk_busy(now)):
             self.vlm_future = self.vlm_pool.submit(self.judge, self.latest[2])
             people = self.latest[1]
             self.vlm_future.scene_person_id = (

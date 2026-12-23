@@ -1,0 +1,10 @@
+menu "Mobi face"
+
+    config MOBI_TEST_PATTERN
+        bool "Show LCD test patterns instead of the face"
+        default n
+        help
+            Cycle through color bars, data lines, gradient and border
+            to check the LCD wiring and timing.
+
+endmenu

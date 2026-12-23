@@ -35,12 +35,12 @@ AI/
 │   └── qwen/                 # Orin Qwen 비전 서버
 ├── pc/                       # Whisper STT 서버
 ├── orin/                     # 기존 Orin 앱과 대시보드 보존
-├── reports/                  # 전환 계획·학습 이력·성능 비교
+├── reports/                  # 전환 기록·학습 이력·성능 비교
 └── README.md                 # 구성과 실행 순서
 ```
 
 ## 관련 문서
 
-[모델 전환 계획](reports/model-migration.md) · [학습 이력](reports/gemma-training.md) · [비교 결과](reports/gemma-benchmark.md) · [월드모델 연동 규격](../rl_training/MODEL_SPEC.md)
+[모델 전환 기록](reports/model-migration.md) · [학습 이력](reports/gemma-training.md) · [비교 결과](reports/gemma-benchmark.md) · [월드모델 연동 규격](../rl_training/MODEL_SPEC.md)
 
 기존 운영 환경의 [Kanana·Qwen 연결 안내](legacy/SETUP.md)와 [Orin 문서](orin/README.md)는 유지보수용입니다. Gemma 실행에는 해당 서버를 시작할 필요가 없습니다.

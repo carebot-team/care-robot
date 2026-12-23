@@ -88,6 +88,26 @@ class Probe(unittest.TestCase):
             with self.subTest(name), fake_llama(routes, status) as port:
                 self.assertEqual(server.probe(port), expected.get(name, "other"))
 
+    def test_not_http(self):
+        """Port held by a program that does not speak HTTP → other, not a crash (exit 1)."""
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            sock.listen()
+            port = sock.getsockname()[1]
+
+            def answer():
+                conn, _ = sock.accept()
+                with conn:
+                    conn.recv(1024)
+                    conn.sendall(b"hello\r\n")
+
+            threading.Thread(target=answer, daemon=True).start()
+            self.assertEqual(server.probe(port), "other")
+
+    def test_health_not_object(self):
+        with fake_llama({"/health": ["ok"]}) as port:
+            self.assertEqual(server.probe(port), "other")
+
     def test_free(self):
         self.assertEqual(server.probe(free_port()), "free")
 

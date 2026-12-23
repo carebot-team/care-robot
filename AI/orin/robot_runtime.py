@@ -81,6 +81,9 @@ SLM_EMERGENCY_GUIDANCE = (
 )
 SLM_TEMPERATURE = 0.0        # Gemma 평가(AI/gemma)와 같은 값. 반복이면 slm_line이 0.7로 한 번 더 생성
 SLM_MAX_TOKENS = 120         # AI/gemma/inference/stream.py와 같음 (짧게 끝나면 그 전에 멈춤)
+SLM_PROMPT_CHARS = 1500      # 시스템+대화 기록+이번 줄 글자 수 한도. 넘으면 오래된 대화부터 뺌
+                             # (한글 1자 ≈ 1토큰 이하로 잡아 출력 120토큰까지 Gemma 서버 -c 2048 안에 들게)
+OPENER_ASK = "(어르신은 아직 말하지 않았어. 먼저 한 마디 건네.)"
 MAX_SENTENCES = 2            # 대사는 최대 몇 문장까지
 MAX_REPLY_CHARS = 70         # 두 문장 합이 이보다 길면 첫 문장만 씀
 SHOW_RAW = False             # True면 sLM 원문([정리 전])과 [반복 감지]를 화면에 표시 (디버그용)
@@ -527,6 +530,10 @@ def slm_chat(messages, max_tokens=SLM_MAX_TOKENS, temperature=None):
     try:
         with urllib.request.urlopen(req, timeout=SLM_TIMEOUT) as r:
             text = json.load(r)["choices"][0]["message"]["content"]
+    except urllib.error.HTTPError as e:   # 서버는 응답함 (컨텍스트 초과 400 등) → 이번만 고정 문장
+        if e.code == 503:                  # 모델 로딩 중이면 잠시 쉬었다가 다시 시도
+            _slm_down_until = time.time() + SLM_RETRY_SEC
+        raise
     except (urllib.error.URLError, TimeoutError, OSError):   # PC 꺼짐·와이파이 끊김·응답 늦음
         _slm_down_until = time.time() + SLM_RETRY_SEC
         raise
@@ -1576,6 +1583,22 @@ def robot_emotion_hint(st):
             "이 정보는 말투에만 반영하고 존댓말을 유지해.")
 
 
+def fit_history(fixed_chars, history):
+    """대화 기록을 Gemma 형식(user/assistant 번갈아)으로 맞추고 글자 수 한도 안으로 줄임.
+    먼저 말 건 대사처럼 앞에 사람 말이 없는 assistant 앞에는 그때 쓴 지시문을 user로 넣음.
+    한도를 넘으면 가장 오래된 문답부터 뺌 (이번 질문은 항상 남김)."""
+    pairs = []
+    for m in history:
+        if m["role"] == "user" or not pairs or pairs[-1][1] is not None:
+            pairs.append([m if m["role"] == "user" else {"role": "user", "content": OPENER_ASK}, None])
+        if m["role"] == "assistant":
+            pairs[-1][1] = m
+    pairs = [p for p in pairs if p[1] is not None]   # 대답 없이 끝난 user는 버림 (이번 질문과 겹치지 않게)
+    while pairs and fixed_chars + sum(len(u["content"]) + len(a["content"]) for u, a in pairs) > SLM_PROMPT_CHARS:
+        pairs.pop(0)
+    return [m for pair in pairs for m in pair]
+
+
 def slm_line(kind, st, user_text, history, fallback):
     """sLM으로 한국어 대사 만들기 (사진 없이 VLM의 판단 결과만 사용)"""
     user_id = current_user_id(st)
@@ -1599,7 +1622,6 @@ def slm_line(kind, st, user_text, history, fallback):
         if direct:
             return direct
     messages = [{"role": "system", "content": SLM_SYSTEM + SLM_EMERGENCY_GUIDANCE}]
-    messages += history
     lines = [situation_line()] if USE_SITUATION else []
     # 대답할 때는 평온·행동 없음이면 관찰을 빼서 "편안하신가요?" 반복을 줄임 (먼저 말 걸 때는 항상 넣음)
     calm = st is None or (st["present"] and st["emotion"] in ("neutral", "unknown")
@@ -1621,7 +1643,7 @@ def slm_line(kind, st, user_text, history, fallback):
     if mem:
         lines.append(mem)                  # 예: [기억] 아드님 이름: 민수 / 오늘 약 먹었다고 하심: 오전 9시 10분
     if kind == "opener":
-        lines.append("(어르신은 아직 말하지 않았어. 먼저 한 마디 건네.)")
+        lines.append(OPENER_ASK)
     else:
         lines.append(f"[어르신의 말] {user_text}")
         lines += [f"[참고] {h}" for h in hints_for(user_text)]
@@ -1631,7 +1653,9 @@ def slm_line(kind, st, user_text, history, fallback):
     robot_hint = robot_emotion_hint(st)
     if robot_hint:
         lines.append(robot_hint)
-    messages.append({"role": "user", "content": "\n".join(lines)})
+    current = "\n".join(lines)
+    messages += fit_history(len(messages[0]["content"]) + len(current), history)
+    messages.append({"role": "user", "content": current})
     # 날씨를 말해도 되는 경우: 실제 날씨 값을 넣어 줬을 때, 또는 사람이 직접 날씨를 말했을 때 ("오늘 춥다")
     real_weather = any("날씨:" in l for l in lines) or (bool(lines) and lines[0].startswith("[지금 상황]")
                                                         and lines[0].count(",") >= 1)

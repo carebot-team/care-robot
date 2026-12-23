@@ -59,7 +59,8 @@ def generate_launch_description():
         DeclareLaunchArgument("info_topic", default_value="/camera/camera/color/camera_info"),
         DeclareLaunchArgument("people", default_value="true"),
         DeclareLaunchArgument("use_vlm", default_value="true"),
-        DeclareLaunchArgument("vlm_url", default_value="http://127.0.0.1:8080/v1/chat/completions"),
+        # 장면 판단: PC의 Gemma 4 E4B (start-mobi-ros-pc.cmd가 Orin 18081 → PC 8081로 터널)
+        DeclareLaunchArgument("vlm_url", default_value="http://127.0.0.1:18081/v1/chat/completions"),
         DeclareLaunchArgument("conversation", default_value="true"),
         DeclareLaunchArgument("talk_runtime_dir", default_value=str(home / "brain")),
         DeclareLaunchArgument("whisper_model", default_value="small"),

@@ -1,11 +1,12 @@
 """D435 영상 → 등록 얼굴·표정·위치·동작 → /perception/people (팀 토픽 약속 v1).
 
 - 얼굴 신원: ~/brain/face_identity.py (YuNet + SFace)
-- 표정: Qwen 표정 5회 다수결이 주 판단, ~/brain/face_emotion.py(HSEmotion)의 평소 대비 상태로 확인
-       (둘이 맞지 않거나 Qwen이 판단 못 하면 unknown) — 기존 대화 코드와 같은 규칙
+- 표정: Gemma 표정 5회 다수결이 주 판단, ~/brain/face_emotion.py(HSEmotion)의 평소 대비 상태로 확인
+       (둘이 맞지 않거나 Gemma가 판단 못 하면 unknown) — 기존 대화 코드와 같은 규칙
 - 위치: 얼굴 중심의 정렬된 Depth → 카메라 광학 좌표 (m)
-- 동작: Qwen 동작, 사람이 보인 최근 3회 다수결
-  Qwen은 이 노드만 부른다. 대화 쪽은 이 토픽을 구독해서 쓴다.
+- 동작: Gemma 동작, 사람이 보인 최근 3회 다수결
+  장면 판단은 PC의 Gemma 4 E4B(llama-server, SSH 터널 18081)에 이 노드만 요청한다.
+  대화 쪽은 이 토픽을 구독해서 쓴다.
 """
 
 import base64
@@ -52,10 +53,10 @@ class PeopleTracker(Node):
         self.declare_parameter("rate_hz", 5.0)            # 팀 약속: 계속, 5Hz
         self.declare_parameter("max_age_s", 1.0)          # 이보다 오래된 얼굴 분석은 보내지 않음 (카메라 멈춤 표시)
         self.declare_parameter("use_vlm", True)
-        self.declare_parameter("vlm_url", "http://127.0.0.1:8080/v1/chat/completions")
+        self.declare_parameter("vlm_url", "http://127.0.0.1:18081/v1/chat/completions")   # PC Gemma (SSH 터널)
         self.declare_parameter("vlm_timeout_s", 15.0)
         self.declare_parameter("vlm_gap_s", 0.5)          # 판단 사이 쉬는 시간
-        self.declare_parameter("vlm_max_age_s", 20.0)     # 마지막 Qwen 판단이 이보다 오래되면 unknown/other
+        self.declare_parameter("vlm_max_age_s", 20.0)     # 마지막 Gemma 판단이 이보다 오래되면 unknown/other
 
         runtime = Path(self.get_parameter("runtime_dir").value).expanduser()
         site_packages = self.get_parameter("python_site_packages").value
@@ -129,7 +130,7 @@ class PeopleTracker(Node):
         self.sync.registerCallback(self.on_frames)
         self.create_timer(1.0 / float(self.get_parameter("rate_hz").value), self.tick)
         vlm = "켜짐" if self.get_parameter("use_vlm").value else "꺼짐"
-        self.get_logger().info(f"D435 영상 대기 중 · Qwen 동작 판단 {vlm}")
+        self.get_logger().info(f"D435 영상 대기 중 · Gemma 장면 판단 {vlm} ({self.get_parameter('vlm_url').value})")
 
     # ---------- 입력 ----------
     def on_info(self, info):
@@ -288,14 +289,15 @@ class PeopleTracker(Node):
             self.registration = None
             registration["done"].set()
 
-    # ---------- 동작 판단 (Qwen, 작업 스레드) ----------
+    # ---------- 동작 판단 (Gemma, 작업 스레드) ----------
     def judge(self, jpeg):
         content = [
             {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + base64.b64encode(jpeg).decode()}},
             {"type": "text", "text": JUDGE_PROMPT},
         ]
         body = {"messages": [{"role": "user", "content": content}], "max_tokens": 120,
-                "temperature": 0.2, "response_format": {"type": "json_object"}}
+                "temperature": 0.2, "response_format": {"type": "json_object"},
+                "chat_template_kwargs": {"enable_thinking": False}}   # Gemma 생각 단계 끔 (JSON만 바로)
         request = urllib.request.Request(
             self.get_parameter("vlm_url").value, data=json.dumps(body).encode(),
             headers={"Content-Type": "application/json"},
@@ -304,7 +306,7 @@ class PeopleTracker(Node):
             return parse_judge(json.load(reply)["choices"][0]["message"]["content"])
 
     def current_stable(self, now):
-        """Qwen 판단 다수결. 꺼져 있거나 오래됐으면 None (판단 불가)."""
+        """Gemma 판단 다수결. 꺼져 있거나 오래됐으면 None (판단 불가)."""
         if not self.get_parameter("use_vlm").value:
             return None
         if now - self.last_judgment_at > float(self.get_parameter("vlm_max_age_s").value):
@@ -357,9 +359,9 @@ class PeopleTracker(Node):
         self.next_vlm_at = now + float(self.get_parameter("vlm_gap_s").value)
         try:
             result = future.result()
-        except Exception as error:  # Qwen 꺼짐·시간 초과: action만 other로, 나머지는 계속
+        except Exception as error:  # Gemma 꺼짐·터널 끊김·시간 초과: action만 other로, 나머지는 계속
             if now - self.last_vlm_error >= 30:
-                self.get_logger().warning(f"Qwen 동작 판단 실패 · action=other로 보냄 · {error}")
+                self.get_logger().warning(f"Gemma 장면 판단 실패 · action=other로 보냄 · {error}")
                 self.last_vlm_error = now
             self.next_vlm_at = now + 5.0
             return
@@ -375,8 +377,8 @@ class PeopleTracker(Node):
         stable = self.current_stable(now)
         emotion, action = final_emotion_action(stable, self.baseline.state)
         if not people and stable is not None and stable["present"]:
-            # 얼굴은 안 보이지만 Qwen은 사람을 봄 (예: 손으로 얼굴 가림) → 신원·표정·위치는 모름으로 보냄
-            # 표정 모델은 "얼굴 안 보임" → 기존 규칙대로 Qwen의 슬픔·화남은 unknown, 나머지는 Qwen 판단
+            # 얼굴은 안 보이지만 Gemma는 사람을 봄 (예: 손으로 얼굴 가림) → 신원·표정·위치는 모름으로 보냄
+            # 표정 모델은 "얼굴 안 보임" → 기존 규칙대로 Gemma의 슬픔·화남은 unknown, 나머지는 Gemma 판단
             # 신원은 기존 앱처럼 확정 ID가 아직 살아 있으면(얼굴 없음 5회 전) 그대로 쓴다
             person_id, confidence = Person.UNKNOWN_ID, 0.0
             voted = self.votes.stable if self.identity.profile_count else None

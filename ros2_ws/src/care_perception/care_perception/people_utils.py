@@ -1,9 +1,10 @@
 """ROS 없이 시험할 수 있는 /perception/people 계산 함수 모음.
 
 판단 규칙은 voice_vision_chat_moonshine.py(11/18~11/19 결정)와 같다.
-- face_emotion: Qwen 표정 5회 다수결이 주 판단. 표정 모델(HSEmotion)은 평소 대비 상태로 확인만 한다.
-- Qwen이 판단하지 못하면 unknown (12/02 결정: 표정 모델 혼자서는 단정하지 않음)
-- action: Qwen 동작, 사람이 보인 최근 3회 다수결
+- face_emotion: 장면 판단 모델(Gemma 4 E4B, 예전 Qwen) 표정 5회 다수결이 주 판단.
+  표정 모델(HSEmotion)은 평소 대비 상태로 확인만 한다.
+- 장면 판단 모델이 판단하지 못하면 unknown (12/02 결정: 표정 모델 혼자서는 단정하지 않음)
+- action: 장면 판단 모델의 동작, 사람이 보인 최근 3회 다수결
 """
 
 from collections import Counter, deque
@@ -22,7 +23,7 @@ FER_AVG_SEC = 10         # 지금 값 = 최근 10초 평균
 FER_UP = 0.25            # 평소보다 이만큼 높으면 "밝아짐"
 FER_DOWN = -0.15         # 평소보다 이만큼 낮은 상태가
 FER_DOWN_HOLD = 20       #   이 시간(초) 넘게 이어지면 "가라앉음"
-FER_STRICT = True        # 표정 모델이 판단 못 할 때도 Qwen 혼자 본 슬픔·화남을 안 믿음
+FER_STRICT = True        # 표정 모델이 판단 못 할 때도 Gemma 혼자 본 슬픔·화남을 안 믿음
 FACE_ID_VOTE_FRAMES = 7  # 얼굴 ID는 최근 7회 결과를 모아서 판단
 FACE_ID_MIN_VOTES = 5    # 같은 ID가 5표 이상일 때만 최종 확정
 FACE_ID_NO_FACE_CLEAR = 5  # 얼굴 없음이 5회 연속이면 확정 ID 해제
@@ -91,7 +92,7 @@ def deproject(u, v, depth_m, fx, fy, cx, cy):
 
 
 def parse_judge(text):
-    """Qwen JSON에서 사람 수, 표정, 동작 및 장면 설명을 읽는다."""
+    """장면 판단 JSON에서 사람 수, 표정, 동작 및 장면 설명을 읽는다."""
     try:
         data = json.loads(text)
     except (TypeError, json.JSONDecodeError):
@@ -119,7 +120,7 @@ def parse_judge(text):
 
 
 def stable_state(recent):
-    """최근 Qwen 판단(최대 VOTE_FRAMES개) → 항목별 다수결. 기존 StateTracker.stable()과 같음.
+    """최근 장면 판단(최대 VOTE_FRAMES개) → 항목별 다수결. 기존 StateTracker.stable()과 같음.
 
     반환: None(아직 확실하지 않음) 또는 {"present", "emotion", "action"}
     """
@@ -187,7 +188,7 @@ class FaceBaseline:
 
 
 def vlm_dark_doubtful(emotion, face_state):
-    """Qwen은 슬픔·화남이라는데 표정 모델은 평소·밝아짐이면 True. 기존 vlm_dark_doubtful()과 같음."""
+    """Gemma는 슬픔·화남이라는데 표정 모델은 평소·밝아짐이면 True. 기존 vlm_dark_doubtful()과 같음."""
     if emotion not in ("sad", "angry"):
         return False
     if face_state == "가라앉음":
@@ -200,8 +201,8 @@ def vlm_dark_doubtful(emotion, face_state):
 def final_emotion_action(stable, face_state):
     """Person.face_emotion, Person.action에 넣을 값.
 
-    Qwen이 판단하지 못했거나(stable None·사람 없음 판단) → unknown / other
-    Qwen 슬픔·화남을 표정 모델이 뒷받침하지 않으면 → unknown
+    Gemma가 판단하지 못했거나(stable None·사람 없음 판단) → unknown / other
+    Gemma의 슬픔·화남을 표정 모델이 뒷받침하지 않으면 → unknown
     """
     if stable is None or not stable["present"]:
         return "unknown", "other"

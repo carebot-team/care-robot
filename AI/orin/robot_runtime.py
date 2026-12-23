@@ -1599,6 +1599,20 @@ def fit_history(fixed_chars, history):
     return [m for pair in pairs for m in pair]
 
 
+def slm_chat_fit(messages, temperature):
+    """slm_chat과 같되, 서버가 400(문맥 2048토큰 초과 등)으로 거절하면 대화 기록을 빼고 한 번만 다시 요청.
+    글자 수 한도(SLM_PROMPT_CHARS)는 토큰 수의 어림값이라 드물게 넘을 수 있어서 둠.
+    messages에서 기록을 직접 지우므로 같은 대답의 두 번째 생성(반복 감지)도 기록 없이 보냄."""
+    try:
+        return slm_chat(messages, temperature=temperature)
+    except urllib.error.HTTPError as e:
+        if e.code != 400 or len(messages) <= 2:
+            raise
+        print(f"  [sLM] 요청 거절(400) → 대화 기록 {len(messages) - 2}개 빼고 다시")
+        del messages[1:-1]
+        return slm_chat(messages, temperature=temperature)
+
+
 def slm_line(kind, st, user_text, history, fallback):
     """sLM으로 한국어 대사 만들기 (사진 없이 VLM의 판단 결과만 사용)"""
     user_id = current_user_id(st)
@@ -1665,7 +1679,7 @@ def slm_line(kind, st, user_text, history, fallback):
     line = ""
     for temp in (None, 0.7):                # 반복이면 한 번 더 (조금 더 다양하게)
         try:
-            raw = slm_chat(messages, temperature=temp).strip()
+            raw = slm_chat_fit(messages, temp).strip()
         except Exception as e:              # 서버 오류여도 대화는 계속
             print(f"  [sLM 오류] {e}")
             return fallback_for(kind, user_text, fallback)

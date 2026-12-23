@@ -60,27 +60,56 @@ goto :gemma_wait
 :gemma_ready
 echo Gemma is ready on port 8081.
 
-call :server_open 8082 Whisper
-if errorlevel 1 (
-    if not exist "%MOBI_STT_PYTHON%" (
-        echo Whisper Python not found: "%MOBI_STT_PYTHON%"
-        goto :fail_pop
-    )
-    if not exist "%MOBI_STT_SERVER%" (
-        echo Whisper server script not found: "%MOBI_STT_SERVER%"
-        goto :fail_pop
-    )
-    start "Mobi Whisper STT" "%ComSpec%" /d /k ""%MOBI_STT_PYTHON%" "%MOBI_STT_SERVER%""
+rem Whisper는 포트를 먼저 열고 모델을 읽은 뒤에 /health에 답한다. 포트만 열린 상태는 준비로 보지 않는다
+call :health 8082
+if not errorlevel 1 goto :whisper_ready
+call :port_listening 8082
+if not errorlevel 1 (
+    echo Port 8082 is open but Whisper does not answer /health yet. Waiting for it...
+    goto :whisper_wait_start
 )
+if not exist "%MOBI_STT_PYTHON%" (
+    echo Whisper Python not found: "%MOBI_STT_PYTHON%"
+    goto :fail_pop
+)
+if not exist "%MOBI_STT_SERVER%" (
+    echo Whisper server script not found: "%MOBI_STT_SERVER%"
+    goto :fail_pop
+)
+start "Mobi Whisper STT" "%ComSpec%" /d /k ""%MOBI_STT_PYTHON%" "%MOBI_STT_SERVER%""
+echo Starting Whisper on 127.0.0.1:8082. Model loading can take a minute.
+:whisper_wait_start
+set /a tries=0
+:whisper_wait
+ping -n 3 127.0.0.1 >nul
+call :health 8082
+if not errorlevel 1 goto :whisper_ready
+set /a tries+=1
+if %tries% geq 60 (
+    echo Whisper did not answer /health within about 2 minutes. Check the "Mobi Whisper STT" window.
+    goto :fail_pop
+)
+goto :whisper_wait
+
+:whisper_ready
+echo Whisper is ready on port 8082.
 
 call :port_listening 18090
-if not errorlevel 1 (
-    echo Port 18090 is already open. If your Mobi tunnel is running, keep using it.
-    echo Dashboard: http://127.0.0.1:18090
-    popd
-    pause
-    exit /b 0
+if errorlevel 1 goto :tunnel_start
+rem 18090이 열려 있어도 예전 터널이 끊겼거나 다른 프로그램일 수 있어 Orin에서 18081, 18083까지 실제로 확인한다
+echo Port 18090 is already open. Checking from the Orin that Gemma and Whisper are reachable...
+call :orin_reach
+if errorlevel 1 (
+    echo The Orin cannot reach Gemma ^(18081^) or Whisper ^(18083^) through the open tunnel.
+    echo Close the old tunnel window or the program using port 18090, then run this file again.
+    goto :fail_pop
 )
+echo The existing tunnel works. Dashboard: http://127.0.0.1:18090
+popd
+pause
+exit /b 0
+
+:tunnel_start
 
 echo Connecting to Orin "%MOBI_SSH%"...
 echo Keep this window open. Dashboard: http://127.0.0.1:18090
@@ -101,16 +130,14 @@ exit /b 0
 powershell.exe -NoProfile -Command "if (Get-CimInstance Win32_Process | Where-Object { $_.Name -like 'python*' -and $_.CommandLine -match 'gemma\.inference\.serve' -and $_.CommandLine -notmatch '--probe' }) { exit 0 }; exit 1"
 exit /b %errorlevel%
 
-:server_open
+:health
 curl.exe -fsS --max-time 2 "http://127.0.0.1:%~1/health" >nul 2>&1
-if not errorlevel 1 (
-    echo %~2 is ready on port %~1.
-    exit /b 0
-)
-call :port_listening %~1
-if errorlevel 1 exit /b 1
-echo Port %~1 is already listening. Check the existing %~2 server window.
-exit /b 0
+exit /b %errorlevel%
+
+:orin_reach
+rem Orin의 python3로 터널 너머 /health를 요청한다 (Orin에 curl이 없어도 되게). 프록시는 쓰지 않는다
+ssh.exe -o ConnectTimeout=5 "%MOBI_SSH%" "python3 -c 'import urllib.request as u; o = u.build_opener(u.ProxyHandler({})); [o.open(f\"http://127.0.0.1:{p}/health\", timeout=3) for p in (18081, 18083)]'"
+exit /b %errorlevel%
 
 :port_listening
 powershell.exe -NoProfile -Command "if (Get-NetTCPConnection -State Listen -LocalPort %~1 -ErrorAction SilentlyContinue) { exit 0 }; exit 1"

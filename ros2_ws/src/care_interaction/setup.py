@@ -14,7 +14,7 @@ setup(
     zip_safe=True,
     maintainer="dev-gabin",
     maintainer_email="tgb5808@gmail.com",
-    description="Mobi conversation (Whisper, Kanana, Typecast) and fall check-in",
+    description="Mobi conversation (Whisper, Gemma, Typecast) and fall check-in",
     license="MIT",
     entry_points={"console_scripts": [
         "fall_check_in = care_interaction.fall_check_in:main",

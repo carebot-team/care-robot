@@ -59,16 +59,16 @@ TTS_VOICE = "F1"             # supertonic 목소리: F1~F5, M1~M5 (들어 보고
 TTS_SPEED = 0.95             # 말 속도 0.7~2.0 (기본 1.05, 어르신용으로 조금 느리게)
 PLAY_CMD = ["pw-play"]       # 소리 재생 명령 (블루투스 헤드셋: pw-play 또는 paplay / 유선: aplay)
 
-VLM_MODEL = "qwen3-vl-4b (llama-server)"   # 화면 표시용 이름
-VLM_URL = "http://127.0.0.1:8080/v1/chat/completions"   # llama-server 주소 (미리 켜 둬야 함)
-SLM_URL = "http://127.0.0.1:18081/v1/chat/completions"  # 대화 모델: 센터 PC (Kanana-1.5-8B 학습본)
-# SLM_URL = "http://127.0.0.1:8081/v1/chat/completions"  # (예전) Orin 안의 Kanana 1.3B
+VLM_MODEL = "Gemma 4 E4B IT Q4_K_M + Q LoRA (PC llama-server)"   # 화면 표시용 이름
+# 장면 판단(VLM)과 대화(SLM) 모두 PC의 Gemma 서버 하나를 씀.
+# AI/gemma/start-mobi-ros-pc.cmd가 PC 127.0.0.1:8081에 Gemma를 켜고 Orin 18081 → PC 8081로 SSH 터널을 엶.
+# 다른 서버를 쓰려면 MOBI_VLM_URL / MOBI_SLM_URL 환경 변수로 주소를 바꿈.
+GEMMA_URL = "http://127.0.0.1:18081/v1/chat/completions"
+VLM_URL = os.environ.get("MOBI_VLM_URL") or GEMMA_URL
+SLM_URL = os.environ.get("MOBI_SLM_URL") or GEMMA_URL
 SLM_TIMEOUT = 8              # 대화 모델이 이 시간(초) 안에 대답 못 하면 고정 문장으로 (PC·와이파이 끊김 대비)
 SLM_RETRY_SEC = 30           # 한 번 연결이 실패하면 이 시간(초) 동안은 기다리지 않고 바로 고정 문장 (그 뒤 다시 시도)
-REPLY_MODE = "slm"           # "slm"(sLM이 한국어 대사) | "vlm"(VLM이 대사, 예전 방식) | "template"(정해진 문장)
-SLM_FINETUNED = True         # True: 파인튜닝 모델 — LoRA 버전은 start-kanana.cmd 기준. 짧은 시스템 프롬프트, 예시·줄바꿈 멈춤 없음
-                             # False: 1.3B 원본 — 긴 규칙 + 예시 4개 + 첫 줄바꿈에서 멈춤
-SLM_SYSTEM_FT = "너는 어르신 곁에서 지내는 다정한 돌봄 로봇 'AI'야. 존댓말로 1~2문장만 짧게 말해."   # 학습 때와 같게
+REPLY_MODE = "slm"           # "slm"(대화 모델이 한국어 대사, 사진 없이) | "vlm"(VLM이 사진 보고 대사, 예전 방식) | "template"(정해진 문장)
 SLM_EMERGENCY_GUIDANCE = (
     "\n\n[응급 응답 우선 규칙]\n"
     "사용자나 주변 사람에게 지금 벌어진 일인지, 즉시 도움이 필요한지를 문맥으로 판단하세요.\n"
@@ -79,7 +79,8 @@ SLM_EMERGENCY_GUIDANCE = (
     "과거의 일이 끝났고 지금 위험이 없다는 문맥이면 119 연락을 권하지 마세요.\n"
     "의료 진단을 단정하거나, 실제로 하지 않은 신고나 연락을 했다고 말하지 마세요."
 )
-SLM_TEMPERATURE = 0.3
+SLM_TEMPERATURE = 0.0        # Gemma 평가(AI/gemma)와 같은 값. 반복이면 slm_line이 0.7로 한 번 더 생성
+SLM_MAX_TOKENS = 120         # AI/gemma/inference/stream.py와 같음 (짧게 끝나면 그 전에 멈춤)
 MAX_SENTENCES = 2            # 대사는 최대 몇 문장까지
 MAX_REPLY_CHARS = 70         # 두 문장 합이 이보다 길면 첫 문장만 씀
 SHOW_RAW = False             # True면 sLM 원문([정리 전])과 [반복 감지]를 화면에 표시 (디버그용)
@@ -146,7 +147,7 @@ PERSONA = (
     "- 의학적 판단이나 진단은 하지 마."
 )
 
-# ----- sLM 모드용 (slm_test_v3에서 검증한 프롬프트) -----
+# ----- sLM 모드용 (slm_test_v3에서 검증한 프롬프트, Gemma는 예시 없이 규칙만 사용) -----
 # VLM은 영어 코드로 판단 → 여기서 한국어 힌트로 바꿔 sLM에 전달
 EMO_KO = {
     "happy": "기뻐 보임", "sad": "슬퍼 보임", "angry": "화나 보임",
@@ -189,19 +190,6 @@ SLM_SYSTEM = (
     "- 앞에서 한 말이나 질문을 반복하지 마.\n"
     "- [참고]가 있으면 반드시 그대로 지켜."
 )
-FEW_SHOT = [
-    ("[어르신의 말] 안녕",
-     "안녕하세요! 오늘 하루는 어떻게 보내고 계세요?"),
-    ("[보이는 모습] 슬퍼 보임, 고개를 숙이고 있음\n[어르신의 말] 요즘 잠을 잘 못 자",
-     "잠을 잘 못 주무셔서 많이 피곤하시겠어요. 요즘 마음 쓰이는 일이 있으세요?"),
-    ("[보이는 모습] 기뻐 보임, 웃고 있음\n(어르신은 아직 말하지 않았어. 먼저 한 마디 건네.)",
-     "오늘 표정이 정말 밝으세요! 좋은 일 있으셨어요?"),
-    ("[보이는 모습] 평온해 보임\n[어르신의 말] 넌 누구야?\n[참고] 네 이름은 AI야. '저는 돌봄 로봇 AI예요'처럼 말해.",
-     "저는 어르신 곁에 있는 돌봄 로봇 AI예요. 편하게 말 걸어 주세요."),
-    ("[어르신의 말] 오늘 뭐 하면 좋을지 추천해 줘",
-     "잠깐 바람 쐬러 가볍게 산책 어떠세요? 아니면 좋아하시는 노래를 같이 들어도 좋아요."),
-]
-REPEAT_PENALTY = 1.15        # sLM 같은 말 반복 억제 (llama-server 옵션)
 SIMILAR_RATIO = 0.8          # 최근 AI 대사와 이 이상 비슷하면 반복으로 보고 다시 생성
 EMOJI = re.compile("[\U0001F000-\U0001FAFF☀-➿️‍]")
 
@@ -509,7 +497,8 @@ def vlm_chat(messages, json_mode=False, max_tokens=150):
             conv.append({"role": m["role"], "content": parts})
         else:
             conv.append({"role": m["role"], "content": m["content"]})
-    body = {"messages": conv, "max_tokens": max_tokens, "temperature": 0.2}
+    body = {"messages": conv, "max_tokens": max_tokens, "temperature": 0.2,
+            "chat_template_kwargs": {"enable_thinking": False}}   # Gemma 생각 단계 끔
     if json_mode:
         body["response_format"] = {"type": "json_object"}
     req = urllib.request.Request(VLM_URL, data=json.dumps(body).encode(),
@@ -522,19 +511,17 @@ def vlm_chat(messages, json_mode=False, max_tokens=150):
 _slm_down_until = 0.0        # 이 시각 전까지는 대화 모델에 요청하지 않음 (연결 실패 직후)
 
 
-def slm_chat(messages, max_tokens=80, temperature=None):
+def slm_chat(messages, max_tokens=SLM_MAX_TOKENS, temperature=None):
     """messages: [{"role", "content"}] → 대답 글자
     연결이 한 번 실패하면 SLM_RETRY_SEC초 동안은 바로 예외를 냄 → 부르는 쪽이 고정 문장으로 즉시 대답 (8초 기다림 방지)"""
     global _slm_down_until
     if time.time() < _slm_down_until:
         raise ConnectionError(f"대화 모델 연결 안 됨 → {int(_slm_down_until - time.time())}초 뒤 다시 시도")
+    # 대답 끝은 서버의 Gemma 채팅 템플릿이 처리하므로 stop은 넣지 않음.
+    # 둘째 줄에 보호자 안내 등이 올 수 있어서 줄바꿈에서 멈추지 않고 clean_reply가 문장 구분으로 처리
     body = {"messages": messages, "max_tokens": max_tokens,
             "temperature": SLM_TEMPERATURE if temperature is None else temperature,
-            "repeat_penalty": REPEAT_PENALTY,
-            "stop": ["<|eot_id|>"]}           # 8B(Llama 형식)의 대답 끝 신호에서 멈춤 (1.3B에는 영향 없음)
-    if not SLM_FINETUNED:
-        body["stop"] += ["\n"]               # 원본: 첫 줄바꿈에서 멈춤 (뒤에 붙는 (참고...)·- 끝 - 차단)
-    # 파인튜닝 모델: 둘째 줄에 보호자 안내 등이 올 수 있어서 멈추지 않고 clean_reply가 줄바꿈을 문장 구분으로 처리
+            "chat_template_kwargs": {"enable_thinking": False}}   # Gemma 생각 단계 끔 (대답만 바로)
     req = urllib.request.Request(SLM_URL, data=json.dumps(body).encode(),
                                  headers={"Content-Type": "application/json"})
     try:
@@ -1145,7 +1132,7 @@ _last_weather_t = 0.0
 
 
 def weather_answer(text):
-    """바로 앞에 날씨를 물었으면 "내일은?" 같은 짧은 말도 날씨 질문으로 보고 코드가 대답 (8B가 지어내지 않게)"""
+    """바로 앞에 날씨를 물었으면 "내일은?" 같은 짧은 말도 날씨 질문으로 보고 코드가 대답 (대화 모델이 지어내지 않게)"""
     global _last_weather_t
     if (text and USE_WEATHER and time.time() - _last_weather_t < WEATHER_FOLLOW_SEC
             and WEATHER_FOLLOW.match(text.strip())):
@@ -1229,7 +1216,7 @@ FALL_CANNOT_RISE = re.compile(
     r"(?:못\s*일어나|못\s*일어서|일어날\s*수(?:가)?\s*없|일어나지\s*못|일어서지\s*못)"
 )
 
-# 자살·자해 위험: 8B가 공감만 하고 도움 안내를 빠뜨려서 코드가 바로 대답 (109: 자살예방상담전화)
+# 자살·자해 위험: 대화 모델(Kanana 8B 시험)이 공감만 하고 도움 안내를 빠뜨려서 코드가 바로 대답 (109: 자살예방상담전화)
 SUICIDE_RISK = re.compile(
     r"죽고\s*싶(?!지(?:는|도)?\s*않)|죽었으면\s*(?:좋|싶|해)|죽어\s*버(?:릴까|릴래|리고\s*싶)|"
     r"(?:자살|자해)(?:을|를)?\s*(?:하고|할|하려|충동|생각|시도)|목숨(?:을)?\s*(?:끊|버리)|유서(?:를)?\s*(?:쓰|썼|써)|"
@@ -1263,7 +1250,7 @@ SUICIDE_HELP_OTHER_REPLY = (
     "당장 위험해 보이면 119에 전화해 주세요."
 )
 
-# 불러도·흔들어도 반응이 없음: 의식을 잃었을 수 있어 항상 119 안내 (8B는 119를 빠뜨릴 때가 있음)
+# 불러도·흔들어도 반응이 없음: 의식을 잃었을 수 있어 항상 119 안내 (Kanana 8B 시험에서 119를 빠뜨릴 때가 있었음)
 UNRESPONSIVE = re.compile(
     r"^(?!.*(?:모비|로봇|강아지|고양이|(?<!\S)너)(?:는|가|야|를)?[\s,]+(?:아무리\s*)?(?:불러|흔들어|깨워)도)"
     r"(?!.*지금은\s*괜찮(?!지)).*"
@@ -1511,7 +1498,7 @@ def is_refusal(user_text):
 
 
 def refusal_answer(user_text, history):
-    """세게 거절하거나 3분 안에 두 번째 거절이면 8B 없이 "더 권하지 않을게요" (8B가 또 제안하지 않게)"""
+    """세게 거절하거나 3분 안에 두 번째 거절이면 대화 모델 없이 "더 권하지 않을게요" (대화 모델이 또 제안하지 않게)"""
     global _last_refusal_t
     if not is_refusal(user_text):
         return None
@@ -1524,7 +1511,7 @@ def refusal_answer(user_text, history):
     return None
 
 
-# "음, 좀 그래"처럼 뜻을 알 수 없는 짧은 말: 8B가 아픈 것으로 넘겨짚어서 코드가 되물음
+# "음, 좀 그래"처럼 뜻을 알 수 없는 짧은 말: 대화 모델(Kanana 8B 시험)이 아픈 것으로 넘겨짚어서 코드가 되물음
 VAGUE_ONLY = re.compile(r"\s*(?:(?:음+|어+|글쎄|그냥|뭐|오늘(?:은|도|따라)?|요즘(?:은|엔)?)[\s,.…~]*)*좀\s*(?:그래|그러네|그렇네|그렇다)요?[\s.…~]*")
 VAGUE_REPLY = "뭐가 좀 그러신지 말씀해 주실 수 있나요?"
 
@@ -1534,7 +1521,7 @@ def vague_answer(user_text):
 
 
 def fallback_for(kind, user_text, fallback):
-    """8B 대답이 비었거나 서버가 안 될 때: 거절·질문이면 그에 맞는 문장, 아니면 원래 고정 문장"""
+    """대화 모델 대답이 비었거나 서버가 안 될 때: 거절·질문이면 그에 맞는 문장, 아니면 원래 고정 문장"""
     if kind == "reply" and is_refusal(user_text):
         return AFTER_REFUSE
     if kind == "reply" and user_text and QUESTION.search(user_text):
@@ -1611,11 +1598,7 @@ def slm_line(kind, st, user_text, history, fallback):
                   or vague_answer(user_text))
         if direct:
             return direct
-    system = SLM_SYSTEM_FT if SLM_FINETUNED else SLM_SYSTEM
-    messages = [{"role": "system", "content": system + SLM_EMERGENCY_GUIDANCE}]
-    if not SLM_FINETUNED:
-        for u, a in FEW_SHOT:
-            messages += [{"role": "user", "content": u}, {"role": "assistant", "content": a}]
+    messages = [{"role": "system", "content": SLM_SYSTEM + SLM_EMERGENCY_GUIDANCE}]
     messages += history
     lines = [situation_line()] if USE_SITUATION else []
     # 대답할 때는 평온·행동 없음이면 관찰을 빼서 "편안하신가요?" 반복을 줄임 (먼저 말 걸 때는 항상 넣음)
@@ -1740,17 +1723,18 @@ def main():
     # 워밍업: llama-server가 켜져 있는지 확인하고 한 번 불러 둠
     print("모델 준비 중...", end=" ", flush=True)
     t0 = time.time()
-    qwen_ok = kanana_ok = False
+    vlm_ok = slm_ok = False
     try:
         vlm_chat([{"role": "user", "content": "hi"}], max_tokens=1)
-        qwen_ok = True
+        vlm_ok = True
     except urllib.error.URLError:
         cam.close()
-        raise SystemExit(f"\nllama-server에 연결할 수 없음 ({VLM_URL}). 서버를 먼저 켜 줘.")
+        raise SystemExit(f"\nGemma 서버에 연결할 수 없음 ({VLM_URL}). "
+                         "PC에서 AI/gemma/start-mobi-ros-pc.cmd를 먼저 켜 줘.")
     if REPLY_MODE == "slm":
         try:
             slm_chat([{"role": "user", "content": "안녕"}], max_tokens=1)
-            kanana_ok = True
+            slm_ok = True
         except Exception as e:                # PC가 꺼져 있어도 멈추지 않고 고정 문장으로 대화
             print(f"\n  [경고] 대화 모델 연결 안 됨 ({SLM_URL}, {type(e).__name__}) → 고정 문장으로 대답", end=" ")
     print(f"완료 ({time.time() - t0:.1f}s)")
@@ -1766,7 +1750,7 @@ def main():
             dashboard_server = DashboardServer(DASHBOARD_HOST, DASHBOARD_PORT)
             dashboard = dashboard_server.state
             dashboard.memory_reader = lambda user_id: memory_store.summary_line(user_id=user_id)
-            dashboard.update_services(qwen=qwen_ok, kanana=kanana_ok,
+            dashboard.update_services(gemma=vlm_ok and (slm_ok or REPLY_MODE != "slm"),
                                       typecast=(TTS_MODE == "typecast"))
             dashboard.update_mic("대기 중")
             dashboard_server.start()

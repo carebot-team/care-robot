@@ -1,6 +1,6 @@
 """/perception/people → robot_runtime.py 대화 코드가 쓰는 관찰 상태(st) 만들기. ROS 없이 시험할 수 있다.
 
-robot_runtime.py의 Observer(카메라·Qwen 직접 사용)를 대신한다.
+robot_runtime.py의 Observer(카메라·VLM 직접 사용)를 대신한다.
 st = {"present", "emotion", "action", "event", "trend", "face": {"state", "identity"}}
 """
 

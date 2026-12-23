@@ -1,6 +1,6 @@
 # 모비 AI · Gemma 4 E4B IT
 
-모비의 한국어 대화와 시각적 장면 이해를 **Gemma 4 E4B IT 하나로 전환하고 있습니다.** 음성 인식은 Whisper, 음성 합성은 Typecast가 담당합니다.
+모비의 한국어 대화와 시각적 장면 이해에는 **Gemma 4 E4B IT 하나만 사용합니다.** 음성 인식은 Whisper, 음성 합성은 Typecast가 담당합니다.
 
 ## 음성 대화 시작
 

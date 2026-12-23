@@ -166,10 +166,10 @@ class DashboardLink:
 
     def watch_services(self):
         rt = self.rt
-        qwen = rt.VLM_URL.split("/v1/")[0] + "/health"
-        kanana = rt.SLM_URL.split("/v1/")[0] + "/health"
+        # 장면 판단과 대화가 같은 Gemma 서버면 한 번만 확인. 주소를 따로 바꿨으면 둘 다 살아 있어야 정상
+        urls = {url.split("/v1/")[0] + "/health" for url in (rt.VLM_URL, rt.SLM_URL)}
         while True:
-            self.state.update_services(qwen=health(qwen), kanana=health(kanana))
+            self.state.update_services(gemma=all(health(url) for url in urls))
             time.sleep(30)
 
     # ---------- 토픽 → 화면 ----------

@@ -189,7 +189,7 @@ care-robot/
 | Listener(STT), Speaker(TTS), LLM 호출, memory_store, 날씨·시간·약 답변 | care_interaction `conversation` | `/interaction/state`, `/interaction/heard` |
 | 먼저 말 걸기 시점(opener) 판단 | 1차 통합까지는 care_interaction 안에 둔다. 이후 care_emotion의 `greet`로 옮길지 AI 담당과 감정 담당이 정한다 | |
 
-- ROS 노드는 아직 이전 구성인 Kanana(대화)와 Qwen(장면 이해) 서버를 쓴다. `AI/gemma/`의 음성 모드는 ROS와 따로 실행한다.
+- ROS 노드는 PC의 Gemma 서버(`AI/gemma/start-mobi-ros-pc.cmd`, 8081) 하나로 장면 판단과 대화를 한다. `AI/gemma/`의 음성 모드는 ROS와 따로 실행한다.
 - 대화 기억(memory_store)은 care_interaction 안에서만 쓴다. 다른 노드가 기억이 필요해지면 그때 서비스를 추가한다.
 - 사용자 만들기: 대시보드에서 얼굴을 등록하면 care_perception이 `user_id`를 확정한다. 대화 기억에는 사용자 표가 따로 없고, 그 `user_id`로 기억할 일이 생길 때 care_interaction이 기록을 쌓는다. 얼굴 삭제·다시 등록(`DeleteFace`)은 후속으로 정한다.
 - `face_emotion.py`는 표정을 한국어("기쁨")로 돌려준다. 토픽에 넣을 때는 영어 값(`happy`)으로 바꾼다.
@@ -223,7 +223,7 @@ care-robot/
 - [ ] 분야별 담당: 분담안(11/25 작성, 12/22 수정)은 있고 팀 확인이 남았다. 원본은 [Notion 메인의 '팀원과 역할'](https://app.notion.com/p/40988052fe5d817ea261e7fe704e80b5)
 - [x] LLM 실행 위치: 외부 PC (11/25)
 - [x] 대화·시각 모델: Gemma 4 E4B (12/21)
-- [ ] ROS 노드의 Kanana·Qwen을 Gemma로 바꾸는 시점
+- [x] ROS 노드의 Kanana·Qwen을 Gemma로 전환 (12/23, AI 브랜치)
 - [ ] STT 실행 위치: 지금은 외부 PC의 Whisper를 쓴다 (12/10). 최종 위치는 확정 전이다. 어느 쪽이든 care_interaction 안에서만 바뀌고 폴더 구조와 토픽은 그대로다
 - [x] librealsense가 JetPack 7에서 동작하는지 (확인 완료)
 - [ ] 감정 상태 규칙 (기쁨, 시무룩함, 걱정에서 시작). 토픽에 쓰는 값은 4장 `EmotionState.mood`

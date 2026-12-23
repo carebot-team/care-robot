@@ -1,15 +1,22 @@
 """ROS 없이 시험할 수 있는 /perception/people 계산 함수 모음.
 
 판단 규칙은 voice_vision_chat_moonshine.py(11/18~11/19 결정)와 같다.
-- face_emotion: Qwen 표정 5회 다수결이 주 판단. 표정 모델(HSEmotion)은 평소 대비 상태로 확인만 한다.
-- Qwen이 판단하지 못하면 unknown (12/02 결정: 표정 모델 혼자서는 단정하지 않음)
-- action: Qwen 동작, 사람이 보인 최근 3회 다수결
+- face_emotion: 장면 판단 모델(Gemma 4 E4B, 예전 Qwen) 표정 5회 다수결이 주 판단.
+  표정 모델(HSEmotion)은 평소 대비 상태로 확인만 한다.
+- 장면 판단 모델이 판단하지 못하면 unknown (12/02 결정: 표정 모델 혼자서는 단정하지 않음)
+- action: 장면 판단 모델의 동작, 사람이 보인 최근 3회 다수결
 """
 
 from collections import Counter, deque
 from statistics import fmean, median
+import http.client
 import json
 import math
+import select
+import socket
+import threading
+import time
+import urllib.parse
 
 # ----- voice_vision_chat_moonshine.py와 같은 값 -----
 VOTE_FRAMES = 5          # 사람 유무·감정에 쓰는 최근 판단 개수
@@ -22,7 +29,7 @@ FER_AVG_SEC = 10         # 지금 값 = 최근 10초 평균
 FER_UP = 0.25            # 평소보다 이만큼 높으면 "밝아짐"
 FER_DOWN = -0.15         # 평소보다 이만큼 낮은 상태가
 FER_DOWN_HOLD = 20       #   이 시간(초) 넘게 이어지면 "가라앉음"
-FER_STRICT = True        # 표정 모델이 판단 못 할 때도 Qwen 혼자 본 슬픔·화남을 안 믿음
+FER_STRICT = True        # 표정 모델이 판단 못 할 때도 Gemma 혼자 본 슬픔·화남을 안 믿음
 FACE_ID_VOTE_FRAMES = 7  # 얼굴 ID는 최근 7회 결과를 모아서 판단
 FACE_ID_MIN_VOTES = 5    # 같은 ID가 5표 이상일 때만 최종 확정
 FACE_ID_NO_FACE_CLEAR = 5  # 얼굴 없음이 5회 연속이면 확정 ID 해제
@@ -91,7 +98,7 @@ def deproject(u, v, depth_m, fx, fy, cx, cy):
 
 
 def parse_judge(text):
-    """Qwen JSON에서 사람 수, 표정, 동작 및 장면 설명을 읽는다."""
+    """장면 판단 JSON에서 사람 수, 표정, 동작 및 장면 설명을 읽는다."""
     try:
         data = json.loads(text)
     except (TypeError, json.JSONDecodeError):
@@ -118,8 +125,81 @@ def parse_judge(text):
     }
 
 
+class JudgeRequest:
+    """장면 판단 HTTP 요청 한 번. 다른 스레드에서 abort()로 끊을 수 있다.
+
+    Gemma 서버는 요청을 하나씩 처리한다(-np 1). 대화 노드가 대답을 만들기 시작할 때
+    이미 보낸 장면 판단을 끊으면, 서버가 그 요청을 멈추고 대화 요청을 바로 처리한다
+    (llama-server는 연결이 끊기면 작업을 취소한다). 끊긴 요청은 ConnectionAbortedError를 낸다.
+    """
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._sock = None
+        self.aborted = False
+
+    def post(self, url, body, timeout):
+        """url에 body(JSON)를 POST하고 응답 JSON을 돌려준다. 200이 아니면 OSError."""
+        parts = urllib.parse.urlsplit(url)
+        cls = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
+        conn = cls(parts.hostname, parts.port, timeout=timeout)
+        try:
+            conn.connect()
+            with self._lock:   # 연결 전에 끊으라고 했으면 보내지 않음, 연결 뒤면 abort()가 소켓을 닫음
+                if self.aborted:
+                    raise ConnectionAbortedError("대화가 대답을 만드는 중이라 장면 판단을 취소함")
+                self._sock = conn.sock
+            path = parts.path + ("?" + parts.query if parts.query else "")
+            conn.request("POST", path or "/", body=json.dumps(body).encode(),
+                         headers={"Content-Type": "application/json"})
+            # 답이 올 때까지 0.1초마다 abort()를 확인하며 기다린다. 다른 스레드의 shutdown()만으로는
+            # 멈춘 recv가 깨지 않는 OS(Windows)가 있어서, OS와 관계없이 0.1초 안에 끊기게 한다
+            deadline = time.monotonic() + timeout
+            while not select.select([conn.sock], [], [], 0.1)[0]:
+                if self.aborted:
+                    raise ConnectionAbortedError("대화가 대답을 만드는 중이라 장면 판단을 취소함")
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(f"장면 판단 {timeout:g}초 안에 답 없음")
+            reply = conn.getresponse()
+            data = reply.read()
+            if reply.status != 200:
+                raise OSError(f"HTTP {reply.status}")
+            return json.loads(data)
+        except Exception:
+            if self.aborted:
+                raise ConnectionAbortedError("대화가 대답을 만드는 중이라 장면 판단을 취소함") from None
+            raise
+        finally:
+            with self._lock:
+                self._sock = None
+            conn.close()
+
+    def abort(self):
+        with self._lock:
+            self.aborted = True
+            sock = self._sock
+        if sock is not None:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)   # 응답을 기다리며 멈춘 recv를 바로 깨움
+            except OSError:
+                pass
+
+
+def judgments_for(judgments, person_id, now, max_age):
+    """지금 보낼 사람의 판단 중 아직 유효한 것만 남긴다.
+
+    - 판단을 보낼 때 화면에 있던 사람(scene_person_id)이 person_id인 것만 쓴다.
+      다른 사람을 찍은 판단이 다수결에 섞이면 A의 박수가 B의 동작으로 나간다.
+      등록되지 않은 사람끼리는 모두 unknown이라 서로 구분하지 못한다.
+    - 유효 시간은 결과를 받은 시각이 아니라 그 사진의 프레임을 받은 시각(captured_at)으로 잰다.
+      그래야 Gemma 판단이 늦게 와도 그만큼 오래된 장면이 지금 상태로 남지 않는다.
+    """
+    return [j for j in judgments
+            if j.get("scene_person_id") == person_id and now - j["captured_at"] <= max_age]
+
+
 def stable_state(recent):
-    """최근 Qwen 판단(최대 VOTE_FRAMES개) → 항목별 다수결. 기존 StateTracker.stable()과 같음.
+    """최근 장면 판단(최대 VOTE_FRAMES개) → 항목별 다수결. 기존 StateTracker.stable()과 같음.
 
     반환: None(아직 확실하지 않음) 또는 {"present", "emotion", "action"}
     """
@@ -187,7 +267,7 @@ class FaceBaseline:
 
 
 def vlm_dark_doubtful(emotion, face_state):
-    """Qwen은 슬픔·화남이라는데 표정 모델은 평소·밝아짐이면 True. 기존 vlm_dark_doubtful()과 같음."""
+    """Gemma는 슬픔·화남이라는데 표정 모델은 평소·밝아짐이면 True. 기존 vlm_dark_doubtful()과 같음."""
     if emotion not in ("sad", "angry"):
         return False
     if face_state == "가라앉음":
@@ -200,8 +280,8 @@ def vlm_dark_doubtful(emotion, face_state):
 def final_emotion_action(stable, face_state):
     """Person.face_emotion, Person.action에 넣을 값.
 
-    Qwen이 판단하지 못했거나(stable None·사람 없음 판단) → unknown / other
-    Qwen 슬픔·화남을 표정 모델이 뒷받침하지 않으면 → unknown
+    Gemma가 판단하지 못했거나(stable None·사람 없음 판단) → unknown / other
+    Gemma의 슬픔·화남을 표정 모델이 뒷받침하지 않으면 → unknown
     """
     if stable is None or not stable["present"]:
         return "unknown", "other"

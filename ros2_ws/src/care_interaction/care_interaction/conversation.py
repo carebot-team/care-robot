@@ -1,9 +1,9 @@
 """대화 노드: 기존 AI 대화 앱(robot_runtime.py + Whisper 실행본)을 ROS 2에 연결한다.
 
 - 듣기: voice_vision_chat_whisper.py의 Whisper 듣기 (MIC_DEVICE 등 설정은 robot_runtime.py 그대로)
-- 대사: robot_runtime.make_line (Kanana, 기억·약·응급·날씨·시간 대답 포함)
+- 대사: robot_runtime.make_line (PC Gemma, 기억·약·응급·날씨·시간 대답 포함)
 - 말하기: robot_runtime.Speaker (Typecast 은경)
-- 관찰: 카메라를 직접 열지 않고 /perception/people을 구독 (Qwen은 people_tracker만 부름)
+- 관찰: 카메라를 직접 열지 않고 /perception/people을 구독 (장면 판단은 people_tracker만 Gemma에 요청)
 - 대시보드: 기존 dashboard_server.py를 이 노드 안에서 켬 (얼굴 등록은 /perception/register_face 액션)
 
 토픽
@@ -211,7 +211,7 @@ class Conversation(Node):
         self.publish_state(InteractionState.THINKING, person_id)
         t0 = time.time()
         if line is None:
-            # 이미지 대신 b"": REPLY_MODE="slm"(Kanana)은 사진을 쓰지 않는다. None이면 고정 문장으로 바뀐다
+            # 이미지 대신 b"": REPLY_MODE="slm"(Gemma 대화)은 사진을 쓰지 않는다. None이면 고정 문장으로 바뀐다
             prompt_state = self.with_scene_context(st, person_id)
             prompt_state = self.with_robot_emotion(prompt_state, person_id)
             line = rt.make_line(kind, prompt_state, user_text, b"", history, opener=opener)

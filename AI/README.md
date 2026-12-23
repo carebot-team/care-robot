@@ -21,6 +21,7 @@ AI/
 ├── gemma/                    # Gemma 대화·장면 이해
 │   ├── README.md             # 모델 준비와 음성 시험
 │   ├── start-mobi-gemma.cmd  # Windows Gemma 음성 시험 실행
+│   ├── start-mobi-ros-pc.cmd # ROS 2 실행용 PC 준비 (Gemma 8081, Whisper, SSH 터널)
 │   ├── inference/            # 4비트 모델과 Q 어댑터 실행
 │   ├── dialogue/             # 대화 문맥과 질문 의도
 │   ├── vision/               # 저장 사진의 인물·행동·위치 관측
@@ -35,12 +36,12 @@ AI/
 │   └── qwen/                 # Orin Qwen 비전 서버
 ├── pc/                       # Whisper STT 서버
 ├── orin/                     # 기존 Orin 앱과 대시보드 보존
-├── reports/                  # 전환 계획·학습 이력·성능 비교
+├── reports/                  # 전환 기록·학습 이력·성능 비교
 └── README.md                 # 구성과 실행 순서
 ```
 
 ## 관련 문서
 
-[모델 전환 계획](reports/model-migration.md) · [학습 이력](reports/gemma-training.md) · [비교 결과](reports/gemma-benchmark.md) · [월드모델 연동 규격](../rl_training/MODEL_SPEC.md)
+[모델 전환 기록](reports/model-migration.md) · [학습 이력](reports/gemma-training.md) · [비교 결과](reports/gemma-benchmark.md) · [월드모델 연동 규격](../rl_training/MODEL_SPEC.md)
 
 기존 운영 환경의 [Kanana·Qwen 연결 안내](legacy/SETUP.md)와 [Orin 문서](orin/README.md)는 유지보수용입니다. Gemma 실행에는 해당 서버를 시작할 필요가 없습니다.

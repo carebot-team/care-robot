@@ -1,17 +1,15 @@
 # Jetson Orin 앱
 
-[모비 AI](../README.md) · [Windows 서버 설치](../legacy/kanana/README.md) · [Gemma 독립 시험](../gemma/README.md)
+[모비 AI](../README.md) · [Gemma 설치](../gemma/README.md) · [예전 Windows 서버](../legacy/kanana/README.md)
 
-Jetson Orin의 ROS 2가 마이크와 RealSense 카메라를 읽습니다. **Windows의 Whisper로 받아쓰기 → Windows의 카나나로 답변 생성 → Orin에서 Typecast로 음성 재생** 순서로 대화합니다. Orin의 Qwen3-VL은 카메라 장면을 해석하고, ROS 2 대화 노드가 웹 대시보드를 제공합니다.
+Jetson Orin의 ROS 2가 마이크와 RealSense 카메라를 읽습니다. **Windows의 Whisper로 받아쓰기 → Windows의 Gemma 4 E4B로 답변 생성 → Orin에서 Typecast로 음성 재생** 순서로 대화합니다. 카메라 장면 판단도 같은 Windows Gemma 서버가 맡고, ROS 2 대화 노드가 웹 대시보드를 제공합니다. Orin에는 언어·비전 모델을 설치하지 않습니다.
 
 ### 1. 설치 전에 준비할 것
 
 | 준비할 항목 | 어디에 두는지 또는 어떻게 연결하는지 |
 | --- | --- |
 | ROS 2 Jazzy | Orin에 설치. `colcon`으로 이 저장소의 ROS 2 워크스페이스를 빌드합니다. |
-| Orin용 `llama-server` | `~/llama.cpp/build/bin/llama-server` |
-| Qwen3-VL 모델과 이미지 프로젝터 | `~/models/qwen3vl-4b.gguf`, `~/models/qwen3vl-4b-mmproj.gguf` |
-| 카나나 1.5 8B Instruct + v9e LoRA | **Windows 서버 PC**에 설치. 별도로 전달받은 v9e를 적용한 PC의 로컬 포트 `8081`과 Orin의 SSH 터널 포트 `18081`을 확인 |
+| Gemma 4 E4B IT Q4_K_M + 이미지 프로젝터 + Q LoRA | **Windows PC**에 설치. [Gemma PC 준비](../gemma/README.md#pc-준비)의 `MOBI_WEIGHTS`, `MOBI_SERVER`를 설정합니다. PC의 로컬 포트 `8081`이 Orin의 SSH 터널 포트 `18081`로 연결됩니다. |
 | RealSense와 USB 마이크 | Orin에 연결. RealSense Python 모듈 `pyrealsense2`를 Orin 가상환경에서 불러올 수 있어야 함 |
 | Typecast와 스피커 | Typecast API 키를 Orin 설정에 넣고, 스피커를 PipeWire 출력 장치로 선택. 앱은 `pw-play`로 재생 |
 
@@ -53,25 +51,37 @@ export TYPECAST_API_KEY
 
 ### 2. 서버 실행 순서
 
-[PC와 Orin 연결 순서](../legacy/SETUP.md#2-서버-실행-순서)에서 SSH 터널, 서버 상태와 방화벽을 확인하세요.
+1. **PC** (PowerShell, 저장소 최상위 폴더). `MOBI_SSH`는 호스트 키를 미리 확인한 Orin SSH 별칭입니다.
+
+   ```powershell
+   $env:MOBI_WEIGHTS = 'C:\models\mobi'
+   $env:MOBI_SERVER = 'C:\llama\llama-server.exe'
+   $env:MOBI_SSH = 'my-orin'
+   .\AI\gemma\start-mobi-ros-pc.cmd
+   ```
+
+   Gemma 서버 창(127.0.0.1:8081)과 Whisper 창(127.0.0.1:8082)을 열고, Orin `18081`→PC `8081`, Orin `18083`→PC `8082`, PC `18090`→Orin `8090` 터널을 연결합니다. 8081에 다른 서버가 떠 있으면 Gemma 모델과 Q LoRA인지 확인하고, 아니면 오류로 멈춥니다. 이 창은 켜 둡니다.
+2. **Orin**: `bash ~/care-robot/ros2_ws/start-mobi-ros.sh` (저장소 위치에 맞게 바꿉니다)
+3. 대시보드: PC 브라우저에서 `http://127.0.0.1:18090`
+
+Orin 방화벽과 SSH 설정은 [예전 연결 순서](../legacy/SETUP.md#2-서버-실행-순서)와 같습니다. Gemma가 꺼지거나 터널이 끊기면 장면 판단은 `unknown`/`other`, 대화는 고정 문장으로 이어집니다.
 
 ### 3. 코드별 역할
 
 아래 경로는 `AI/` 기준입니다. Python 코드, 설치 목록, 대시보드 웹 파일은 `orin/` 폴더에 있습니다.
 
-일반 실행에서는 Windows의 `start-mobi-pc.cmd`가 카나나, Whisper, SSH 터널을 켜고, Orin의 `start-mobi-ros.sh`가 외부 Whisper 주소를 설정한 뒤 ROS 2를 실행합니다.
+일반 실행에서는 Windows의 `gemma/start-mobi-ros-pc.cmd`가 Gemma, Whisper, SSH 터널을 켜고, Orin의 `start-mobi-ros.sh`가 외부 Whisper 주소를 설정한 뒤 ROS 2를 실행합니다.
 
 | 파일 | 역할과 연결 관계 |
 | --- | --- |
-| `legacy/kanana/start-mobi-pc.cmd` | Windows에서 카나나와 Whisper 서버를 켜고 Orin과 SSH 터널을 연결합니다. |
+| `gemma/start-mobi-ros-pc.cmd` | Windows에서 Gemma(`gemma/inference/serve.py`, 고정 포트 8081)와 Whisper 서버를 켜고 Orin과 SSH 터널을 연결합니다. |
 | `pc/stt_server.py` | Windows에서 Whisper `small`을 CPU INT8로 실행하고 `127.0.0.1:8082`에서 음성 인식 요청을 받습니다. |
 | `../ros2_ws/start-mobi-ros.sh` | Orin에서 외부 STT 주소로 `http://127.0.0.1:18083`을 설정하고 ROS 2를 시작합니다. |
 | `orin/robot-start.sh` | 단독 앱의 점검과 WAV 시험에 사용합니다. `~/pyvenv`와 로컬 설정을 불러오고 `--check`, `--model`, `--wav` 인자를 Whisper 실행 코드에 전달합니다. |
-| `legacy/kanana/start-kanana.cmd` | Windows에서 카나나 기본 모델과 v9e LoRA를 확인하고 `8081`에서 대화 서버를 실행합니다. `--check`로 모델 경로와 서버 실행 파일 버전을 확인합니다. |
-| `legacy/qwen/start-qwen.sh` | Orin의 `llama-server`, Qwen GGUF, 이미지 프로젝터 경로를 확인하고 `8080`에서 비전 서버를 실행합니다. 이미 포트를 쓰는 서버가 있으면 중복 실행을 막습니다. |
+| `legacy/` | 예전 카나나(PC)·Qwen(Orin) 실행 파일입니다. 현재 실행 경로에서는 쓰지 않습니다. |
 | `orin/requirements.txt` | 공유 코드에서 직접 사용하는 Whisper, OpenCV, HSEmotion, ONNX Runtime 등 Python 패키지 목록입니다. RealSense와 TensorRT는 Orin 환경에서 준비합니다. |
 | `orin/voice_vision_chat_whisper.py` | `STT_URL`이 설정되면 녹음한 음성을 외부 Whisper에 보내고 전사 결과를 받습니다. 복약이나 가족 연락처럼 문맥이 중요한 경우에는 필요에 따라 다시 인식하거나 확인 질문으로 연결합니다. |
-| `orin/robot_runtime.py` | 마이크 녹음의 시작·종료, 카메라 관찰, Qwen·카나나 호출, 대화 이력과 사용자별 기억, Typecast 음성 생성, 스피커 재생, 대시보드를 관리합니다. 마이크 장치와 서버 주소는 이 파일에서 설정합니다. |
+| `orin/robot_runtime.py` | 마이크 녹음의 시작·종료, 카메라 관찰, Gemma 호출(장면 판단 `VLM_URL`, 대화 `SLM_URL`, 기본 모두 `http://127.0.0.1:18081/v1/chat/completions`), 대화 이력과 사용자별 기억, Typecast 음성 생성, 스피커 재생, 대시보드를 관리합니다. 서버 주소는 `MOBI_VLM_URL`, `MOBI_SLM_URL` 환경 변수로 바꿀 수 있고 마이크 장치는 이 파일에서 설정합니다. |
 | `orin/stt_command_preview.py` | Whisper가 읽은 텍스트에서 복약·가족 연락·기기 조작과 관련된 표현을 정리하고, 인식 보완 또는 확인 질문이 필요한지 판단하는 규칙을 제공합니다. |
 | `orin/dashboard_server.py` | 포트 `8090`에서 웹 화면, 영상, 상태 응답을 제공합니다. `/api/state`에서 현재 상태를 제공하고 `/api/control`에서 관리자 화면의 동작을 처리합니다. 관리자 PIN은 Orin의 로컬 설정에 저장합니다. |
 | `orin/dashboard/index.html` | 사용자 정보, 카메라, 감정 그래프, 관리자 화면의 구조를 정의합니다. |

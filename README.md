@@ -15,15 +15,16 @@
 ## 시스템 구성
 
 ```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 400}}}%%
 flowchart TB
     PC["외부 Windows PC<br/>Gemma 4 E4B, Whisper"]
-    ORIN["Jetson Orin Nano 8GB<br/>ROS 2 Jazzy: 인식, 감정, 이동, 대화"]
+    ORIN["Jetson Orin Nano 8GB<br/>ROS 2 Jazzy<br/>인식, 감정, 이동, 대화"]
     TB["TurtleBot3 Waffle Pi<br/>바퀴, 라이다"]
     CAM["RealSense D435<br/>머리 카메라"]
-    SERVO["서보 어댑터<br/>STS3215 6개: 목 2축, 팔 각 2축"]
+    SERVO["서보 어댑터<br/>STS3215 6개<br/>목 2축, 팔 각 2축"]
     HUB["전원형 USB 허브"]
-    MIC["XVF3800 마이크, 스피커"]
-    FACE["ESP32-S3 4.3인치 화면<br/>얼굴 표정, 머리 터치"]
+    MIC["XVF3800<br/>마이크, 스피커"]
+    FACE["ESP32-S3<br/>4.3인치 화면<br/>얼굴 표정, 머리 터치"]
     BODY["Nucleo-F411RE<br/>몸통 터치, 기울기"]
 
     PC <-->|Wi-Fi| ORIN

@@ -119,6 +119,19 @@ def parse_judge(text):
     }
 
 
+def judgments_for(judgments, person_id, now, max_age):
+    """지금 보낼 사람의 판단 중 아직 유효한 것만 남긴다.
+
+    - 판단을 보낼 때 화면에 있던 사람(scene_person_id)이 person_id인 것만 쓴다.
+      다른 사람을 찍은 판단이 다수결에 섞이면 A의 박수가 B의 동작으로 나간다.
+      등록되지 않은 사람끼리는 모두 unknown이라 서로 구분하지 못한다.
+    - 유효 시간은 결과를 받은 시각이 아니라 그 사진의 프레임을 받은 시각(captured_at)으로 잰다.
+      그래야 Gemma 판단이 늦게 와도 그만큼 오래된 장면이 지금 상태로 남지 않는다.
+    """
+    return [j for j in judgments
+            if j.get("scene_person_id") == person_id and now - j["captured_at"] <= max_age]
+
+
 def stable_state(recent):
     """최근 장면 판단(최대 VOTE_FRAMES개) → 항목별 다수결. 기존 StateTracker.stable()과 같음.
 

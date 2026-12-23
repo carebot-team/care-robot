@@ -37,7 +37,7 @@ from care_perception.people_utils import (
     FER_EVERY_SEC, JUDGE_PROMPT, REGISTER_GAP_SEC, SCENE_ACTIONS, VOTE_FRAMES,
     FaceBaseline, FaceDisplay, IdentityVote, check_registration,
     clip_valence, deproject, face_center_depth, face_is_in_frame, final_emotion_action,
-    id_confidence, parse_judge, stable_state,
+    id_confidence, judgments_for, parse_judge, stable_state,
 )
 from care_perception.realsense_fall import read_image
 
@@ -101,18 +101,17 @@ class PeopleTracker(Node):
             callback_group=ReentrantCallbackGroup())
 
         self.camera_info = None
-        self.frame = None              # (color, depth, info) 가장 최근 프레임
+        self.frame = None              # (color, depth, info, 받은 시각) 가장 최근 프레임
         self.frame_seq = 0
         self.done_seq = 0
         self.face_pool = ThreadPoolExecutor(max_workers=1)
         self.vlm_pool = ThreadPoolExecutor(max_workers=1)
         self.face_future = None
         self.vlm_future = None
-        self.latest = None             # (header, people[dict], jpeg, 받은 시각)
+        self.latest = None             # (header, people[dict], jpeg, 분석 끝난 시각, 프레임 받은 시각)
         self.judgments = deque(maxlen=VOTE_FRAMES)
         self.baseline = FaceBaseline()
         self.display = FaceDisplay()
-        self.last_judgment_at = float("-inf")
         self.next_vlm_at = 0.0
         self.last_vlm_error = float("-inf")
         self.last_face_error = float("-inf")
@@ -150,7 +149,7 @@ class PeopleTracker(Node):
         info = self.camera_info
         if info is None or (color.width, color.height) != (depth.width, depth.height):
             return
-        self.frame = (color, depth, info)
+        self.frame = (color, depth, info, time.monotonic())
         self.frame_seq += 1
 
     # ---------- 얼굴 분석 (작업 스레드) ----------
@@ -325,13 +324,11 @@ class PeopleTracker(Node):
         with urllib.request.urlopen(request, timeout=float(self.get_parameter("vlm_timeout_s").value)) as reply:
             return parse_judge(json.load(reply)["choices"][0]["message"]["content"])
 
-    def current_stable(self, now):
-        """Gemma 판단 다수결. 꺼져 있거나 오래됐으면 None (판단 불가)."""
+    def current_stable(self, judgments):
+        """지금 보낼 사람의 Gemma 판단 다수결. 꺼져 있거나 남은 판단이 부족하면 None (판단 불가)."""
         if not self.get_parameter("use_vlm").value:
             return None
-        if now - self.last_judgment_at > float(self.get_parameter("vlm_max_age_s").value):
-            return None
-        return stable_state(self.judgments)
+        return stable_state(judgments)
 
     # ---------- 5Hz 주기 ----------
     def tick(self):
@@ -340,12 +337,14 @@ class PeopleTracker(Node):
         self.collect_vlm(now)
         if self.face_future is None and self.frame is not None and self.frame_seq != self.done_seq:
             self.done_seq = self.frame_seq
-            color, depth, info = self.frame
+            color, depth, info, frame_at = self.frame
             self.face_future = self.face_pool.submit(self.analyze_face, color, depth, info)
             self.face_future.header = color.header
+            self.face_future.frame_at = frame_at
         if (self.get_parameter("use_vlm").value and self.vlm_future is None
                 and self.latest is not None and now >= self.next_vlm_at and not self.talk_busy(now)):
             self.vlm_future = self.vlm_pool.submit(self.judge, self.latest[2])
+            self.vlm_future.captured_at = self.latest[4]
             people = self.latest[1]
             self.vlm_future.scene_person_id = (
                 people[0]["person_id"] if len(people) == 1 else Person.UNKNOWN_ID if not people else None
@@ -363,7 +362,7 @@ class PeopleTracker(Node):
                 self.get_logger().warning(f"얼굴 분석 오류 · {error}")
                 self.last_face_error = now
             return
-        self.latest = (future.header, people, jpeg, now)
+        self.latest = (future.header, people, jpeg, now, future.frame_at)
         scores = people[0]["face_scores"] if people else None
         baseline_state = self.baseline.state
         delta = self.baseline.delta if baseline_state in ("평소", "밝아짐", "가라앉음") else None
@@ -387,14 +386,17 @@ class PeopleTracker(Node):
             return
         if result is not None:
             result["scene_person_id"] = future.scene_person_id
+            result["captured_at"] = future.captured_at
             self.judgments.append(result)
-            self.last_judgment_at = now
 
     def publish(self, now):
         if self.latest is None or now - self.latest[3] > float(self.get_parameter("max_age_s").value):
             return  # 최신 분석이 없으면 보내지 않음 → 받는 쪽이 "인식 멈춤"으로 판단
-        header, people, _, _ = self.latest
-        stable = self.current_stable(now)
+        header, people = self.latest[:2]
+        # 판단은 보낼 때 찍힌 사람별로 나눠 쓴다 (얼굴이 없으면 얼굴 없이 찍은 판단만)
+        target = people[0]["person_id"] if people else Person.UNKNOWN_ID
+        judgments = judgments_for(self.judgments, target, now, float(self.get_parameter("vlm_max_age_s").value))
+        stable = self.current_stable(judgments)
         emotion, action = final_emotion_action(stable, self.baseline.state)
         if not people and stable is not None and stable["present"]:
             # 얼굴은 안 보이지만 Gemma는 사람을 봄 (예: 손으로 얼굴 가림) → 신원·표정·위치는 모름으로 보냄
@@ -422,7 +424,7 @@ class PeopleTracker(Node):
 
         scene = {}
         if stable is not None and stable["present"] and len(people) == 1:
-            latest_judgment = self.judgments[-1]
+            latest_judgment = judgments[-1]
             person_id = people[0]["person_id"]
             if latest_judgment["person"] == 1 and latest_judgment["scene_person_id"] == person_id:
                 scene = {"person_id": person_id, "event": latest_judgment["event"]}

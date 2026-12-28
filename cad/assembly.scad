@@ -28,6 +28,7 @@ use <parts/18_mic_case.scad>
 show_items = true;   // 장비 상자
 show_tb    = true;   // 와플 파이
 show_parts = true;
+report     = true;   // 계산 결과를 콘솔에 냄 (burger_example.scad는 끄고 따로 냄)
 show_sheet = true;   // 11 몸통 시트 (끄면 속이 보임)   // 다 그린 출력 부품은 상자 대신 실제 모양 (목, 머리 프레임)
 show_vendor = false;  // XVF3800 케이스를 Seeed 원본 모양으로 (cad/vendor/ 필요: python cad/tools/fetch_xvf_case.py). 끄면 원통
 nod = 0;             // 고개 숙임 각도 (그림만. 아래로 +). 계산은 아래 "끄덕임 범위"
@@ -296,21 +297,6 @@ sh_gap_sup = min([for (p = support_xy[3]) abs(layer_cx + p[0] - shoulder_ax)]) -
 nod_free_up   = -free_to(0, -1, 60);
 
 function fmt(v) = round(v * 10) / 10;
-echo("========== 모비 조립 결과 ==========");
-echo(str("전체 높이 ", fmt(height), "mm, 무게 ", fmt(m_all / 1000), "kg (상체 ", fmt(m_up / 1000), "kg)"));
-echo(str("무게중심 전체 x=", fmt(c_all[0]), " y=", fmt(c_all[1]), " z=", fmt(c_all[2]), " / 상체 x=", fmt(c_up[0]), " z=", fmt(c_up[2]),
-         " (라이다 x=", tb_lidar_x, ", 지지 범위 가운데 x=", tb_caster_x / 2, ")"));
-for (t = tips) echo(str("넘어가는 각도 ", t[0], ": ", fmt(t[1]), "°", t[1] < tip_min_deg ? "  ← 기준 미달" : ""));
-echo(str("마이크-스피커 거리 ", fmt(mic_spk), "mm", mic_spk < mic_speaker_min ? "  ← 기준 미달" : ""));
-echo(str("팔 끝-와플 파이 윗판 틈 ", fmt(arm_clear), "mm", arm_clear < arm_plate_min ? "  ← 기준 미달" : ""));
-echo(str("팔 안으로 접기 (2축): ", arm_free_in, "°까지 안 닿음 (몸통 시트 +1mm, 층 판 귀 +1mm, 와플 파이 차체). 바깥으로는 90°까지 막는 것 없음 (가로대가 05b 볼에 닿는 건 120° 넘어서)"));
-echo(str("라이다를 가리는 첫 층 서포트 각도 합 ", fmt(lidar_block), "°"));
-echo(str("D435: 하체 앞 모서리는 아래 ", fmt(edge_angle), "° → 고개를 ", fmt(edge_angle - 29), "° 넘게 숙이면 화면 아래에 보임 / 앞면 커버 위 모서리는 아래 ", fmt(cover_angle), "° → ", fmt(cover_angle - 29), "° 넘게 숙이면 보임"));
-echo(str("어깨 1축이 돌 때: 05b 관(반지름 ", tube[0], ")과 3층 판 ", fmt(sh_gap_lo), "mm, 4층 판 ", fmt(sh_gap_hi), "mm, 층 서포트 ", fmt(sh_gap_sup), "mm",
-         min(sh_gap_lo, sh_gap_hi, sh_gap_sup) < 1 ? "  ← 1mm 미만" : "", " / 관 밖 부분은 |y| ", fmt(tube[2]), " (판 귀 ", layer_out / 2, ")"));
-echo(str("끄덕임: 아래로 ", nod_free_down, "°, 위로 ", nod_free_up, "°까지 안 닿음 (목표 아래 ", head_nod()[1], "°, 위 ", head_nod()[0], "°, 60° 넘으면 60)",
-         nod_free_down < head_nod()[1] || nod_free_up < head_nod()[0] ? "  ← 목표 미달" : ""));
-echo(str("층 높이 ", [for (i = [1 : n_layers]) layer_bot(i)], "mm (바닥면)"));
 // 판 고정 볼트가 실제 큰 구멍 자리에 있는지 [이름, 층 가운데 기준 [앞뒤, 좌우]]
 fixings = concat(
     [for (p = orin_spacer_fix()) ["01", p]], [for (p = neck_pan_fix()) ["03", [neck_x - layer_cx + p[0], p[1]]]],
@@ -319,8 +305,25 @@ fixings = concat(
     [for (p = mic_mount_pts()) ["18", [mic_cx - layer_cx + p[0], p[1]]]]);
 function hole_off(p) = min([for (h = waffle_big_holes) norm([abs(p[0]) - h[0], abs(p[1]) - h[1]])]);
 bad_fix = [for (f = fixings) if (hole_off(f[1]) > 0.6) str(f[0], " ", f[1], " 가장 가까운 구멍까지 ", hole_off(f[1]))];
-echo(str("판 고정 볼트 ", len(fixings), "개 중 큰 구멍과 어긋난 것 ", len(bad_fix), "개", bad_fix));
-echo(str("겹침 ", len(clashes), "개"));
-for (c = clashes) echo(str("  겹침: ", c));
-for (o = outside) echo(str("  층 밖: ", o));
-for (t = too_tall) echo(str("  다음 층에 닿음: ", t));
+if (report) {
+    echo("========== 모비 조립 결과 ==========");
+    echo(str("전체 높이 ", fmt(height), "mm, 무게 ", fmt(m_all / 1000), "kg (상체 ", fmt(m_up / 1000), "kg)"));
+    echo(str("무게중심 전체 x=", fmt(c_all[0]), " y=", fmt(c_all[1]), " z=", fmt(c_all[2]), " / 상체 x=", fmt(c_up[0]), " z=", fmt(c_up[2]),
+             " (라이다 x=", tb_lidar_x, ", 지지 범위 가운데 x=", tb_caster_x / 2, ")"));
+    for (t = tips) echo(str("넘어가는 각도 ", t[0], ": ", fmt(t[1]), "°", t[1] < tip_min_deg ? "  ← 기준 미달" : ""));
+    echo(str("마이크-스피커 거리 ", fmt(mic_spk), "mm", mic_spk < mic_speaker_min ? "  ← 기준 미달" : ""));
+    echo(str("팔 끝-와플 파이 윗판 틈 ", fmt(arm_clear), "mm", arm_clear < arm_plate_min ? "  ← 기준 미달" : ""));
+    echo(str("팔 안으로 접기 (2축): ", arm_free_in, "°까지 안 닿음 (몸통 시트 +1mm, 층 판 귀 +1mm, 와플 파이 차체). 바깥으로는 90°까지 막는 것 없음 (가로대가 05b 볼에 닿는 건 120° 넘어서)"));
+    echo(str("라이다를 가리는 첫 층 서포트 각도 합 ", fmt(lidar_block), "°"));
+    echo(str("D435: 하체 앞 모서리는 아래 ", fmt(edge_angle), "° → 고개를 ", fmt(edge_angle - 29), "° 넘게 숙이면 화면 아래에 보임 / 앞면 커버 위 모서리는 아래 ", fmt(cover_angle), "° → ", fmt(cover_angle - 29), "° 넘게 숙이면 보임"));
+    echo(str("어깨 1축이 돌 때: 05b 관(반지름 ", tube[0], ")과 3층 판 ", fmt(sh_gap_lo), "mm, 4층 판 ", fmt(sh_gap_hi), "mm, 층 서포트 ", fmt(sh_gap_sup), "mm",
+             min(sh_gap_lo, sh_gap_hi, sh_gap_sup) < 1 ? "  ← 1mm 미만" : "", " / 관 밖 부분은 |y| ", fmt(tube[2]), " (판 귀 ", layer_out / 2, ")"));
+    echo(str("끄덕임: 아래로 ", nod_free_down, "°, 위로 ", nod_free_up, "°까지 안 닿음 (목표 아래 ", head_nod()[1], "°, 위 ", head_nod()[0], "°, 60° 넘으면 60)",
+             nod_free_down < head_nod()[1] || nod_free_up < head_nod()[0] ? "  ← 목표 미달" : ""));
+    echo(str("층 높이 ", [for (i = [1 : n_layers]) layer_bot(i)], "mm (바닥면)"));
+    echo(str("판 고정 볼트 ", len(fixings), "개 중 큰 구멍과 어긋난 것 ", len(bad_fix), "개", bad_fix));
+    echo(str("겹침 ", len(clashes), "개"));
+    for (c = clashes) echo(str("  겹침: ", c));
+    for (o = outside) echo(str("  층 밖: ", o));
+    for (t = too_tall) echo(str("  다음 층에 닿음: ", t));
+}

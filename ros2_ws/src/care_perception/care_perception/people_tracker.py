@@ -33,10 +33,10 @@ from std_msgs.msg import String
 from care_interfaces.msg import InteractionState, Person, PersonArray
 from care_interfaces.action import RegisterFace
 from care_perception.people_utils import (
-    FER_EVERY_SEC, JUDGE_PROMPT, REGISTER_GAP_SEC, SCENE_ACTIONS, VOTE_FRAMES,
-    FaceBaseline, FaceDisplay, IdentityVote, check_registration,
-    clip_valence, deproject, face_center_depth, face_is_in_frame, final_emotion_action,
-    JudgeRequest, id_confidence, judgments_for, parse_judge, stable_state,
+    FER_EVERY_SEC, JUDGE_PROMPT, JUDGMENT_KEEP, REGISTER_GAP_SEC, SCENE_ACTIONS,
+    CoverEnd, FaceBaseline, FaceDisplay, IdentityVote, check_registration,
+    check_cover, clip_valence, confirm_cover, deproject, face_center_depth, face_is_in_frame, final_emotion_action,
+    JudgeRequest, id_confidence, judgments_for, parse_judge, person_without_face, stable_state,
 )
 from care_perception.realsense_fall import read_image
 
@@ -109,7 +109,9 @@ class PeopleTracker(Node):
         self.face_future = None
         self.vlm_future = None
         self.latest = None             # (header, people[dict], jpeg, 분석 끝난 시각, 프레임 받은 시각)
-        self.judgments = deque(maxlen=VOTE_FRAMES)
+        self.judgments = deque(maxlen=JUDGMENT_KEEP)
+        self.cover_end = CoverEnd()
+        self.present_at = float("-inf")   # 사람이 있다고 마지막으로 확인한 시각 (얼굴 또는 Gemma 다수결)
         self.baseline = FaceBaseline()
         self.display = FaceDisplay()
         self.next_vlm_at = 0.0
@@ -333,7 +335,7 @@ class PeopleTracker(Node):
         """지금 보낼 사람의 Gemma 판단 다수결. 꺼져 있거나 남은 판단이 부족하면 None (판단 불가)."""
         if not self.get_parameter("use_vlm").value:
             return None
-        return stable_state(judgments)
+        return confirm_cover(stable_state(judgments), judgments)
 
     # ---------- 5Hz 주기 ----------
     def tick(self):
@@ -347,12 +349,15 @@ class PeopleTracker(Node):
             self.face_future.header = color.header
             self.face_future.frame_at = frame_at
         if (self.get_parameter("use_vlm").value and self.vlm_future is None
-                and self.latest is not None and now >= self.next_vlm_at and not self.talk_busy(now)):
+                and self.latest is not None and now >= self.next_vlm_at and not self.talk_busy(now)
+                # 카메라가 멈췄을 때 같은 사진을 계속 보내면 사진 한 장이 다수결 여러 표가 된다
+                and now - self.latest[3] <= float(self.get_parameter("max_age_s").value)):
             request = JudgeRequest()
             self.vlm_future = self.vlm_pool.submit(self.judge, self.latest[2], request)
             self.vlm_future.request = request
             self.vlm_future.captured_at = self.latest[4]
             people = self.latest[1]
+            self.vlm_future.face_visible = bool(people)
             self.vlm_future.scene_person_id = (
                 people[0]["person_id"] if len(people) == 1 else Person.UNKNOWN_ID if not people else None
             )
@@ -370,6 +375,7 @@ class PeopleTracker(Node):
                 self.last_face_error = now
             return
         self.latest = (future.header, people, jpeg, now, future.frame_at)
+        self.cover_end.update(future.frame_at, bool(people))
         scores = people[0]["face_scores"] if people else None
         baseline_state = self.baseline.state
         delta = self.baseline.delta if baseline_state in ("평소", "밝아짐", "가라앉음") else None
@@ -399,9 +405,12 @@ class PeopleTracker(Node):
             self.get_logger().info(
                 f"Gemma 장면 판단 시간 · 최근 {len(times)}번 평균 {sum(times) / len(times):.1f}초, 최대 {max(times):.1f}초")
         if result is not None:
+            result = check_cover(result, future.face_visible)
             result["scene_person_id"] = future.scene_person_id
             result["captured_at"] = future.captured_at
             self.judgments.append(result)
+            if result["action"] == "cover_face":   # 확인에 필요한 다음 판단을 쉬지 않고 바로 보낸다
+                self.next_vlm_at = now
 
     def publish(self, now):
         if self.latest is None or now - self.latest[3] > float(self.get_parameter("max_age_s").value):
@@ -409,11 +418,15 @@ class PeopleTracker(Node):
         header, people = self.latest[:2]
         # 판단은 보낼 때 찍힌 사람별로 나눠 쓴다 (얼굴이 없으면 얼굴 없이 찍은 판단만)
         target = people[0]["person_id"] if people else Person.UNKNOWN_ID
-        judgments = judgments_for(self.judgments, target, now, float(self.get_parameter("vlm_max_age_s").value))
+        max_age = float(self.get_parameter("vlm_max_age_s").value)
+        judgments = judgments_for(self.cover_end.keep(self.judgments), target, now, max_age)
         stable = self.current_stable(judgments)
         emotion, action = final_emotion_action(stable, self.baseline.state)
-        if not people and stable is not None and stable["present"]:
-            # 얼굴은 안 보이지만 Gemma는 사람을 봄 (예: 손으로 얼굴 가림) → 신원·표정·위치는 모름으로 보냄
+        if people or (stable is not None and stable["present"]):
+            self.present_at = now
+        if (not people and self.get_parameter("use_vlm").value
+                and person_without_face(stable, now, self.present_at, max_age)):
+            # 얼굴은 안 보이지만 Gemma는 사람을 봄 (예: 손으로 얼굴 가림) 또는 아직 판단 중 → 신원·표정·위치는 모름으로 보냄
             # 표정 모델은 "얼굴 안 보임" → 기존 규칙대로 Gemma의 슬픔·화남은 unknown, 나머지는 Gemma 판단
             # 신원은 기존 앱처럼 확정 ID가 아직 살아 있으면(얼굴 없음 5회 전) 그대로 쓴다
             person_id, confidence = Person.UNKNOWN_ID, 0.0
@@ -441,7 +454,9 @@ class PeopleTracker(Node):
             latest_judgment = judgments[-1]
             person_id = people[0]["person_id"]
             if latest_judgment["person"] == 1 and latest_judgment["scene_person_id"] == person_id:
-                scene = {"person_id": person_id, "event": latest_judgment["event"]}
+                # 아직 확정하지 않은 얼굴 가림은 장면 설명으로도 대화에 넘기지 않는다
+                unconfirmed = latest_judgment["action"] == "cover_face" and action != "cover_face"
+                scene = {"person_id": person_id, "event": "" if unconfirmed else latest_judgment["event"]}
                 if action in SCENE_ACTIONS and latest_judgment["action"] == action:
                     scene["action"] = action
         self.scene_context.publish(String(data=json.dumps(scene, ensure_ascii=False)))

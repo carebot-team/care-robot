@@ -18,6 +18,12 @@ import threading
 import time
 import urllib.parse
 
+# 저장해 둘 장면 판단 개수. 모든 사람이 같이 쓰므로 VOTE_FRAMES보다 크게 두어,
+# 얼굴 인식이 끊겼다 이어져도 한 사람의 판단이 VOTE_MIN_FRAMES개 남게 한다
+JUDGMENT_KEEP = 10
+COVER_MIN_RUN = 3        # cover_face는 연속 이 개수만큼 나와야 인정
+COVER_END_SEC = 1.0      # 얼굴이 이 시간(초) 넘게 계속 보이면 얼굴 가림이 끝난 것으로 봄
+
 # ----- voice_vision_chat_moonshine.py와 같은 값 -----
 VOTE_FRAMES = 5          # 사람 유무·감정에 쓰는 최근 판단 개수
 ACTION_VOTE_FRAMES = 3   # 짧은 행동은 최근 3회만 따로 다수결
@@ -210,6 +216,35 @@ def judgments_for(judgments, person_id, now, max_age):
     return kept[::-1]
 
 
+class CoverEnd:
+    """얼굴이 다시 보이면 그 전에 찍은 cover_face 판단을 다수결에서 뺀다.
+
+    저장 개수(JUDGMENT_KEEP)를 늘리면 끝난 얼굴 가림이 더 오래 남는다. 얼굴이 계속 보이는 것은
+    가림이 끝났다는 확실한 근거이고 Gemma 판단보다 빨리(5Hz) 알 수 있다.
+    다른 동작은 얼굴이 보인다고 틀린 판단이 되지 않으므로 그대로 둔다.
+    """
+
+    def __init__(self):
+        self.since = None                 # 얼굴이 계속 보이기 시작한 시각 (안 보이면 None)
+        self.frame_at = float("-inf")
+        self.ended_at = float("-inf")     # 이 시각 전에 찍은 cover_face는 쓰지 않음
+
+    def update(self, frame_at, face_present):
+        if frame_at - self.frame_at > COVER_END_SEC:   # 중간에 영상이 끊겼으면 처음부터
+            self.since = None
+        self.frame_at = frame_at
+        if not face_present:
+            self.since = None
+            return
+        if self.since is None:
+            self.since = frame_at
+        if frame_at - self.since >= COVER_END_SEC:
+            self.ended_at = self.since
+
+    def keep(self, judgments):
+        return [j for j in judgments if j["action"] != "cover_face" or j["captured_at"] >= self.ended_at]
+
+
 def stable_state(recent):
     """최근 장면 판단(최대 VOTE_FRAMES개) → 항목별 다수결. 기존 StateTracker.stable()과 같음.
 
@@ -276,6 +311,39 @@ class FaceBaseline:
             else:
                 self.state, self.down_since = "평소", None
         return self.state
+
+
+def check_cover(result, face_visible):
+    """같은 사진에서 얼굴이 검출됐으면 cover_face를 none으로 바꾼다 (안경 만지기, 턱 괴기 등의 오감지 막기)."""
+    if face_visible and result["action"] == "cover_face":
+        return {**result, "action": "none", "event": ""}   # 장면 설명에도 가렸다고 적혀 있을 수 있음
+    return result
+
+
+def person_without_face(stable, now, present_at, max_age):
+    """얼굴이 안 보일 때도 사람이 있다고 보낼지 정한다.
+
+    Gemma 판단이 3개 모이기 전(stable None)은 "판단 중"이다. 이때 빈 목록을 보내면 대화 쪽이 사람이
+    나갔다고 보고, 다시 사람이 확인될 때 새 사람 등장 인사를 한다. 그래서 방금까지 있던 사람은 있다고 본다.
+    present_at: 사람이 있다고 마지막으로 확인한 시각. max_age가 지나도 판단이 없으면(Gemma 끊김) 없다고 본다.
+    """
+    if stable is not None:
+        return stable["present"]
+    return now - present_at <= max_age
+
+
+def confirm_cover(stable, judgments):
+    """cover_face는 최근 VOTE_FRAMES개 안에 연속 COVER_MIN_RUN개가 있을 때만 인정한다. 아니면 none.
+
+    cover_face는 로봇이 "괜찮으세요?"라고 먼저 말을 거는 이유가 되므로, 늦더라도 오감지를 줄인다.
+    한 번 확정된 뒤에는 판단 하나가 틀려도 바로 풀리지 않게 3개 중 2개 다수결을 그대로 쓴다.
+    """
+    if stable is None or stable["action"] != "cover_face":
+        return stable
+    covered = [j["action"] == "cover_face" for j in judgments if j["person"] > 0][-VOTE_FRAMES:]
+    if any(all(covered[i:i + COVER_MIN_RUN]) for i in range(len(covered) - COVER_MIN_RUN + 1)):
+        return stable
+    return {**stable, "action": "none"}
 
 
 def vlm_dark_doubtful(emotion, face_state):

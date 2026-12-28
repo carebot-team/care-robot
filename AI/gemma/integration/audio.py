@@ -28,6 +28,8 @@ def ssh():
 
 
 def peer_command(mode):
+    if os.environ.get("MOBI_AUDIO") == "pc":  # PC 마이크·스피커로 시험 (Orin 불필요)
+        return [sys.executable, "-X", "utf8", "-Bu", "-m", "gemma.voice.pc_peer", mode]
     launcher = {
         "trial": "~/mobi-gemma-trial/orin.sh",
         "mobi": "~/mobi/mobi",

@@ -3,7 +3,10 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from care_perception.people_utils import JudgeRequest, judgments_for, stable_state
+from care_perception.people_utils import (
+    CoverEnd, JudgeRequest, check_cover, confirm_cover, judgments_for,
+    person_without_face, stable_state,
+)
 
 MAX_AGE = 20.0
 
@@ -60,6 +63,69 @@ def test_votes_before_long_gap_are_dropped():
     recent = [judgment("A", "clap", captured_at=60.0)] * 2 + [judgment("A", "none", captured_at=95.0)]
     assert judgments_for(recent, "A", 100.0, MAX_AGE) == recent[2:]
     assert stable_for(recent, "A") is None
+
+
+def cover_end(*frames):
+    end = CoverEnd()
+    for frame_at, face in frames:
+        end.update(frame_at, face)
+    return end
+
+
+COVERED = [judgment("unknown", "cover_face", captured_at=t) for t in (90.0, 93.0, 96.0)]
+
+
+def test_old_cover_face_is_dropped_when_face_returns():
+    # 97초부터 얼굴이 계속 보였으면, 다시 고개를 돌려 얼굴이 안 보여도 예전 가림을 쓰지 않는다
+    end = cover_end((96.0, False), (97.0, True), (97.5, True), (98.0, True), (99.0, False))
+    assert stable_for(COVERED, "unknown")["action"] == "cover_face"
+    assert stable_for(end.keep(COVERED), "unknown") is None
+    # 그 뒤 다시 가린 것과 다른 동작은 그대로 쓴다
+    again = [judgment("unknown", "cover_face", captured_at=t) for t in (99.0, 99.5, 100.0)]
+    assert end.keep(COVERED + again) == again
+    clap = [judgment("unknown", "clap", captured_at=90.0)]
+    assert end.keep(clap) == clap
+
+
+def test_brief_face_does_not_end_cover():
+    # 가리는 중에 얼굴이 잠깐 잡힌 것(1초 미만)이나 영상이 끊긴 사이는 가림이 끝난 것으로 보지 않는다
+    end = cover_end((97.0, True), (97.6, True), (97.8, False), (98.0, True), (98.6, True))
+    assert end.keep(COVERED) == COVERED
+    assert cover_end((97.0, True), (99.5, True)).keep(COVERED) == COVERED
+
+
+def confirmed(*actions):
+    recent = [judgment("unknown", a, captured_at=90.0 + i) for i, a in enumerate(actions)]
+    stable = confirm_cover(stable_state(recent), recent)
+    return stable and stable["action"]
+
+
+def test_cover_face_needs_three_in_a_row():
+    cover = "cover_face"
+    assert confirmed(cover, cover) is None
+    assert confirmed(cover, cover, cover) == cover
+    assert confirmed(cover, cover, "none") == "none"
+    assert confirmed(cover, "none", cover, cover) == "none"
+    assert confirmed(cover, cover, cover, "none") == cover      # 확정된 뒤 하나 틀린 것은 유지
+    assert confirmed(cover, cover, cover, "none", "none") == "none"
+    assert confirmed("clap", "none", "clap") == "clap"          # 다른 동작은 그대로
+
+
+def test_cover_face_is_ignored_when_face_is_visible():
+    cover, clap = judgment("A", "cover_face"), judgment("A", "clap")
+    assert check_cover(cover, True)["action"] == "none"
+    assert check_cover(cover, False) == cover
+    assert check_cover(clap, True) == clap
+    assert check_cover({**cover, "event": "A person is covering the face."}, True)["event"] == ""
+
+
+def test_person_stays_while_judging_without_face():
+    # 얼굴이 안 보인 뒤 판단이 모이기 전에는 "판단 중"으로 사람을 유지한다 (새 사람 인사 막기)
+    assert person_without_face(None, 109.0, 100.0, MAX_AGE)
+    assert not person_without_face(None, 121.0, 100.0, MAX_AGE)          # 판단이 계속 안 오면 없다고 봄
+    assert not person_without_face(None, 5.0, float("-inf"), MAX_AGE)    # 처음부터 아무도 없었음
+    assert person_without_face({"present": True}, 200.0, 100.0, MAX_AGE)
+    assert not person_without_face({"present": False}, 101.0, 100.0, MAX_AGE)   # 나간 것이 확인되면 바로 없음
 
 
 class SlowGemma:

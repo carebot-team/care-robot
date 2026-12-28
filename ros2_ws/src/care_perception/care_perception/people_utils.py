@@ -21,6 +21,7 @@ import urllib.parse
 # 저장해 둘 장면 판단 개수. 모든 사람이 같이 쓰므로 VOTE_FRAMES보다 크게 두어,
 # 얼굴 인식이 끊겼다 이어져도 한 사람의 판단이 VOTE_MIN_FRAMES개 남게 한다
 JUDGMENT_KEEP = 10
+COVER_END_SEC = 1.0      # 얼굴이 이 시간(초) 넘게 계속 보이면 얼굴 가림이 끝난 것으로 봄
 
 # ----- voice_vision_chat_moonshine.py와 같은 값 -----
 VOTE_FRAMES = 5          # 사람 유무·감정에 쓰는 최근 판단 개수
@@ -212,6 +213,33 @@ def judgments_for(judgments, person_id, now, max_age):
         kept.append(j)
         newer_at = j["captured_at"]
     return kept[::-1]
+
+
+class CoverEnd:
+    """얼굴이 다시 보이면 그 전에 찍은 cover_face 판단을 다수결에서 뺀다.
+
+    저장 개수(JUDGMENT_KEEP)를 늘리면 끝난 얼굴 가림이 더 오래 남는다. 얼굴이 계속 보이는 것은
+    가림이 끝났다는 확실한 근거이고 Gemma 판단보다 빨리(5Hz) 알 수 있다.
+    다른 동작은 얼굴이 보인다고 틀린 판단이 되지 않으므로 그대로 둔다.
+    """
+
+    def __init__(self):
+        self.since = None                 # 얼굴이 계속 보이기 시작한 시각
+        self.seen_at = float("-inf")
+        self.ended_at = float("-inf")     # 이 시각 전에 찍은 cover_face는 쓰지 않음
+
+    def update(self, frame_at, face_present):
+        if not face_present:
+            self.since = None
+            return
+        if self.since is None or frame_at - self.seen_at > COVER_END_SEC:   # 중간에 영상이 끊겼으면 처음부터
+            self.since = frame_at
+        self.seen_at = frame_at
+        if frame_at - self.since >= COVER_END_SEC:
+            self.ended_at = self.since
+
+    def keep(self, judgments):
+        return [j for j in judgments if j["action"] != "cover_face" or j["captured_at"] >= self.ended_at]
 
 
 def stable_state(recent):

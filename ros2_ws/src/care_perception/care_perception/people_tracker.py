@@ -34,7 +34,7 @@ from care_interfaces.msg import InteractionState, Person, PersonArray
 from care_interfaces.action import RegisterFace
 from care_perception.people_utils import (
     FER_EVERY_SEC, JUDGE_PROMPT, JUDGMENT_KEEP, REGISTER_GAP_SEC, SCENE_ACTIONS,
-    FaceBaseline, FaceDisplay, IdentityVote, check_registration,
+    CoverEnd, FaceBaseline, FaceDisplay, IdentityVote, check_registration,
     clip_valence, deproject, face_center_depth, face_is_in_frame, final_emotion_action,
     JudgeRequest, id_confidence, judgments_for, parse_judge, stable_state,
 )
@@ -110,6 +110,7 @@ class PeopleTracker(Node):
         self.vlm_future = None
         self.latest = None             # (header, people[dict], jpeg, 분석 끝난 시각, 프레임 받은 시각)
         self.judgments = deque(maxlen=JUDGMENT_KEEP)
+        self.cover_end = CoverEnd()
         self.baseline = FaceBaseline()
         self.display = FaceDisplay()
         self.next_vlm_at = 0.0
@@ -372,6 +373,7 @@ class PeopleTracker(Node):
                 self.last_face_error = now
             return
         self.latest = (future.header, people, jpeg, now, future.frame_at)
+        self.cover_end.update(future.frame_at, bool(people))
         scores = people[0]["face_scores"] if people else None
         baseline_state = self.baseline.state
         delta = self.baseline.delta if baseline_state in ("평소", "밝아짐", "가라앉음") else None
@@ -411,7 +413,8 @@ class PeopleTracker(Node):
         header, people = self.latest[:2]
         # 판단은 보낼 때 찍힌 사람별로 나눠 쓴다 (얼굴이 없으면 얼굴 없이 찍은 판단만)
         target = people[0]["person_id"] if people else Person.UNKNOWN_ID
-        judgments = judgments_for(self.judgments, target, now, float(self.get_parameter("vlm_max_age_s").value))
+        judgments = judgments_for(self.cover_end.keep(self.judgments), target, now,
+                                  float(self.get_parameter("vlm_max_age_s").value))
         stable = self.current_stable(judgments)
         emotion, action = final_emotion_action(stable, self.baseline.state)
         if not people and stable is not None and stable["present"]:

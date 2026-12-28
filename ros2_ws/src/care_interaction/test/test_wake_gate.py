@@ -36,16 +36,18 @@ def gate():
 
 def test_same_call_rule_as_voice_mode():
     source = (ROOT / "AI/gemma/voice/wake.py").read_text(encoding="utf-8")
-    assert f'r"{CALL.pattern}"' in source
+    names = {}
+    exec(source, names)
+    assert names["CALL_PATTERN"] == CALL.pattern
 
 
-@pytest.mark.parametrize("text", ["오늘 뭐 할까?", "어제 모비야 불렀어", "모비야구", "모비", "모비아", "그만"])
+@pytest.mark.parametrize("text", ["오늘 뭐 할까?", "어제 모비야 불렀어", "모비야구", "모비는 귀여워", "비야", "모피어스", "영화 무비 보자", "그만"])
 def test_not_called(gate, text):
     assert gate.hear(text) == "" and not gate.called
     assert gate.hear("다음 말") == ""
 
 
-@pytest.mark.parametrize("text", ["모비야", "모비야.", "모 비 야！"])
+@pytest.mark.parametrize("text", ["모비야", "모비야.", "모 비 야！", "모비아", "모비여", "무비야?", "보비야", "모삐야", "모비", "야, 모비야", "모비야 모비야!"])
 def test_call_only(gate, text):
     assert gate.hear(text) == "" and gate.called
     assert gate.hear("몇 시야?") == "몇 시야?" and not gate.called

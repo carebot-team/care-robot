@@ -202,7 +202,7 @@ def test_not_okay_reply_never_gets_okay_answer(robot):
 def test_ignores_speech_until_called(robot):
     heard = []
     robot.node.publish_heard = lambda text, action_id=0: heard.append(text)
-    hear(robot, "오늘 뉴스입니다", "모비아 안녕")
+    hear(robot, "오늘 뉴스입니다", "모비가 안녕")
     assert robot.rt.said == [] and heard == []
     assert robot.node.state_value[0] == "idle"
     hear(robot, "모비야, 몇 시야?", "고마워")

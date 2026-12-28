@@ -44,8 +44,9 @@ LISTEN_MODE = os.environ.get("MOBI_LISTEN_MODE", "mic")  # "keyboard" | "mic" | 
 LISTEN_SEC = 2               # 말이 시작되기를 기다리는 시간(초). 짧을수록 먼저 말 걸기가 빨라짐
 END_SILENCE_SEC = 0.8        # mic 모드: 말하다가 이만큼 조용하면 말이 끝난 것으로 봄(초)
 MAX_SPEECH_SEC = 10          # mic 모드: 한 번에 최대로 듣는 시간(초)
-MIC_DEVICE = "plughw:CARD=Device,DEV=0"  # USB PnP Sound Device (카드 번호가 바뀌어도 이름으로 선택)
+MIC_DEVICE = "plughw:CARD=Device,DEV=0"  # ReSpeaker가 없을 때 쓰는 USB PnP 마이크 (ReSpeaker는 find_mic이 자동으로 찾음)
 SILENCE_RMS = 300            # mic 모드: 이보다 작은 소리는 '조용함'으로 처리 (실측해서 조정)
+RESPEAKER_SILENCE_RMS = 900  # ReSpeaker 음성 인식용 채널은 조용할 때도 100~500이 나와 기준을 높임 (12/28 Orin 실측)
 STT_LANGUAGE = "ko"          # Moonshine 한국어 tiny 모델
 
 TTS_MODE = "typecast"        # "print"(글자만) | "typecast"(클라우드, 인터넷 필요) | "melo" | "supertonic"
@@ -319,6 +320,30 @@ def keyboard_input(timeout):
     return line
 
 
+def find_mic():
+    """(ALSA 장치, 채널 수, 쓸 채널, 조용함 기준). ReSpeaker XVF3800이 있으면 음성 인식용 채널을 쓴다.
+
+    채널을 평균 내면 음성 인식용 소리가 망가지므로 원래 채널 수로 녹음해 하나만 고른다.
+    규칙과 MOBI_MIC_NAME, MOBI_MIC_CHANNEL은 Gemma 음성 모드(AI/gemma/voice/devices.py)와 같다.
+    """
+    import importlib.util
+    path = Path(__file__).resolve().parents[1] / "gemma/voice/devices.py"
+    if not path.exists():
+        return MIC_DEVICE, 1, 0, SILENCE_RMS
+    spec = importlib.util.spec_from_file_location("mobi_voice_devices", path)
+    devices = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = devices      # dataclass가 모듈을 찾을 수 있게 함
+    spec.loader.exec_module(devices)
+    try:
+        mic = devices.capture_device()
+    except (RuntimeError, ValueError) as error:
+        if os.environ.get("MOBI_MIC_NAME"):   # 직접 고른 마이크가 없으면 다른 마이크로 바꾸지 않는다
+            print(f"[경고] 마이크 선택 실패: {error}")
+            return "plughw:CARD=none,DEV=0", 1, 0, SILENCE_RMS
+        return MIC_DEVICE, 1, 0, SILENCE_RMS
+    return mic.alsa, mic.channels, mic.channel, RESPEAKER_SILENCE_RMS if mic.respeaker else SILENCE_RMS
+
+
 class Listener:
     """listen() → 사람이 한 말(글자). 아무 말 없으면 ''"""
 
@@ -367,9 +392,10 @@ class Listener:
 
     def _start_recorder(self):
         """들을 때만 arecord를 실행해 대화 처리 중 버퍼가 넘치지 않게 함."""
+        device, self.channels, self.channel, self.silence = find_mic()
         self.rec = subprocess.Popen(
-            ["arecord", "-q", "-D", MIC_DEVICE, "-f", "S16_LE", "-r", "16000",
-             "-c", "1", "-t", "raw"],
+            ["arecord", "-q", "-D", device, "-f", "S16_LE", "-r", "16000",
+             "-c", str(self.channels), "-t", "raw"],
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
 
     def _stop_recorder(self):
@@ -392,11 +418,11 @@ class Listener:
         chunks, started, quiet, waited, total = [], False, 0.0, 0.0, 0.0
         pre = deque(maxlen=3)             # 말 시작 직전 0.3초도 같이 넣어 첫 글자 잘림 방지
         while True:
-            raw = self.rec.stdout.read(n * 2)
-            if not raw:
+            raw = self.rec.stdout.read(n * 2 * self.channels)
+            if len(raw) < n * 2 * self.channels:
                 raise RuntimeError("마이크 녹음이 끊김 (arecord 확인)")
-            x = np.frombuffer(raw, dtype=np.int16)
-            loud = float(np.sqrt(np.mean(x.astype(np.float64) ** 2))) >= SILENCE_RMS
+            x = np.frombuffer(raw, dtype=np.int16)[self.channel::self.channels]
+            loud = float(np.sqrt(np.mean(x.astype(np.float64) ** 2))) >= self.silence
             if not started:
                 pre.append(x)
                 waited += self.CHUNK_SEC

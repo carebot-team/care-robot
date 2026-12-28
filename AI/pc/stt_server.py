@@ -4,6 +4,7 @@
 import argparse
 import base64
 import json
+import os
 import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -80,11 +81,14 @@ def main():
     parser = argparse.ArgumentParser(description="Whisper STT 서버 (SSH 터널용)")
     parser.add_argument("--model", default="small", help="Whisper 모델 이름 또는 로컬 모델 폴더")
     parser.add_argument("--port", type=int, default=8082)
+    # 기본값 4개로는 짧은 말도 몇 초가 걸려 물리 코어만큼(최대 8개) 쓴다
+    parser.add_argument("--threads", type=int, default=max(4, min(8, (os.cpu_count() or 8) // 2)),
+                        help="받아쓰기에 쓸 CPU 스레드 수")
     args = parser.parse_args()
 
     with HTTPServer(("127.0.0.1", args.port), SttHandler) as server:
-        print(f"[STT] Whisper {args.model} / CPU INT8 로딩 중...", flush=True)
-        server.engine = WhisperEngine(args.model, remote_url="", log_transcript=False)
+        print(f"[STT] Whisper {args.model} / CPU INT8 · 스레드 {args.threads}개 로딩 중...", flush=True)
+        server.engine = WhisperEngine(args.model, remote_url="", log_transcript=False, cpu_threads=args.threads)
         print(f"[STT] 준비 완료 · http://127.0.0.1:{server.server_port}", flush=True)
         try:
             server.serve_forever()

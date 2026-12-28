@@ -3,6 +3,8 @@
 import importlib.util
 from pathlib import Path
 import sys
+import threading
+import time
 import types
 
 import pytest
@@ -121,3 +123,45 @@ def test_whisper_checks_call_before_commands(gate, capsys, monkeypatch):
     assert "TV" not in capsys.readouterr().out
     assert turn("모비야, TV 꺼 줘") == whisper.UNCONNECTED["tv"]
     assert turn("고마워") == "모델:고마워"
+
+
+def test_listens_while_whisper_is_working(monkeypatch):
+    """받아쓰기를 기다리는 동안 한 말도 다음 듣기에서 쓰고, 로봇이 말하기 전에는 버린다."""
+    spec = importlib.util.spec_from_file_location("real_whisper", ROOT / "AI/orin/voice_vision_chat_whisper.py")
+    whisper = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, "real_whisper", whisper)
+    spec.loader.exec_module(whisper)
+    started, killed = [], threading.Event()
+
+    class Recorder:
+        def __init__(self, mode):
+            self.unavailable = None
+
+        def _start_recorder(self):
+            self.rec = types.SimpleNamespace(terminate=killed.set)
+
+        def _stop_recorder(self):
+            self.rec = None
+
+        def _record_utterance(self):
+            started.append(len(started) + 1)
+            if len(started) == 3:          # 버려질 때까지 끝나지 않는 녹음
+                assert killed.wait(5)
+                raise RuntimeError("녹음 중단")
+            return started[-1]
+
+        def close(self):
+            pass
+
+    class Engine:
+        def transcribe(self, audio, hint=None):
+            time.sleep(0.1)
+            assert len(started) > audio    # 받아쓰는 동안 다음 녹음이 이미 시작됨
+            return {1: "", 2: "모비야"}[audio]
+
+    rt = types.SimpleNamespace(Listener=Recorder, LISTEN_SEC=0, make_line=None)
+    whisper.install_whisper(rt, Engine())
+    ear = rt.Listener("mic")
+    assert ear.listen() == ""
+    assert ear.listen() == "모비야"        # 첫 받아쓰기 중에 녹음한 말
+    assert killed.is_set() and ear.ahead is None

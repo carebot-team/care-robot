@@ -248,6 +248,7 @@ class Conversation(Node):
             prompt_state = self.with_robot_emotion(prompt_state, person_id)
             line = rt.make_line(kind, prompt_state, user_text, b"", history, opener=opener)
         self.publish_state(InteractionState.SPEAKING, action_id=action_id)
+        getattr(self.ear, "discard", lambda: None)()   # 미리 듣던 녹음에 로봇 목소리가 섞이지 않게 함
         self.mouth.say(line)
         self.gate.touch()
         if self.dashboard:

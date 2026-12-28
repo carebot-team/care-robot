@@ -7,6 +7,7 @@ import importlib
 import json
 import os
 import re
+import threading
 import time
 import unicodedata
 from dataclasses import dataclass
@@ -176,7 +177,7 @@ STT_MAX_HINT_CHARS = 512
 
 
 class WhisperEngine:
-    def __init__(self, model, *, remote_url=None, log_transcript=True):
+    def __init__(self, model, *, remote_url=None, log_transcript=True, cpu_threads=0):
         self.remote_url = (os.environ.get("STT_URL", "") if remote_url is None else remote_url).strip()
         self.log_transcript = log_transcript
         self.last_remote_warning = float("-inf")
@@ -187,7 +188,7 @@ class WhisperEngine:
             from faster_whisper import WhisperModel
         except ImportError as error:
             raise SystemExit("현재 Python 환경에 faster-whisper가 필요합니다.") from error
-        self.model = WhisperModel(model, device="cpu", compute_type="int8")
+        self.model = WhisperModel(model, device="cpu", compute_type="int8", cpu_threads=cpu_threads)
 
     def transcribe(self, audio, hint=None):
         started = time.monotonic()
@@ -283,6 +284,41 @@ def install_whisper(runtime, engine, audio_only=False, accept=None):
             super().__init__("keyboard")
             self.mode = mode
             self.unavailable = "듣기 꺼짐" if mode == "off" else None   # 대시보드에 보여줄 마이크 상태
+            self.ahead = None     # 받아쓰는 동안 미리 듣는 다음 녹음 (스레드, 결과)
+
+        def record(self):
+            self._start_recorder()
+            try:
+                return self._record_utterance()
+            finally:
+                self._stop_recorder()
+
+        def listen_ahead(self):
+            """받아쓰기를 기다리는 동안 한 말을 놓치지 않게 다음 녹음을 미리 시작한다."""
+            result = {}
+
+            def run():
+                try:
+                    result["audio"] = self.record()
+                except Exception as error:
+                    result["error"] = error
+
+            thread = threading.Thread(target=run, daemon=True)
+            self.ahead = (thread, result)
+            thread.start()
+
+        def discard(self):
+            """미리 들은 녹음을 버린다. 로봇이 말하기 전에 불러 자기 목소리를 듣지 않게 한다."""
+            ahead, self.ahead = self.ahead, None
+            while ahead and ahead[0].is_alive():
+                recorder_process = getattr(self, "rec", None)
+                if recorder_process is not None:
+                    recorder_process.terminate()
+                ahead[0].join(0.05)
+
+        def close(self):
+            self.discard()
+            super().close()
 
         def listen(self):
             nonlocal handled_turn
@@ -296,19 +332,29 @@ def install_whisper(runtime, engine, audio_only=False, accept=None):
             if self.mode == "off":
                 time.sleep(runtime.LISTEN_SEC)
                 return ""
-            self._start_recorder()
+            ahead, self.ahead = self.ahead, None
             try:
-                audio = self._record_utterance()
+                if ahead:
+                    ahead[0].join()
+                    if "error" in ahead[1]:
+                        raise ahead[1]["error"]
+                    audio = ahead[1]["audio"]
+                else:
+                    audio = self.record()
             except RuntimeError as error:   # 마이크가 없거나 끊겨도 대화 노드는 살아 있게 함
                 if not self.unavailable:
                     print(f"[경고] {error} · 마이크 없이 계속 ({runtime.MIC_DEVICE})")
                 self.unavailable = "마이크 없음"
                 time.sleep(runtime.LISTEN_SEC)
                 return ""
-            finally:
-                self._stop_recorder()
             self.unavailable = None
-            return transcribe_turn(audio)
+            if audio is None:
+                return transcribe_turn(None)
+            self.listen_ahead()
+            text = transcribe_turn(audio)
+            if text:              # 곧 대답하므로 그사이 녹음은 쓰지 않는다
+                self.discard()
+            return text
 
     def make_line(kind, st, text, image, history, opener=None):
         nonlocal handled_turn, pending

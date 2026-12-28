@@ -22,6 +22,25 @@ cd ..
 
 평가 결과는 AI/gemma/runs 아래에 저장합니다. 8개 고정 사례의 문맥 유무를 비교하고 이어서 새 약속을 정정하는 3턴 대화를 실행합니다. 문자열 일치는 보조 지표입니다. 원문을 함께 검토하세요. 이미지 모드는 관측 결과를 출력합니다. 모델이 지어낸 설명이 포함될 수 있으므로 독립 센서 증거로 사용하지 않습니다.
 
+## PC 마이크로 바로 시험 (Orin 불필요)
+
+Orin 없이 PC에 연결한 마이크와 스피커로 음성 대화를 시험합니다. 호출어, Whisper, Gemma, 대화 규칙은 Orin 음성 시험과 같습니다. 카메라, ROS 2, 로봇 제어는 포함하지 않습니다. 위 [PC 준비](#pc-준비)를 마친 뒤 저장소 루트에서 실행합니다.
+
+```powershell
+python -m pip install -r AI/gemma/requirements.txt
+$env:MOBI_WEIGHTS = 'C:\models\mobi'
+$env:MOBI_SERVER = 'C:\llama\llama-server.exe'
+$env:MOBI_WHISPER = 'C:\models\faster-whisper-small'
+.\AI\gemma\start-mobi-gemma-pc.cmd
+```
+
+“대기 중 · 모비야로 시작”이 나오면 “모비야”라고 부릅니다. 끝낼 때는 “그만”이라고 말하거나 `Ctrl+C`를 누릅니다. 시작할 때 주변 소음을 1초 재서 말소리 기준을 정하므로 그동안은 조용히 해 주세요.
+
+| 항목 | 설정 |
+| --- | --- |
+| MOBI_PC_MIC, MOBI_PC_SPEAKER | 장치 번호 또는 이름 일부. 생략하면 Windows 기본 장치. 맞는 장치가 없으면 목록을 보여 줍니다 |
+| TYPECAST_API_KEY, MOBI_TYPECAST_VOICE | 둘 다 있으면 Typecast로 답합니다(답변 텍스트가 외부로 전송됨). 없으면 Windows 한국어 음성을 씁니다 |
+
 ## Orin 음성 시험 준비
 
 이미 개인 시험용 `~/mobi/mobi`와 연속 대화용 음성 수신기를 설치한 경우 PC에서 `$env:MOBI_ORIN_LAYOUT = 'mobi'`를 설정해 사용합니다. 이때 아래 새 수신기 설치는 건너뜁니다. 경로가 달라도 자동으로 다른 서비스를 실행하지 않습니다.

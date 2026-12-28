@@ -326,4 +326,7 @@ if (report) {
     for (c = clashes) echo(str("  겹침: ", c));
     for (o = outside) echo(str("  층 밖: ", o));
     for (t = too_tall) echo(str("  다음 층에 닿음: ", t));
+    // 오린이 NVIDIA 데이터시트 크기(임시)라면 남는 자리. 실측 전이라 배치에는 아직 반영하지 않음
+    echo(str("[임시] 오린이 ", orin_kit, "이면: 팬 위 빈 공간 ", fmt(layer_bot(3) - layer_top(2) - osp[2] - orin_kit[2]), "mm (목표 ", orin_fan_clear, "), 01 안쪽보다 ",
+             fmt(orin_kit[0] - (osp[0] - 12)), " x ", fmt(orin_kit[1] - (osp[1] - 6)), "mm 큼"));
 }

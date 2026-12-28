@@ -1,6 +1,6 @@
 // 06 머리 프레임 (PLA) + 06b 화면 누름 막대 2개
 // 끄덕임 서보의 출력 혼과 보조 혼 양쪽에 팔(arm)로 붙고, 앞판에 화면(ESP32-S3 4.3")과 D435를 단다.
-// - 화면: 앞판 창 뒤에 유리를 대고, 뒤에서 누름 막대 2개(06b)로 누른다. 막대 돌기는 PCB 고정 구멍 자리(모서리, 부품 없음)를 누른다.
+// - 화면: 앞판 창 뒤에 유리를 대고, 뒤에서 누름 막대 2개(06b)로 누른다. 막대는 화면 뒷면의 고정 기둥 4개 끝에 닿고 M2.5 나사로 기둥에도 묶인다 (12/28 공식 STEP 반영. 막대 자리의 부품은 유리 앞면에서 11.0까지라 1.5 남음).
 // - D435: 02 D435 마운트의 바닥 날개를 선반 위에 M3 2개(50mm 간격)로 고정. 렌즈 앞은 앞판 창.
 // - 겉은 출력 껍데기(19) 또는 PP 시트(12)로 덮는다 (params의 head_cover. 둘레 리브에 M2 4개). 화면 USB-C, D435 케이블은 리브 홈을 지나 뒤로 돌아 시트 아래 트인 곳으로 나간다.
 // 좌표: 끄덕임 축 = 원점, x 앞, y 왼쪽, z 위 (고개를 들지도 숙이지도 않은 상태).
@@ -33,9 +33,8 @@ nod_up   = 20;
 glass_w   = screen_size[0];  glass_h = screen_size[1];
 glass_top = glass_z0 + glass_h;
 glass_x   = x_f - plate_t;                           // 유리 앞면
-pcb_back  = glass_x - screen_glass_t - screen_pcb_t;  // PCB 뒷면
-bar_x     = glass_x - screen_size[2] - 0.5;           // 누름 막대 앞면 (뒷면 부품보다 0.5 뒤)
-boss_h    = pcb_back - bar_x;                         // 막대 돌기 높이
+bar_x     = glass_x - screen_size[2];                 // 누름 막대 앞면 = 화면 고정 기둥 끝
+post_gap  = 0.3;                                      // 나사 기둥은 막대보다 이만큼 짧음 (막대가 화면을 먼저 누르게)
 hole_rows = [glass_z0 + (glass_h - screen_holes[1]) / 2, glass_z0 + (glass_h + screen_holes[1]) / 2];
 cam_z0    = glass_top + cam_gap;                      // D435 바닥
 cam_x     = glass_x - 1;                              // D435 앞면
@@ -111,7 +110,7 @@ module head_frame() {
                 translate([glass_x - screen_glass_t, sy > 0 ? gy : gy - 2, sz ? gz - 8 : gz - 2]) cube([screen_glass_t, 2, 10]);
             }
             // 누름 막대 나사 기둥 4개
-            for (sy = [-1, 1], zr = hole_rows) translate([bar_x, sy * post_y - 3, zr - 3]) cube([glass_x - bar_x, 6, 6]);
+            for (sy = [-1, 1], zr = hole_rows) translate([bar_x + post_gap, sy * post_y - 3, zr - 3]) cube([glass_x - bar_x - post_gap, 6, 6]);
             // 선반 (D435 마운트)
             translate([shelf_x0, -42, shelf_z1 - shelf_t]) cube([x_f - plate_t - shelf_x0, 84, shelf_t]);
             // 혼에 붙는 팔 2개: 축 둘레 원판 + 선반까지
@@ -141,13 +140,11 @@ module head_frame() {
     }
 }
 
-// 06b 화면 누름 막대: 앞(+x)으로 돌기 2개가 PCB 구멍 자리를 누름. 양 끝 M3 → 기둥
+// 06b 화면 누름 막대: 앞면이 화면 고정 기둥 끝을 누름. 안쪽 M2.5 2개 → 화면 기둥, 양 끝 M3 → 06 나사 기둥
 module clamp_bar() {
     difference() {
-        union() {
-            translate([-bar_t, -post_y - 4, -bar_h / 2]) cube([bar_t, 2 * post_y + 8, bar_h]);
-            for (s = [-1, 1]) translate([0, s * screen_holes[0] / 2, 0]) rotate([0, 90, 0]) cylinder(d = 5, h = boss_h);
-        }
+        translate([-bar_t, -post_y - 4, -bar_h / 2]) cube([bar_t, 2 * post_y + 8, bar_h]);
+        for (s = [-1, 1]) translate([0, s * screen_holes[0] / 2, 0]) rotate([0, 90, 0]) hole(m25_hole, 20);
         for (s = [-1, 1]) translate([0, s * post_y, 0]) rotate([0, 90, 0]) hole(m3_hole, 20);
     }
 }
@@ -155,11 +152,11 @@ module clamp_bar() {
 module head_frame_print() {
     // 앞판이 바닥: 이 좌표의 +x → 출력 -z
     translate([0, 0, x_f]) rotate([0, 90, 0]) head_frame();
-    // 막대 2개: 뒷면을 바닥에, 돌기는 위로
+    // 막대 2개: 뒷면을 바닥에
     for (i = [0, 1]) translate([z_top + 15 + i * 12, 0, bar_t]) rotate([0, 0, 0]) rotate([0, -90, 0]) clamp_bar();
 }
 
-assert(boss_h > 0.5, "누름 막대 돌기 높이가 너무 작습니다");
+assert(screen_size[2] - screen_pcb_back > 2.6, "누름 막대가 PCB 뒷면 부품에 닿습니다");   // 막대 자리 부품 높이 2.6 [공식 STEP]
 assert(bar_x - bar_t - 1 > arm_r, "팔 앞 끝이 화면 뒤 막대와 겹칩니다");
 assert(z_top - z_bot <= max_part_len_school, "머리 프레임이 학원 프린터보다 큽니다");
 
@@ -176,4 +173,4 @@ if (show_dummy && part != "print") {
     translate([cam_x, 0, cam_z0]) rotate([0, 0, -90]) dummy_d435();
     translate([-sts_shaft_x, 0, 0]) rotate([90, 0, 0]) dummy_sts3215_full();
 }
-echo(str("06 머리 프레임: ", 2 * half_w, " x ", z_top - z_bot, "mm, 혼 고정 M3 x ", arm_t + 2, "mm 8개(양쪽 4개씩), 누름 막대 M3 x 10 4개(기둥에 자가 탭), D435 마운트 M3 x 8 + 너트 2개. 막대 돌기 ", boss_h, "mm"));
+echo(str("06 머리 프레임: ", 2 * half_w, " x ", z_top - z_bot, "mm, 혼 고정 M3 x ", arm_t + 2, "mm 8개(양쪽 4개씩), 누름 막대 M3 x 10 4개(기둥에 자가 탭), 막대-화면 M2.5 x 6 4개, D435 마운트 M3 x 8 + 너트 2개"));

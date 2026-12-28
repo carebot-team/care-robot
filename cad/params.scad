@@ -48,6 +48,7 @@ orin_h = 21;      // 발 포함 높이 [확정]
 orin_hole_dx = 86;
 orin_hole_dy = 58;
 orin_hole_d  = m25_hole;   // M2.5 가정 [가정]
+orin_kit = [103, 90.5, 34.77]; // 발·포트·팬 포함 전체 크기 [임시: NVIDIA 데이터시트. 다른 NVIDIA 표는 100x79x21이라 실측해서 확정]. assembly가 이 크기일 때 문제를 알려 줌
 orin_fan_clear = 20;       // 방열 팬 위로 비울 높이 [확정 규칙]
 
 // ---------- RealSense D435 ----------
@@ -154,7 +155,7 @@ hub_slot    = [10, 3.5, 24.6, 3.6];   // 귀 긴 홈 [길이(폭 방향) [도면
 // 포트: 한 긴 변 = PWR LED·DC 잭·USB(업스트림)·DC 7~36V 나사 단자, 반대 긴 변 = USB1~4 (다운스트림) [도면]
 adapter_size = [42, 33, 12];   // 서보 어댑터 [확정] 높이는 [가정]
 nucleo_size = [82.5, 70, 20];  // Nucleo-F411RE + MPU-6050 [확정] 높이는 [가정]
-mpr121_size = [30, 25, 3];     // MPR121 알리 범용 보드 V12 [가정] 두께는 헤더 없이 (선 직접 납땜, 이슈 #11)
+mpr121_size = [30.48, 20.32, 3]; // MPR121 보드 [임시: SparkFun 원본 기판 파일. 산 것은 복제품이라 도착하면 확인] 두께는 헤더 없이 (선 직접 납땜, 이슈 #11)
 speaker_size = [44.6, 49.6, 22]; // 스피커 Seeed Mono Enclosed 4R 5W: 폭 x 높이 x 깊이 (귀 제외) [도면] Seeed 데이터시트 Hardware Overview
 // 스피커 귀 2개는 높이 방향 위아래. 소리는 앞면(콘), 케이블은 아래 귀 옆에서 나옴 (150mm, JST 2핀)
 spk_ear_pitch = 57.5;  // 귀 구멍 간격 [도면]
@@ -168,14 +169,15 @@ xvf_size    = [xvf_case_d, xvf_case_d, xvf_case_h];   // 조립 상자
 xvf_jst     = [-43.65, 13.7];  // 스피커 JST(PH 2핀, 보드 아랫면에 세움) 위치 [STEP x, z] (케이스 가운데 기준) [Seeed 보드 STEP]
 xvf_mount_h = 6;       // 18b 스페이서 높이: 케이스 바닥 → 4층 윗면 (JST 선이 바닥 구멍에서 옆으로 꺾여 나감)
 // 보드 구멍 4개 66 x 66 정사각, USB-C·3.5mm 잭은 가장자리 한 곳에 모여 있음 [도면]. 마이크 구멍은 로고가 있는 면 [위키]
-screen_size = [106.1, 67.8, 8.8]; // ESP32-S3-Touch-LCD-4.3 유리 외곽 x 높이 x 전체 두께 [도면]
+screen_size = [106.1, 67.9, 12.5]; // ESP32-S3-Touch-LCD-4.3 유리 외곽 x 높이 x 유리 앞면에서 뒷면 고정 기둥 끝까지 [공식 STEP] (왼쪽 끝 세로 커넥터만 16.9까지 나옴)
+screen_pcb_back = 8.5;            // 유리 앞면에서 PCB 뒷면까지 [공식 STEP]
 // 화면 보드 상세: Waveshare 문서 docs.waveshare.com/ESP32-S3-Touch-LCD-4.3 치수도 (터치판). [도면] = 이 그림
 screen_active   = [95.54, 54.36]; // 표시 영역 [도면]
 screen_act_off  = [5.33, 9.09];   // 표시 영역 ↔ 유리 끝: 앞에서 봐서 오른쪽, 아래 [도면]
 screen_glass_t  = 4.0;            // 유리 + LCD 두께 [도면]
 screen_pcb      = [106, 68];      // 뒤 PCB 외곽 [도면]
-screen_pcb_t    = 1.6;            // PCB 두께 [가정]
-screen_holes    = [98, 60];       // PCB 고정 구멍 4개 간격 (끝에서 4mm) [도면] 구멍 지름은 M2.5로 가정
+screen_pcb_t    = 1.6;            // PCB 두께 [공식 STEP]
+screen_holes    = [98, 60];       // 뒷면 고정 기둥(M2.5 암나사, 바깥 Ø5.5, 높이 4.0) 4개 간격 [공식 STEP]
 // 커넥터: 앞에서 봐서 오른쪽 끝 USB-C 2개(위에서 12.93, 32.90), 왼쪽 끝 HY2.0 단자들, 위쪽 끝 TF 카드, 아래쪽 노란 단자 [도면]
 // 머리 크기는 parts/06_head_frame.scad에서 계산 (head_x_front 등)
 arm_len     = 110;    // 어깨 2축에서 팔 끝까지 [가정] 팀 결정 전

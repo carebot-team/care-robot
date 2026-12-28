@@ -17,8 +17,9 @@ floor_t  = 3;
 pin_clr  = 8;                       // PCB 아랫면 높이 (바닥판 윗면 위). 모포 핀 길이 [가정]
 lip_up   = 4;                       // 턱이 PCB 아랫면 위로 올라오는 높이
 lip_t    = 2.4;  lip_tx = 1.2;      // y 쪽 턱 / x 쪽(얇은) 턱 두께
-post_l   = 10;                      // 모서리 기둥 길이 (y 방향, 모포 헤더 끝 바깥)
-post_w   = 6;                       // 모서리 기둥 폭 (x 방향)
+post_l   = 4;                       // 모서리 기둥 길이 (y 방향). 모포 핀이 USB 반대쪽 끝에서 5.0부터라 그 바깥만 받침 [ST 설계 파일을 옮긴 STEP]
+post_w   = 10;                      // 모서리 기둥 폭 (x 방향)
+lip_xl   = 10;                      // x 쪽 얇은 턱 길이 (보드 옆이라 핀과 무관)
 corner_l = 12;                      // 모서리 턱 x 길이 (y 끝)
 bd_l = nucleo_size[0];  bd_w = nucleo_size[1];   // 보드 y 길이, x 폭
 x_bd0 = 2;  x_bd1 = x_bd0 + bd_w;   // 보드 앞뒤 (조립의 xb + gap과 같음)
@@ -51,8 +52,8 @@ module nucleo_tray() {
                 translate([xa, sy > 0 ? hy - c - post_l : -hy + c, 0]) cube([post_w, post_l, floor_t + pin_clr]);
                 // y 끝 턱 (모서리 corner_l만)
                 translate([sx == 0 ? x_t0 : x_t1 - corner_l, sy > 0 ? hy : -yo, 0]) cube([corner_l, lip_t, floor_t + pin_clr + lip_up]);
-                // x 쪽 얇은 턱 (기둥 길이만)
-                translate([sx == 0 ? x_t0 : x_bd1 + c, sy > 0 ? hy - post_l : -yo, 0]) cube([lip_tx, post_l + lip_t, floor_t + pin_clr + lip_up]);
+                // x 쪽 얇은 턱
+                translate([sx == 0 ? x_t0 : x_bd1 + c, sy > 0 ? hy - lip_xl : -yo, 0]) cube([lip_tx, lip_xl + lip_t, floor_t + pin_clr + lip_up]);
             }
             // 끈 고리: y 끝 바깥 가운데, 다리 둘 + 윗판
             for (s = [-1, 1]) translate([(x_bd0 + x_bd1) / 2, s * (yo + loop_m / 2), 0]) difference() {
@@ -71,6 +72,7 @@ module nucleo_tray() {
 }
 
 assert(floor_t - m3_nut_h - 0.2 >= 0.4, "15 너트 자리 아래가 너무 얇습니다");
+assert(post_l <= 5.0 - 0.8, "15 기둥이 모포 핀에 닿습니다");
 assert(x_t0 >= 0.3 && x_t1 <= x_bd1 + 2 - 0.3, "15 받침이 판 뒤 끝이나 05a 어깨 받침에 닿습니다");
 assert(fix[1][1] - (m3_nut_af + c) / 2 / cos(30) > yo + loop_m, "15 앞쪽 너트가 끈 고리에 닿습니다");
 assert(fix_x[0] + (m3_nut_af + c) / 2 / cos(30) + fslot / 2 < (x_bd0 + x_bd1) / 2 - (strap_w + 2 * wall) / 2, "15 뒤쪽 너트가 끈 고리에 닿습니다");

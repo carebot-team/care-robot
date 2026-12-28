@@ -118,6 +118,7 @@ ssh.exe -NT -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ServerAlive
 if errorlevel 1 (
     echo SSH tunnel failed or was disconnected. Check the network and run this file again.
     echo If port 18081 or 18083 is in use on the Orin, close the previous tunnel and retry.
+    echo After a Wi-Fi drop the Orin can keep these ports busy for a while. Wait and run this file again, or restart the Orin.
     goto :fail_pop
 )
 popd

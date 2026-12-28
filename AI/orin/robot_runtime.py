@@ -89,7 +89,7 @@ MAX_REPLY_CHARS = 70         # 두 문장 합이 이보다 길면 첫 문장만 
 SHOW_RAW = False             # True면 sLM 원문([정리 전])과 [반복 감지]를 화면에 표시 (디버그용)
 USE_WEATHER = True           # True: 날씨 관련 말이면 weather.py로 실제 날씨를 [참고]에 넣음 (실패하면 "모른다" 힌트)
 USE_CLOCK = True             # True: "몇 시야" 같은 말이면 Orin 시계로 현재 시각을 [참고]에 넣음
-USE_SITUATION = True         # True: 매 턴 맨 앞에 [지금 상황] 줄(날짜·시각·날씨)을 넣음 (6차 학습 모델용)
+USE_SITUATION = True         # True: 매 턴 맨 앞에 [지금 상황] 줄(날짜·시각·날씨)을 넣음. 날씨는 날씨 이야기일 때만
 VOTE_FRAMES = 5              # 사람 유무·감정에 쓰는 최근 판단 개수
 ACTION_VOTE_FRAMES = 3       # 짧은 행동은 최근 3회만 따로 다수결
 VOTE_MIN_FRAMES = 3          # 시작 직후 최소 3회는 본 다음 상태를 확정
@@ -1118,13 +1118,19 @@ def hints_for(text):
     return list(dict.fromkeys(hints))                  # 같은 힌트 두 번 방지
 
 
-def situation_line():
-    """[지금 상황] 11월 16일 월요일 오후 3시 53분, 서울 강서구 대체로 맑음 16도"""
+def weather_topic(user_text, history):
+    """지금 말이나 바로 앞 어르신 말이 날씨·외출·옷 이야기인지 ("오늘 춥네" → "그러게" 까지 이어 줌)"""
+    said = [m["content"] for m in history if m["role"] == "user"][-1:] + [user_text or ""]
+    return any(WEATHER_SAY.search(t) or any(w in t for w in WEATHER_ASK) for t in said)
+
+
+def situation_line(with_weather=True):
+    """[지금 상황] 11월 16일 월요일 오후 3시 53분, 서울 강서구 대체로 맑음 16도 (날씨는 with_weather일 때만)"""
     now = datetime.now()
     ampm = "오전" if now.hour < 12 else "오후"
     line = (f"[지금 상황] {now.month}월 {now.day}일 {WEEKDAY[now.weekday()]}요일 "
             f"{ampm} {now.hour % 12 or 12}시 {now.minute}분")
-    w = weather.weather_short() if USE_WEATHER else None
+    w = weather.weather_short() if USE_WEATHER and with_weather else None
     return line + (f", {w}" if w else "")
 
 
@@ -1651,7 +1657,9 @@ def slm_line(kind, st, user_text, history, fallback):
         if direct:
             return direct
     messages = [{"role": "system", "content": SLM_SYSTEM + SLM_EMERGENCY_GUIDANCE}]
-    lines = [situation_line()] if USE_SITUATION else []
+    # 날씨는 날씨 이야기일 때만 넣음. 항상 넣으면 이름만 물어도 "오늘 쌀쌀하네요"를 덧붙임
+    talk_weather = kind == "reply" and weather_topic(user_text, history)
+    lines = [situation_line(talk_weather)] if USE_SITUATION else []
     # 대답할 때는 평온·행동 없음이면 관찰을 빼서 "편안하신가요?" 반복을 줄임 (먼저 말 걸 때는 항상 넣음)
     calm = st is None or (st["present"] and st["emotion"] in ("neutral", "unknown")
                           and not ACT_KO.get(st["action"]))
@@ -1685,10 +1693,10 @@ def slm_line(kind, st, user_text, history, fallback):
     current = "\n".join(lines)
     messages += fit_history(len(messages[0]["content"]) + len(current), history)
     messages.append({"role": "user", "content": current})
-    # 날씨를 말해도 되는 경우: 실제 날씨 값을 넣어 줬을 때, 또는 사람이 직접 날씨를 말했을 때 ("오늘 춥다")
+    # 날씨를 말해도 되는 경우: 날씨 이야기 중일 때 (실제 값도 이때만 넣음)
     real_weather = any("날씨:" in l for l in lines) or (bool(lines) and lines[0].startswith("[지금 상황]")
                                                         and lines[0].count(",") >= 1)
-    weather_ok = real_weather or (kind != "opener" and bool(WEATHER_SAY.search(user_text or "")))
+    weather_ok = real_weather or talk_weather
 
     recent = [m["content"] for m in history if m["role"] == "assistant"][-2:]
     line = ""

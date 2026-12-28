@@ -193,6 +193,12 @@ def hear(robot, *words):
     time.sleep(0.3)
 
 
+def test_not_okay_reply_never_gets_okay_answer(robot):
+    robot.detect_fall((0.2, "괜찮지가 않아"))
+    until(lambda: talk.FALL_HELP_TEXT in robot.rt.said)
+    assert talk.FALL_OK_TEXT not in robot.rt.said
+
+
 def test_ignores_speech_until_called(robot):
     heard = []
     robot.node.publish_heard = lambda text, action_id=0: heard.append(text)

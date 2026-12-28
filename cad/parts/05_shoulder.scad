@@ -30,7 +30,9 @@ a_x1   = sts_l / 2 + c + 3;           // 앞 벽 앞면
 a_zb   = -sts_w / 2 - sh_base_t;      // 받침 바닥 = 3층 판 윗면
 a_fl_y = -(sh_pitch_y - 1.5);         // 안쪽 날개 끝 (로봇 가운데에서 1.5mm)
 a_slot_y = 1.5 + 2 + sh_slot_len / 2 - sh_pitch_y;   // 긴 홈 가운데 y
-a_slot_x = [a_x0 + 3.5, a_x0 + 3.5 + waffle_pitch_x];
+a_slot_x = [10.3, 22.3];              // 3층 큰 구멍 앞뒤 43, 55 (|좌우| 6). 서보 가운데는 층 가운데에서 32.7 앞
+a_wx0  = a_slot_x[0] - 3.5;           // 안쪽 날개 뒤 끝
+function shoulder_fix() = [for (x = a_slot_x) [x, 6]];
 
 // 서보 몸체 좌표 → 받침 좌표: 서보 길이 x는 뒤(-x), 폭 y는 위(+z), 출력 z는 바깥(+y)
 function a_pt(h) = [-h[0], 0, h[1]];
@@ -45,7 +47,7 @@ module shoulder_cradle() {
             // 바닥 (서보 전체 길이)
             translate([-sts_l / 2, -a_in - cheek_t, a_zb]) cube([a_x1 + sts_l / 2, 2 * (a_in + cheek_t), sh_base_t]);
             // 안쪽 날개
-            translate([a_x0, a_fl_y, a_zb]) cube([a_x1 - a_x0, -a_fl_y - a_in, sh_base_t]);
+            translate([a_wx0, a_fl_y, a_zb]) cube([a_x1 - a_wx0, -a_fl_y - a_in, sh_base_t]);
             // 양 볼 (앞쪽 절반)
             for (s = [-1, 1]) translate([a_x0, s > 0 ? a_in : -a_in - cheek_t, a_zb]) cube([a_x1 - a_x0, cheek_t, sh_base_t + sts_w]);
             // 앞 벽 (낮게)

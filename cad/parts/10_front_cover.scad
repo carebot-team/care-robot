@@ -3,7 +3,7 @@
 // 안쪽 면에 동박 테이프를 붙여 MPR121 터치 전극으로 쓴다 (PLA 2.4mm 너머로 감지). 전극 자리는 스피커 그릴 위아래의 평평한 면.
 // 떼어 낼 수 있게: 판에는 10b 받침 4개를 고정해 두고, 커버는 앞에서 M3x10 4개로 받침에 조인다.
 //   10b 아래 2개: 1층 앞 끝 판 귀(|y| 24) 윗면. 위 2개: 4층 앞 끝 판 귀 아랫면 (같은 부품을 뒤집어 씀)
-//   판 귀 기존 구멍에 M3x20 + 너트. 판에는 구멍을 뚫지 않는다.
+//   판 귀 기존 구멍에 M3x16 + 너트. 1층 왼쪽과 4층 오른쪽은 귀가 4.5 떨어져 있어 17b 스페이서를 끼우고 M3x20. 판에는 구멍을 뚫지 않는다.
 // 아래 끝은 라이다(윗면 141) 위, 위 끝은 4층 윗면. 옆은 몸통 폭 ±70 (팔은 |y| 77 바깥).
 // 좌표: x = 층 앞 끝(판 몸체)에서 앞으로, y 왼쪽, z = 로봇 높이 그대로 (base_link)
 include <../params.scad>
@@ -21,7 +21,7 @@ cov_t   = 2.4;                            // 판 두께 (0.4 노즐 6줄). 동�
 cov_hw  = 70;                             // 폭 반
 x_ci    = spk_front_from_edge() + 0.5;    // 앞판 안쪽 면: 스피커 앞면 + 0.5
 x_co    = x_ci + cov_t;
-x_rb    = 0;                              // 옆판 뒤 끝 = 층 앞 끝 (앞 서포트 |y| 64 + 3.5를 비킴)
+x_rb    = 0;                              // 옆판 뒤 끝 = 층 앞 끝
 z_bot   = l_bot(1) - 2;                   // 아랫면 (라이다 윗면 141 위)
 z_top   = l_top(4);
 ch      = 8;                              // 앞 모서리 45° 모따기 (앞판을 바닥에 두고 출력)
@@ -32,7 +32,7 @@ grille_r = 20;  grille_d = 3;  grille_p = 5;
 // 10b 받침
 a_tab_y = max(plate_tab_ys);              // 쓰는 판 귀 |y|
 a_scr_dy = 7;                             // 커버 나사는 판 귀 볼트보다 바깥으로 7 (두 너트 자리 사이 1mm)
-a_x0 = -1.5;  a_x1 = plate_tab_out + 1;   // 받침 앞뒤 (앞면 = 판 귀 끝 + 1, 뒤는 1층 퓨즈함을 비킴)
+a_x0 = -4;  a_x1 = plate_tab_out + 1;     // 받침 앞뒤 (앞면 = 판 귀 끝 + 1, 뒤는 17 전원 홀더(-4.2)를 비킴)
 a_y0 = a_tab_y - 5;  a_y1 = a_tab_y + a_scr_dy + 5;
 a_h  = 12;
 scr_y  = a_tab_y + a_scr_dy;              // 커버 나사 |y|
@@ -89,8 +89,8 @@ module cover_anchor() {
         translate([a_x0, a_y0, 0]) cube([a_x1 - a_x0, a_y1 - a_y0, a_h]);
         // 판 귀 볼트 (세로, x 긴 홈) + 윗면 너트 자리
         translate([plate_tab_hole_x, a_tab_y, 0]) {
-            slot(m3_hole, 2);
-            translate([0, 0, a_h - m3_nut_h - 0.2]) hull() for (dx = [-1, 1]) translate([dx, 0, 0]) cylinder(d = (m3_nut_af + c) / cos(30), h = 10, $fn = 6);
+            slot(m3_hole, plate_tab_slot);
+            translate([0, 0, a_h - m3_nut_h - 0.2]) hull() for (dx = [-1, 1] * plate_tab_slot / 2) translate([dx, 0, 0]) cylinder(d = (m3_nut_af + c) / cos(30), h = 10, $fn = 6);
         }
         // 커버 나사 (가로, x) + 위에서 넣는 너트 홈
         translate([0, scr_y, a_h / 2]) {
@@ -120,4 +120,4 @@ else if (part == "anchor") anchors_print();
 else { front_cover(); color("khaki") cover_anchors_assembled(); }
 if (show_dummy && part == "asm") color("black", 0.6)
     translate([spk_front_from_edge() - speaker_size[2], -speaker_size[0] / 2, spk_z - speaker_size[1] / 2]) cube([speaker_size[2], speaker_size[0], speaker_size[1]]);
-echo(str("10 앞면 커버: ", 2 * cov_hw, " x ", z_top - z_bot, " x ", x_co - x_rb, "mm (앞면 바닥 출력), 커버 나사 M3x10 4개 / 10b 받침 4개 (L 2, R 2): 판 귀에 M3x20 + 너트"));
+echo(str("10 앞면 커버: ", 2 * cov_hw, " x ", z_top - z_bot, " x ", x_co - x_rb, "mm (앞면 바닥 출력), 커버 나사 M3x10 4개 / 10b 받침 4개 (L 2, R 2): 판 귀에 M3x16 2개·M3x20 2개(17b 스페이서 자리) + 너트"));

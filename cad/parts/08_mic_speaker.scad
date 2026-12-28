@@ -26,7 +26,7 @@ x_pl0 = x_pl1 - plate_t;
 x_edge = -sp_d - spk_tab_clear;       // 층 앞 끝 (판 몸체)
 z_l2   = -spk_cz_rel;                 // 2층 윗면
 foot_len = 24;                        // 층 위로 들어가는 발 길이
-foot_y   = 36;                        // 발 M3 긴 홈 |y| (와플 격자 y = 12의 배수, 가운데 큰 구멍 기준) [도면 근사]
+foot_y   = 36;                        // 발 M3 긴 홈 |y| (2층 큰 구멍 [55, ±36]) [사진]
 wall_h   = 14;                        // 옆벽 높이 (2층 윗면 위)
 in_y = sp_w / 2 + c;
 pl_z = spk_ear_len / 2 + 2;
@@ -59,8 +59,8 @@ module spk_bracket() {
         translate([x_pl0 - 1, -in_y, -sp_h / 2 - c]) cube([plate_t + 2, 2 * in_y, sp_h + 2 * c]);
         // 귀 M3 (앞판 관통)
         for (s = [-1, 1]) translate([x_pl0 + plate_t / 2, 0, s * spk_ear_pitch / 2]) rotate([0, 90, 0]) hole(m3_hole, plate_t + 2);
-        // 발 M3 긴 홈 (x 방향, 와플 격자 x 위상 모름)
-        for (s = [-1, 1]) translate([x_edge - foot_len + 6 + 9, s * foot_y, z_l2]) td_slot_x(m3_hole, 10);
+        // 발 M3 긴 홈 (x 방향 2mm, 오차용)
+        for (s = [-1, 1]) translate([x_edge - foot_len + 6 + 9, s * foot_y, z_l2]) td_slot_x(m3_hole, 2);
     }
 }
 

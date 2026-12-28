@@ -2,7 +2,8 @@
 // 자리: LB-012 앞면에서 판 앞 끝까지 약 16mm. WAGO(18.8 x 8.4 x 18.6)를 옆으로 눕혀 세운다:
 //   두께 8.4가 앞뒤(x), 레버 면이 앞(+x, 앞 커버 쪽으로 열림), 전선 입구가 바깥 좌우(±y, 왼쪽 +, 오른쪽 −).
 // 퓨즈 홀더(미니 블레이드 인라인, 16AWG)는 WAGO 위에 좌우로 눕혀 뒷벽 위 끈 구멍 2개로 케이블 타이.
-// 판 고정: 앞 날개를 1층 앞 끝 판 귀(|y| 12, 10b 받침이 쓰지 않는 귀) 윗면에 얹고 M3x16 + 너트 2개 (귀 기존 구멍, 판 아래에서 볼트).
+// 판 고정: 앞 날개를 1층 앞 끝 판 귀(|y| 12, 10b 받침이 쓰지 않는 귀) 윗면에 얹고 판 아래에서 M3x12(왼쪽)·M3x16(오른쪽) + 너트 2개 (귀 기존 구멍).
+//   오른쪽 귀는 윗면이 4.5 낮아서 17b 스페이서(Ø8 x 4.5)를 끼운다. 17b는 10b 받침에 쓸 2개와, 1층 서포트용 2.5짜리 2개까지 함께 출력.
 // 스위치는 11 몸통 시트 뒤쪽 구멍에 단다 (여기 없음). 배선 순서: 배터리 → 퓨즈 → 스위치 → WAGO.
 // 좌표: 원점 = 1층 앞 끝(판 몸체) · 로봇 가운데 · 1층 윗면, x 앞, y 왼쪽, z 위
 include <../params.scad>
@@ -22,7 +23,7 @@ side_t = 1.2;                // 바깥 옆벽 (전선 창이 뚫림)
 yh = 0.8 + L + side_t;       // 칸 바깥 |y| (가운데 벽 1.6)
 zw1 = floor_t + wago[0] + c; // WAGO 윗면
 wall_h = zw1 + fuse[2];      // 뒷벽 높이 (퓨즈 홀더 위 끝까지)
-fl_x1 = plate_tab_out - 0.5; // 날개 앞 끝
+fl_x1 = plate_tab_out - 0.2; // 날개 앞 끝
 fl_y = max(plate_tab_ys[0] + 5, 0);
 lip = 1.2;                   // 앞 모서리 턱 (WAGO가 앞으로 빠지지 않게, 레버는 가리지 않음)
 
@@ -48,10 +49,10 @@ module power_holder() {
         for (s = [-1, 1]) translate([xw0, s > 0 ? 0.8 : -0.8 - L, floor_t]) cube([wago[1] + 2 * c, L, wago[0] + 10]);
         // 바깥 옆벽 전선 창 (입구 줄 앞에서 보이게, 앞뒤 1.2 테두리만 남김)
         for (s = [-1, 1]) translate([xw0 + 1.2, s > 0 ? yh - side_t - 1 : -yh - 1, floor_t + 1]) cube([wago[1] + 2 * c - 2.4, side_t + 2, wago[0] + 10]);
-        // 날개 M3: 판 귀 구멍 (x 긴 홈, 위치 [가정]) + 윗면 너트 자리
+        // 날개 M3: 판 귀 구멍 (짧은 긴 홈) + 윗면 너트 자리
         for (s = [-1, 1]) translate([plate_tab_hole_x, s * plate_tab_ys[0], 0]) {
-            slot(m3_hole, 2);
-            translate([0, 0, fl_t - m3_nut_h - 0.2]) hull() for (dx = [-1, 1]) translate([dx, 0, 0]) cylinder(d = (m3_nut_af + c) / cos(30), h = 5, $fn = 6);
+            slot(m3_hole, plate_tab_slot);
+            translate([0, 0, fl_t - m3_nut_h - 0.2]) hull() for (dx = [-1, 1] * plate_tab_slot / 2) translate([dx, 0, 0]) rotate([0, 0, 30]) cylinder(d = (m3_nut_af + c) / cos(30), h = 5, $fn = 6);
         }
         // 퓨즈 홀더 케이블 타이 구멍 (뒷벽 위, x 관통)
         for (s = [-1, 1]) translate([x0 - 1, s * 12 - 2.5, zw1 + fuse[2] / 2 - 1.5]) cube([wall_t + 2, 5, 3]);
@@ -61,9 +62,15 @@ module power_holder() {
 assert(x0 >= -18 + 1.5, "17 뒷벽이 LB-012에 닿습니다");
 assert(wall_h < layer_gaps[1] - 1, "17 퓨즈 홀더가 2층 판에 닿습니다");
 assert(fl_y + 1 < max(plate_tab_ys) - 5, "17 날개가 10b 받침 판 귀까지 갑니다");
-assert(xw1 + lip < -1.5 || yh < 19, "17 칸이 10b 받침에 닿습니다");
+assert(xw1 + lip < -4 || yh < 19, "17 칸이 10b 받침에 닿습니다");
 
-if (part == "print") power_holder();   // 바닥이 아래
+// 17b 귀 스페이서: 아래쪽 귀(윗면이 4.5 낮음)를 판 윗면 높이로 맞춤. h 2.5는 와플 파이와 1층 사이 서포트용
+module ear_spacer(h = plate_tab_t) { difference() { cylinder(d = 8, h = h, $fn = 32); translate([0, 0, -1]) cylinder(d = m3_hole, h = h + 2, $fn = 20); } }
+
+if (part == "print") {   // 바닥이 아래
+    power_holder();
+    for (i = [0 : 4]) translate([20, (i - 2) * 11, 0]) ear_spacer(i < 3 ? plate_tab_t : 2.5);
+}
 else {
     color("khaki") power_holder();
     if (show_dummy) {
@@ -73,4 +80,4 @@ else {
         for (y = plate_tab_ys, s = [-1, 1]) color("lightsteelblue", 0.5) translate([0, s * y - 3, -layer_t]) cube([plate_tab_out, 6, layer_t]);
     }
 }
-echo(str("17 전원 분기 홀더: ", fl_x1 - x0, " x ", 2 * yh, " x ", wall_h, "mm, WAGO 221-413 2개 + 퓨즈 홀더, 판 귀에 M3x16 + 너트 2개, 케이블 타이 1개"));
+echo(str("17 전원 분기 홀더: ", fl_x1 - x0, " x ", 2 * yh, " x ", wall_h, "mm, WAGO 221-413 2개 + 퓨즈 홀더, 판 귀에 M3x12·M3x16 + 너트 2개, 17b 스페이서 4.5 3개·2.5 2개, 케이블 타이 1개"));

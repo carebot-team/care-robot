@@ -13,7 +13,7 @@ base_t    = 4;     // 바닥판 두께
 gap_under = 8;     // 데크 아래 케이블 공간 (커넥터 5mm + 꺾임)
 deck_t    = 3;     // 서보가 앉는 데크 두께. M2 나사 길이 = deck_t + 3 → M2x6
 lip_h     = 8;     // 데크 위로 서보를 감싸는 벽 높이
-bolt_x    = [-48, 24];  // 와플 플레이트 M3 볼트 위치 (12mm 격자 6칸 간격)
+bolts     = [[-42, 0], [30, -6]];  // 와플 플레이트 M3 볼트 [x = 로봇 좌우, y = 로봇 뒤쪽]. 4층 큰 구멍 [49, -42], [55, 30]
 end_len   = 6;     // 볼트 구멍 바깥 여유
 
 c  = fit_clear;
@@ -22,12 +22,13 @@ sx = -sts_shaft_x;                          // 서보 몸체 가운데 x
 in_x0 = sx - sts_l / 2 - c;  in_x1 = sx + sts_l / 2 + c;
 in_w  = sts_w + 2 * c;
 out_w = in_w + 2 * wall;
-plate_x0 = bolt_x[0] - end_len;  plate_x1 = bolt_x[1] + end_len;
+plate_x0 = bolts[0][0] - end_len;  plate_x1 = bolts[1][0] + end_len;
 case_screw_len = deck_t + 3;
 
 // 조립 모델용 값
 function neck_pan_servo_z() = z_s;                         // 서보 아랫면 높이
 function neck_pan_top() = z_s + sts_t / 2 + sts_horn_z1;   // 혼 윗면 높이 (끄덕임 브래킷 바닥)
+function neck_pan_fix() = [for (b = bolts) [-b[1], b[0]]];   // 볼트 [로봇 앞뒤, 좌우] (축 기준)
 function neck_pan_box() = [[plate_x0, -out_w / 2], [plate_x1 - plate_x0, out_w, z_s + lip_h]];
 
 module neck_pan_base() {
@@ -55,13 +56,14 @@ module neck_pan_base() {
         }
         // 케이블 창: 데크 아래, 뒤쪽(-x) 끝 벽
         translate([in_x0 - wall - 1, -in_w / 2 + 2, base_t]) cube([wall + 2, in_w - 4, gap_under - 0.5]);
-        // 와플 플레이트 볼트 (x 방향 긴 홈으로 격자 오차 흡수)
-        for (x = bolt_x) translate([x, 0, 0]) slot(waffle_tab_hole_d + 0.1, 3);
+        // 와플 플레이트 볼트 (x 방향 짧은 긴 홈으로 오차 흡수)
+        for (b = bolts) translate([b[0], b[1], 0]) slot(m3_hole, 1.5);
         // 케이블 타이 구멍 2개 (뒤쪽 바닥판)
-        for (s = [-1, 1]) translate([bolt_x[0] + 8, s * 7.5, 0]) cube([3, 5, 20], center = true);
+        for (s = [-1, 1]) translate([bolts[0][0] + 1, s * 7.5, 0]) cube([3, 5, 20], center = true);
     }
 }
 
+assert(bolts[0][0] + m3_head_d / 2 < in_x0 - wall, "03 볼트 머리가 서보 벽에 닿습니다");
 assert(z_s - deck_t - base_t >= sts_conn_h, "커넥터가 바닥판에 닿습니다");
 neck_pan_base();
 if (show_dummy) translate([sx, 0, z_s + sts_t / 2]) dummy_sts3215_full(idler = false);

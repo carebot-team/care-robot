@@ -81,9 +81,9 @@ head_o     = [neck_x, 0, tilt_ax_z];
 head_zr    = head_z_range();
 function head_item(name, box, m, col, shell = false) = B(name, [head_o[0] + box[0][0] + box[1][0] / 2, head_o[1] + box[0][1] + box[1][1] / 2], head_o[2] + box[0][2], box[1], m, col, 0, "head", shell);
 
-supports = [for (i = [1 : n_layers], sx = [-1, 1], sy = [-1, 1])
+supports = [for (i = [1 : n_layers], p = support_xy[i - 1])
     let(z0 = i == 1 ? tb_top_z : layer_top(i - 1))
-    B(str("서포트 ", i, "층"), [layer_cx + sx * (layer_l / 2 - support_inset), sy * support_y],
+    B(str("서포트 ", i, "층"), [layer_cx + p[0], p[1]],
       z0, [support_d, support_d, layer_bot(i) - z0], support_mass, "gold")];
 
 plates = [for (i = [1 : n_layers])
@@ -98,7 +98,7 @@ items = concat(plates, supports, [
     B("서보 배터리 LB-012", [xb + 2 * gap + mt65_size[0] + lb012_size[1] / 2, 0], layer_top(1),
       [lb012_size[1], lb012_size[0], lb012_size[2]], m_lb012, "purple", 1),
     // 13 배터리 클립 (판 옆 끝에 C자로 끼움, 벨크로 끈). 상자 3개로 근사
-    for (i = [0, 1], s = [-1, 1], b = bclip_boxes(bclip_yin()[i]))
+    for (i = [0, 1], s = [-1, 1], b0 = bclip_boxes(bclip_yin()[i]), b = [bclip_dir()[i] > 0 ? b0 : [[-b0[0][0] - b0[1][0], b0[0][1], b0[0][2]], b0[1]]])
         BX(str("13 배터리 클립 ", i == 0 ? "MT" : "LB", s > 0 ? " L" : " R"), place(b, [bclip_x(xb)[i], 0, layer_top(1)], s), m_battery_clip / 3, "khaki", 0, "배터리클립"),
     // 퓨즈·WAGO: 17 홀더 (1층 앞 끝, 앞 판 귀 |y| 12에 M3). 스위치는 11 시트 뒤쪽
     BX("WAGO 221-413 x2", place(wago_box(), [xf, 0, layer_top(1)], 1), 25, "orange", 1, "전원"),
@@ -108,6 +108,7 @@ items = concat(plates, supports, [
     // 허브: 층에 자리가 없어 1층 뒤 끝 바깥에 세워 매닮 (09 거치대, 판 귀 M3)
     BX("USB 허브 HUB-4U", place(hub_box(), hub_o, 1), m_hub, "silver", 0, "허브"),
     BX("09 USB 허브 거치대", place(hub_holder_box(), hub_o, 1), m_hub_holder, "khaki", 0, "허브", true),
+    BX("09 거치대 날개", place(hub_flange_box(), hub_o, 1), 0, "khaki", 0, "허브"),
     // 2층: 오린(뒤), 서보 어댑터·MPR121(세움), 스피커(앞, 앞을 보게 세움)
     B("오린 + 스페이서", [xb + gap + osp[1] / 2, 0], layer_top(2), [osp[1], osp[0], osp[2] + orin_h], m_orin + m_orin_spacer, "darkgreen", 2),
     B("오린 팬 위 빈 공간", [xb + gap + osp[1] / 2, 0], layer_top(2) + osp[2] + orin_h, [orin_w, orin_l, orin_fan_clear], 0, [1, 0, 0, 0.15], 2),
@@ -117,6 +118,7 @@ items = concat(plates, supports, [
     // 서보 어댑터: 3층 뒤 끝 바깥에 세워 담 (16 거치판, 3층 판 귀 M3). 커넥터 때문에 14에서 옮김 (이슈 #11)
     BX("서보 어댑터", place(adapter_box(), [xb, 0, layer_top(3)], 1), m_adapter, "teal", 0, "어댑터"),
     BX("16 서보 어댑터 거치판", place(adapter_mount_box(), [xb, 0, layer_top(3)], 1), m_adapter_mount, "khaki", 0, "어댑터", true),
+    BX("16 거치판 날개", place(adapter_flange_box(), [xb, 0, layer_top(3)], 1), 0, "khaki", 0, "어댑터"),
     B("스피커", [spk_front - speaker_size[2] / 2, 0], spk_cz - speaker_size[1] / 2, [speaker_size[2], speaker_size[0], speaker_size[1]], m_speaker, "black", 0, "스피커"),
     BX("08a 스피커 받침 앞", place(spk_bracket_boxes()[0], [spk_front, 0, spk_cz], 1), m_spk_bracket * 0.7, "khaki", 0, "스피커", true),
     BX("08a 스피커 받침 발", place(spk_bracket_boxes()[1], [spk_front, 0, spk_cz], 1), m_spk_bracket * 0.3, "khaki", 2, "스피커", true),
@@ -249,8 +251,8 @@ outside = [for (it = items) if (it[7] > 0 && (it[1][0] < xb - eps || it[1][0] + 
 too_tall = [for (it = items) if (it[7] > 0 && it[7] < n_layers && top(it) > layer_bot(it[7] + 1) + eps) str(it[0], " (", top(it) - layer_bot(it[7] + 1), "mm)")];
 
 // 라이다 가림: 첫 층 서포트 각도 합
-lidar_block = sum([for (sx = [-1, 1], sy = [-1, 1])
-    let(r = norm([sx * (layer_l / 2 - support_inset) + layer_cx - tb_lidar_x, sy * support_y]))
+lidar_block = sum([for (p = support_xy[0])
+    let(r = norm([p[0] + layer_cx - tb_lidar_x, p[1]]))
     2 * atan(support_d / 2 / r)]);
 // 마이크-스피커 거리
 function find(name) = [for (it = items) if (it[0] == name) it][0];
@@ -290,7 +292,7 @@ nod_free_down = free_to(0, 1, 60);
 tube = shoulder_tube();
 sh_gap_lo = shoulder_z - layer_top(3) - tube[0];
 sh_gap_hi = layer_bot(4) - shoulder_z - tube[0];
-sh_gap_sup = min([for (sx = [-1, 1]) abs(layer_cx + sx * (layer_l / 2 - support_inset) - shoulder_ax)]) - support_d / 2 - tube[0];
+sh_gap_sup = min([for (p = support_xy[3]) abs(layer_cx + p[0] - shoulder_ax)]) - support_d / 2 - tube[0];
 nod_free_up   = -free_to(0, -1, 60);
 
 function fmt(v) = round(v * 10) / 10;
@@ -309,6 +311,15 @@ echo(str("어깨 1축이 돌 때: 05b 관(반지름 ", tube[0], ")과 3층 판 "
 echo(str("끄덕임: 아래로 ", nod_free_down, "°, 위로 ", nod_free_up, "°까지 안 닿음 (목표 아래 ", head_nod()[1], "°, 위 ", head_nod()[0], "°, 60° 넘으면 60)",
          nod_free_down < head_nod()[1] || nod_free_up < head_nod()[0] ? "  ← 목표 미달" : ""));
 echo(str("층 높이 ", [for (i = [1 : n_layers]) layer_bot(i)], "mm (바닥면)"));
+// 판 고정 볼트가 실제 큰 구멍 자리에 있는지 [이름, 층 가운데 기준 [앞뒤, 좌우]]
+fixings = concat(
+    [for (p = orin_spacer_fix()) ["01", p]], [for (p = neck_pan_fix()) ["03", [neck_x - layer_cx + p[0], p[1]]]],
+    [for (p = shoulder_fix()) ["05a", [shoulder_x - layer_cx + p[0], p[1]]]], [["08a", [layer_l / 2 - 9, 36]]],
+    [for (p = stand_fix()) ["14", p]], [for (p = nucleo_tray_fix()) ["15", p]],
+    [for (p = mic_mount_pts()) ["18", [mic_cx - layer_cx + p[0], p[1]]]]);
+function hole_off(p) = min([for (h = waffle_big_holes) norm([abs(p[0]) - h[0], abs(p[1]) - h[1]])]);
+bad_fix = [for (f = fixings) if (hole_off(f[1]) > 0.6) str(f[0], " ", f[1], " 가장 가까운 구멍까지 ", hole_off(f[1]))];
+echo(str("판 고정 볼트 ", len(fixings), "개 중 큰 구멍과 어긋난 것 ", len(bad_fix), "개", bad_fix));
 echo(str("겹침 ", len(clashes), "개"));
 for (c = clashes) echo(str("  겹침: ", c));
 for (o = outside) echo(str("  층 밖: ", o));

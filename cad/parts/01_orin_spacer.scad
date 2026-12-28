@@ -22,14 +22,12 @@ out_l = in_l + 2 * margin;
 out_w = in_w + 2 * margin_w;
 
 // 와플 플레이트 고정: 키트 아래 4곳. 조립에서 스페이서 x(긴 쪽) = 로봇 y, 스페이서 y = 로봇 x.
-// 로봇 y 격자는 위상을 앎 (가운데 큰 구멍 = y 0, 12의 배수) → 스페이서 x는 12의 배수에 둥근 구멍.
-// 로봇 x 격자는 위상을 모름 → 스페이서 y 방향 12mm 긴 홈 (어디에 놓여도 격자 구멍 하나에 걸림).
+// (12/28) 큰 구멍 [-49, ±42], [-21, ±42]에 맞춤 (층 가운데 기준). 스페이서 가운데는 층 가운데에서 18.5 뒤. 긴 홈 2mm는 오차용.
 // 볼트는 판 아래에서 올라오고, 너트는 바닥판 윗면의 긴 홈 모양 자리에 들어가 돌지 않는다 (와셔 없이).
-nut_keep = lip_len / 2 + 4;
-fx = floor((in_l / 2 - nut_keep) / waffle_pitch_x) * waffle_pitch_x;
-fy = 24;                                // 긴 홈 가운데 |y|
-fslot = waffle_pitch_x;                 // 긴 홈 길이
-fasteners = [[fx, fy], [-fx, fy], [fx, -fy], [-fx, -fy]];
+sp_cx = -layer_l / 2 + 2 + out_w / 2;   // 스페이서 가운데 (층 가운데 기준 앞뒤, 조립의 xb + gap과 같음)
+fslot = 2;                              // 긴 홈 길이
+fasteners = [for (x = [-49, -21], s = [-1, 1]) [s * 42, x - sp_cx]];
+function orin_spacer_fix() = [for (x = [-49, -21], s = [-1, 1]) [x, s * 42]];
 function orin_spacer_size() = [out_l, out_w, floor_t];   // 조립용 (스페이서 좌표)
 
 module corner_lip() {
@@ -70,9 +68,9 @@ module orin_spacer() {
     }
 }
 
-assert(fy + fslot / 2 + m3_nut_af < in_w / 2, "01 긴 홈이 키트 밖으로 나갑니다");
+assert(max([for (p = fasteners) abs(p[1])]) + fslot / 2 + m3_nut_af < in_w / 2, "01 긴 홈이 키트 밖으로 나갑니다");
 assert(margin_w >= wall + 0.5, "01 짧은 쪽 여유가 턱 벽보다 작습니다");
 
 orin_spacer();
-echo(str("01 오린 스페이서: ", out_l, " x ", out_w, "mm, 판 고정 M3x16 + 너트 4개 (y 방향 12mm 긴 홈)"));
+echo(str("01 오린 스페이서: ", out_l, " x ", out_w, "mm, 판 고정 M3x16 + 너트 4개 (볼트가 가운데로 치우친 쪽이 앞)"));
 if (show_dummy) translate([0, 0, floor_t]) dummy_orin();

@@ -1,7 +1,7 @@
 // 11 몸통 시트 (옆·뒤) + 11b 시트 클립 8개 (PLA)
 // 옆·뒤는 PP 시트 한 장을 U자로 접어 두른다 (뒤 모서리 2곳 굽힘). 앞은 10 앞면 커버.
 // 시트 앞 끝은 커버 옆판 바깥에 겹친다 (커버는 앞으로 빼면 빠짐). 위아래는 커버와 같은 높이.
-// 시트는 11b 클립에 M3x10 + 너트로 조인다. 클립은 층 서포트에 끼운다 (앞: 1→2·2→3층 틈, 뒤: 1→2·3→4층 틈). 판·서포트에는 아무것도 하지 않는다.
+// 시트는 11b 클립에 M3x10 + 너트로 조인다. 클립은 층 서포트에 끼운다 (1→2층 틈 4개, 2→3층 틈 4개. 3→4층 틈은 어깨가 돌아 쓰지 않음). 판·서포트에는 아무것도 하지 않는다.
 // 옆면에는 어깨가 앞뒤로 돌 때 05b가 지나는 자리를 위가 열린 U자 홈으로 뚫는다. 2층 오린 옆에는 통풍 홈, 뒤에는 전원 스위치 구멍.
 //
 // part: "clip" = 11b 클립 출력 배치 8개, "sheet" = 시트 전개도 (2D, DXF로 내보냄), "asm" = 조립 자세 (3D)
@@ -34,7 +34,8 @@ notch_r = max([for (x = [lb[0][0], lb[0][0] + lb[1][0]], z = [lb[0][2], lb[0][2]
 // 스위치 (뒤, 허브 위) [가정] 토글 스위치 Ø12 구멍
 sw_d = 12;  sw_y = 0;  sw_z = l_bot(3) - 10;
 // 통풍 홈 (2층 오린 옆)
-vent_x = [for (x = [xb + 22 : 8 : xb + 75]) x];  vent_z = [l_top(2) + 3, l_top(2) + 25];  vent_w = 4;
+vent_x = [for (x = [xb + 22 : 8 : xb + 75]) if (min([for (p = support_xy[2]) abs(layer_cx + p[0] + sign(p[0]) * 8.5 - x)]) > 5) x];   // 시트 나사 자리는 비움
+  vent_z = [l_top(2) + 3, l_top(2) + 25];  vent_w = 4;
 
 // 전개도 길이 (판 가운데 면 기준)
 arc   = (sht_r + sht_t / 2) * PI / 2;
@@ -47,22 +48,19 @@ function u_right(x) = L_s + 2 * arc + L_b + (x - (sht_xbk + sht_r));
 bends = [L_s, L_s + arc, L_s + arc + L_b, L_s + 2 * arc + L_b];
 
 // ---------- 11b 클립 ----------
-// 서포트에 옆에서 눌러 끼우는 C자 고리 + 몸통 가운데 쪽 블록. 블록 바깥 면 = 시트 안쪽 면, M3 구멍(y)과 안쪽 면 너트 자리
-clip_h   = min(layer_gaps[1], layer_gaps[3]) - 0.6;   // 35mm 틈 높이. 45mm 틈(2→3층)에서는 아래 판에 얹힘
+// 서포트에 옆에서 눌러 끼우는 C자 고리 + 옆 블록 (앞 클립은 앞쪽, 뒤 클립은 뒤쪽). 블록 바깥 면 = 시트 안쪽 면, M3 구멍(y)과 안쪽 면 너트 자리
+clip_h   = min(layer_gaps[1], layer_gaps[2]) - 0.6;   // 낮은 틈 높이. 높은 틈(2→3층)에서는 아래 판에 얹힘
 ring_ri  = support_d / 2 + 0.15;
 ring_ro  = ring_ri + 2.4;
 ring_gap = support_d * 0.8;          // 끼우는 입구 (서포트 지름의 80%) [실측] 서포트 굵기
-blk_x    = [2, 13];                  // 블록 x (서포트 가운데 기준, 몸통 가운데 쪽 +)
+blk_x    = [2, 13];                  // 블록 x (서포트 가운데 기준, 앞 클립은 앞·뒤 클립은 뒤로 +)
 blk_y0   = -2;
 pad_y    = sht_yin - support_y;      // 블록 바깥 면 (서포트 가운데 기준)
 scr_x    = (blk_x[0] + blk_x[1]) / 2 + 1;
-clip_sx  = [layer_cx + layer_l / 2 - support_inset, layer_cx - layer_l / 2 + support_inset];   // 앞, 뒤 서포트 x
-// 앞 서포트: 1→2층, 2→3층 틈 (3→4층 틈은 어깨가 돌 때 05b가 지나는 자리라 피함). 뒤 서포트: 1→2층, 3→4층 틈
-clip_z0s = [[l_top(1), l_top(2)], [l_top(1), l_top(3)]];
-// 클립 자리 [x 서포트, 앞(1)/뒤(-1), |y| 부호, 아래 z]
-clips = [for (i = [0 : 1], sy = [-1, 1], z = clip_z0s[i]) [clip_sx[i], i == 0 ? 1 : -1, sy, z + 0.3]];
+// 클립 자리 [x 서포트, 앞(1)/뒤(-1), |y| 부호, 아래 z]: 1→2층·2→3층 서포트 모두
+clips = [for (g = [1, 2], p = support_xy[g]) [layer_cx + p[0], sign(p[0]), sign(p[1]), l_top(g) + 0.3]];
 function clips_list() = clips;
-function clip_hole(cl) = [cl[0] - cl[1] * scr_x, cl[2] * sht_yin, cl[3] + clip_h / 2];   // 시트 나사 자리 [x, y, z]
+function clip_hole(cl) = [cl[0] + cl[1] * scr_x, cl[2] * sht_yin, cl[3] + clip_h / 2];   // 시트 나사 자리 [x, y, z]
 
 module sheet_clip() {
     difference() {
@@ -81,10 +79,10 @@ module sheet_clip() {
     }
 }
 
-// 조립 자세의 클립 하나: 기본 자세는 블록 +x, 바깥 +y
+// 조립 자세의 클립 하나: 기본 자세는 블록 +x(앞 클립), 바깥 +y
 module clip_placed(cl) {
     translate([cl[0], cl[2] * support_y, cl[3]])
-        mirror([cl[1] > 0 ? 1 : 0, 0, 0]) mirror([0, cl[2] > 0 ? 0 : 1, 0]) sheet_clip();
+        mirror([cl[1] > 0 ? 0 : 1, 0, 0]) mirror([0, cl[2] > 0 ? 0 : 1, 0]) sheet_clip();
 }
 
 // ---------- 시트 전개도 ----------
@@ -126,7 +124,7 @@ function sheet_boxes() = concat(
         [[sht_xbk + sht_r, s > 0 ? sht_yin : -sht_yin - sht_t, sht_z0], [sh_ax_x - notch_r - sht_xbk - sht_r, sht_t, sht_z1 - sht_z0]],
         [[sh_ax_x - notch_r, s > 0 ? sht_yin : -sht_yin - sht_t, sht_z0], [2 * notch_r, sht_t, sh_ax_z - notch_r - sht_z0]]]],
     [[[sht_xbk - sht_t, -(sht_yin - sht_r), sht_z0], [sht_t, 2 * (sht_yin - sht_r), sht_z1 - sht_z0]]]);
-function clip_boxes() = [for (cl = clips) let(bx = cl[1] > 0 ? [cl[0] - blk_x[1], cl[0] - support_d / 2] : [cl[0] + support_d / 2, cl[0] + blk_x[1]])   // 블록만 (고리는 서포트와 겹쳐 뺌)
+function clip_boxes() = [for (cl = clips) let(bx = cl[1] < 0 ? [cl[0] - blk_x[1], cl[0] - support_d / 2] : [cl[0] + support_d / 2, cl[0] + blk_x[1]])   // 블록만 (고리는 서포트와 겹쳐 뺌)
     [[bx[0], cl[2] > 0 ? support_y + blk_y0 : -sht_yin, cl[3]], [bx[1] - bx[0], sht_yin - support_y - blk_y0, clip_h]]];
 function sheet_outer_y() = sht_yin + sht_t;
 function sheet_z() = [sht_z0, sht_z1];

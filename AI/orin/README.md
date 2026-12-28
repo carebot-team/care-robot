@@ -67,6 +67,32 @@ export TYPECAST_API_KEY
 
 Orin 방화벽과 SSH 설정은 [예전 연결 순서](../legacy/SETUP.md#2-서버-실행-순서)와 같습니다. Gemma가 꺼지거나 터널이 끊기면 장면 판단은 `unknown`/`other`, 대화는 고정 문장으로 이어집니다.
 
+#### 짧은 명령으로 켜기
+
+매번 같은 값을 입력하지 않으려면 PC와 Orin에 작은 실행 파일을 한 번만 만들어 둡니다. 주소와 경로가 들어가므로 저장소에는 올리지 않습니다.
+
+**PC** (PowerShell). 경로와 SSH 별칭을 실제 값으로 바꿔 붙여넣습니다. 다음부터는 `~\mobi.cmd`만 입력합니다.
+
+```powershell
+@'
+@echo off
+set "MOBI_WEIGHTS=C:\models\mobi"
+set "MOBI_SERVER=C:\llama\llama-server.exe"
+set "MOBI_SSH=my-orin"
+call "C:\path\to\care-robot\AI\gemma\start-mobi-ros-pc.cmd"
+'@ | Set-Content "$HOME\mobi.cmd" -Encoding ascii
+```
+
+**Orin**. 저장소 위치에 맞게 바꿔 붙여넣습니다. 다음부터는 `~/mobi.sh`만 입력합니다. 바퀴 주행은 꺼진 채로 시작합니다.
+
+```bash
+cat > ~/mobi.sh <<'EOF'
+#!/usr/bin/env bash
+exec bash "$HOME/care-robot/ros2_ws/start-mobi-ros.sh" enable_motion:=false "$@"
+EOF
+chmod +x ~/mobi.sh
+```
+
 ### 3. 코드별 역할
 
 아래 경로는 `AI/` 기준입니다. Python 코드, 설치 목록, 대시보드 웹 파일은 `orin/` 폴더에 있습니다.

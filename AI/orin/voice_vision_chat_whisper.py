@@ -198,7 +198,8 @@ class WhisperEngine:
         if self.log_transcript:
             stage = "문맥 재인식" if hint else "기본 인식"
             backend = "외부 STT" if self.remote_url else "Whisper"
-            print(f"  [{backend} {stage} {time.monotonic() - started:.2f}s] {text}", flush=True)
+            shown = "" if self.log_transcript == "time" else f" {text}"   # "time": 시간만 남기고 내용은 숨김
+            print(f"  [{backend} {stage} {time.monotonic() - started:.2f}s]{shown}", flush=True)
         return text
 
     def transcribe_locally(self, audio, hint):
@@ -235,8 +236,11 @@ class WhisperEngine:
             return ""
 
 
-def install_whisper(runtime, engine, audio_only=False):
-    """Connect to the existing recorder and reply hook in the current robot app."""
+def install_whisper(runtime, engine, audio_only=False, accept=None):
+    """Connect to the existing recorder and reply hook in the current robot app.
+
+    accept(text, urgent): 받아쓴 말 중 대답할 말만 돌려주는 함수 (호출어 확인용). ''이면 못 들은 것으로 한다.
+    """
     recorder = runtime.Listener
     original_make_line = runtime.make_line
     if not all(callable(getattr(recorder, method, None)) for method in (
@@ -252,12 +256,15 @@ def install_whisper(runtime, engine, audio_only=False):
             rule[2].search(text) for rule in getattr(runtime, "EMERGENCY", ())
         )
 
+    def heard(text):
+        return accept(text, emergency_text(text)) if accept and text else text
+
     def transcribe_turn(audio):
         nonlocal handled_turn
         handled_turn = None
         if audio is None:
             return ""
-        text = engine.transcribe(audio)
+        text = heard(engine.transcribe(audio))
         if text and not emergency_text(text):
             handled_turn = (text, choose_reply(text, lambda hint: engine.transcribe(audio, hint)))
         return text
@@ -281,7 +288,7 @@ def install_whisper(runtime, engine, audio_only=False):
             nonlocal handled_turn
             handled_turn = None
             if self.mode == "keyboard":
-                text = super().listen()
+                text = heard(super().listen())
                 if text and not emergency_text(text):
                     handled_turn = (text, choose_reply(text, lambda _: ""))
                 return text

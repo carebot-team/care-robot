@@ -114,12 +114,16 @@ ros2 topic echo /perception/people
 
 | 하는 일 | 쓰는 코드 |
 | --- | --- |
+| 호출 | `wake_gate.py`. "모비야"라고 부르면 대답 |
 | 듣기 | `voice_vision_chat_whisper.py`의 Whisper (마이크·녹음 설정은 `robot_runtime.py` 그대로) |
 | 대사 | `robot_runtime.make_line` (PC의 Gemma, 기억·약·응급·날씨·시간 대답은 코드가 바로 함. Gemma가 끊기면 고정 문장) |
 | 말하기 | `robot_runtime.Speaker` (Typecast 은경) |
 | 관찰 | 카메라 대신 `/perception/people` 구독. 장면 판단은 `people_tracker`만 요청합니다 |
 | 먼저 말 걸기 | 기존 규칙 그대로 (사람 등장·웃음·얼굴 가림·표정 흐름, 간격 설정 포함) |
 
+- **호출:** "모비야"라고 부르면 "네, 말씀하세요."라고 답하고 듣습니다. "모비야, 몇 시야?"처럼 한 번에 말해도 됩니다. 마지막 말이 끝나고 15초(`wake_gate.TALK_S`) 동안은 부르지 않고 이어서 말할 수 있고, 그 뒤에는 다시 불러야 합니다.
+- **부르지 않아도 듣는 경우:** 로봇이 먼저 말을 건 뒤 15초, 낙상 안부에 대한 대답, 응급 표현(`robot_runtime.EMERGENCY`)과 "도와줘".
+- 그 밖에 부르지 않은 말은 받아쓴 뒤 버립니다. 내용을 화면, 로그, 기록, `/interaction/heard`에 남기지 않습니다. 기다리는 동안 `/interaction/state`는 `idle`이고 대시보드 마이크 상태는 `'모비야' 기다리는 중`입니다. 호출어 없이 쓰려면 `wake_word:=false`를 지정합니다.
 - Gemma 서버 문맥이 2048토큰이라 시스템 문장, 대화 기록, 이번 질문을 합쳐 1500자(`SLM_PROMPT_CHARS`)를 넘으면 오래된 대화부터 뺍니다. 글자 수는 토큰 수의 어림값이라, 서버가 400(문맥 초과 등)으로 거절하면 대화 기록을 빼고 한 번 더 요청합니다. 그래도 안 되면 그 한 번만 고정 문장으로 답합니다.
 - 대답이 8초(`SLM_TIMEOUT`)를 넘기면 그 한 번은 고정 문장입니다. 이때 Gemma `/health`가 1초 안에 답하면(서버는 살아 있고 바쁨) 다음 대답은 바로 다시 시도하고, `/health`도 답이 없을 때만 30초(`SLM_RETRY_SEC`) 동안 고정 문장으로 답합니다.
 - 대화 모델 주소는 `robot_runtime.py`의 `SLM_URL`(기본 Gemma 18081)이며 Orin에서 `MOBI_SLM_URL` 환경 변수로 바꿀 수 있습니다.

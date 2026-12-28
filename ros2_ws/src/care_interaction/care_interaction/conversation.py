@@ -3,6 +3,7 @@
 - 듣기: voice_vision_chat_whisper.py의 Whisper 듣기 (MIC_DEVICE 등 설정은 robot_runtime.py 그대로)
 - 대사: robot_runtime.make_line (PC Gemma, 기억·약·응급·날씨·시간 대답 포함)
 - 말하기: robot_runtime.Speaker (Typecast 은경)
+- 호출: "모비야"라고 부르거나 로봇이 먼저 말한 뒤에만 대답 (wake_gate.py, wake_word:=false로 끔)
 - 관찰: 카메라를 직접 열지 않고 /perception/people을 구독 (장면 판단은 people_tracker만 Gemma에 요청)
 - 대시보드: 기존 dashboard_server.py를 이 노드 안에서 켬 (얼굴 등록은 /perception/register_face 액션)
 
@@ -35,6 +36,7 @@ from care_interfaces.msg import EmotionState, InteractionState, Person, PersonAr
 from care_interfaces.action import RegisterFace
 from care_interaction.dashboard_link import DashboardLink
 from care_interaction.people_state import PeopleState, person_dict
+from care_interaction.wake_gate import WakeGate
 from care_perception.people_utils import SCENE_ACTIONS, SCENE_EVENT_MAX_CHARS
 
 
@@ -43,6 +45,7 @@ FALL_RESULTS = (RobotAction.FALL_OK, RobotAction.FALL_HELP, RobotAction.FALL_URG
 FALL_OK_TEXT = "다행이에요. 불편한 곳이 생기면 바로 말씀해 주세요."
 FALL_HELP_TEXT = "가까운 분에게 도움을 요청해 주세요."
 FALL_NO_RESPONSE_STATUS = "응답 없음 · 사람 확인 필요"
+WAKE_TEXT = "네, 말씀하세요."
 FALL_RESULT_WAIT_S = 1.0    # 낙상 대답을 보낸 뒤 care_emotion의 판정을 기다리는 시간
 FALL_CHECK_MAX_S = 60.0     # 안부를 물은 뒤 이 시간 동안 판정이 없으면(감정 노드 멈춤 등) 일반 대화로 돌아감
 
@@ -56,6 +59,7 @@ class Conversation(Node):
         self.declare_parameter("check_on_text", "괜찮으세요? 다치거나 아픈 곳이 있나요?")
         self.declare_parameter("people_max_age_s", 2.0)   # /perception/people이 이보다 오래 끊기면 관찰 없음으로 대화
         self.declare_parameter("proactive", True)         # 먼저 말 걸기
+        self.declare_parameter("wake_word", True)         # "모비야"라고 불러야 대답 (False면 들리는 말에 모두 대답)
         self.declare_parameter("dashboard", True)         # 기존 웹 대시보드 (포트는 robot_runtime.DASHBOARD_PORT)
         self.declare_parameter("face_dir", "")            # 얼굴 특징값 폴더 = people_tracker의 runtime_dir (비우면 runtime_dir)
         self.declare_parameter("color_topic", "/camera/camera/color/image_raw")   # 대시보드 영상
@@ -73,7 +77,10 @@ class Conversation(Node):
         whisper = importlib.import_module("voice_vision_chat_whisper")
         model = self.get_parameter("whisper_model").value
         self.get_logger().info(f"Whisper {model} 모델 로딩 중...")
-        whisper.install_whisper(self.rt, whisper.WhisperEngine(model))
+        self.gate = WakeGate(self.get_parameter("wake_word").value)
+        # 부르지 않은 말은 내용을 로그에 남기지 않는다
+        engine = whisper.WhisperEngine(model, log_transcript="time" if self.gate.enabled else True)
+        whisper.install_whisper(self.rt, engine, accept=self.gate.accept)
 
         rt = self.rt
         rt.memory_store.DB_FILE = str(runtime / rt.MEMORY_DB)
@@ -115,7 +122,8 @@ class Conversation(Node):
         self.loop_error = None
         self.loop = threading.Thread(target=self.run_worker, daemon=True)
         self.loop.start()
-        self.get_logger().info(f"대화 준비 완료 · 듣기={rt.LISTEN_MODE}, 말하기={rt.TTS_MODE}, 대사={rt.REPLY_MODE}")
+        self.get_logger().info(f"대화 준비 완료 · 듣기={rt.LISTEN_MODE}, 말하기={rt.TTS_MODE}, 대사={rt.REPLY_MODE}, "
+                               f"호출어={'모비야' if self.gate.enabled else '없음'}")
 
     # ---------- ROS 입력 ----------
     def on_people(self, message):
@@ -241,6 +249,7 @@ class Conversation(Node):
             line = rt.make_line(kind, prompt_state, user_text, b"", history, opener=opener)
         self.publish_state(InteractionState.SPEAKING, action_id=action_id)
         self.mouth.say(line)
+        self.gate.touch()
         if self.dashboard:
             self.dashboard.state.update_dialogue(ai_text=line)
         return line, time.time() - t0
@@ -378,16 +387,27 @@ class Conversation(Node):
                     continue
                 action_id = fall_check.action_id if fall_check else 0
                 listen_to = fall_check.target_person_id if fall_check else rt.current_user_id(self.observation())
-                self.publish_state(InteractionState.LISTENING, listen_to, action_id)
+                self.gate.begin(fall_reply=bool(fall_check))
+                self.publish_state(InteractionState.LISTENING if self.gate.open else InteractionState.IDLE,
+                                   listen_to, action_id)
                 if self.dashboard:
-                    self.dashboard.state.update_mic(getattr(self.ear, "unavailable", None) or "듣는 중")
+                    self.dashboard.state.update_mic(getattr(self.ear, "unavailable", None)
+                                                    or ("듣는 중" if self.gate.open else "'모비야' 기다리는 중"))
                 try:
                     user_text = self.ear.listen()
                 finally:
                     if self.dashboard and (fall_check or self.dashboard.state.conversation_enabled()):
                         self.dashboard.state.update_mic(getattr(self.ear, "unavailable", None) or "대기 중")
+                if self.gate.called:
+                    st = self.observation()
+                    line, t_line = self.say("wake", st, "", [], line=WAKE_TEXT)
+                    write("호출", st, "", line, t_line)
+                    last_talk = time.time()
+                    continue
                 if not user_text:
                     continue
+                if self.gate.enabled:
+                    self.get_logger().info(f"들은 말 · {user_text}")
                 self.publish_heard(user_text, action_id)
                 if self.dashboard:
                     self.dashboard.state.update_dialogue(user_text=user_text)

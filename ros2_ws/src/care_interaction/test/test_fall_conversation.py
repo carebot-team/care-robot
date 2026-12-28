@@ -1,4 +1,4 @@
-"""낙상 노드와 대화 노드를 함께 띄워 안부 → 대답 → 안내를 시험한다. 마이크·스피커·Gemma는 가짜.
+"""낙상 노드와 대화 노드를 함께 띄워 안부 → 대답 → 안내와 "모비야" 호출을 시험한다. 마이크·스피커·Gemma는 가짜.
 
 빌드한 뒤 install/local_setup.bash를 source하고 실행한다 (care_interfaces 메시지 필요).
 """
@@ -13,7 +13,7 @@ from rclpy.executors import SingleThreadedExecutor  # noqa: E402
 from rclpy.parameter import Parameter  # noqa: E402
 
 from care_emotion.fall_response import FallResponse  # noqa: E402
-from care_interaction import conversation as talk  # noqa: E402
+from care_interaction import conversation as talk, wake_gate  # noqa: E402
 from care_interfaces.msg import FallEvent, RobotAction  # noqa: E402
 
 RUNTIME = '''
@@ -24,7 +24,8 @@ USE_MEMORY = OBS_LOG = USE_TREND = DASHBOARD_ENABLED = False
 HISTORY_TURNS, SAME_OPENER_GAP, PROACTIVE_COOLDOWN, QUIET_AFTER_TALK = 5, 0, 0, 0
 FALL_HELP_REPLY = "119에 전화해 주세요."
 memory_store = types.SimpleNamespace(DB_FILE="")
-said, script, emergencies = [], [], []
+said, script, emergencies, early = [], [], [], []   # early: 로봇이 말하기 전부터 script를 들려줌
+accept = lambda text, urgent=False: text
 opener_key = trend_summary = lambda *a, **k: None
 current_user_id = lambda st: None
 def emergency_answer(text):
@@ -41,11 +42,15 @@ class Listener:
     def close(self): pass
     def listen(self):
         import time
-        delay, text = script.pop(0) if script and said else (0.05, "")
+        delay, text = script.pop(0) if script and (said or early) else (0.05, "")
         time.sleep(delay)
-        return text
+        return accept(text, "살려" in text) if text else ""
 '''
-WHISPER = "WhisperEngine = lambda model: None\ninstall_whisper = lambda rt, engine: None\n"
+WHISPER = '''
+WhisperEngine = lambda model, log_transcript=True: None
+def install_whisper(rt, engine, accept=None):
+    rt.accept = accept
+'''
 ASK = "괜찮으세요? 다치거나 아픈 곳이 있나요?"
 
 
@@ -179,3 +184,49 @@ def test_talk_resumes_when_result_never_comes(robot, monkeypatch):
     time.sleep(0.8)
     robot.rt.script.append((0.05, "안녕"))
     until(lambda: "대답:안녕" in robot.rt.said)
+
+
+def hear(robot, *words):
+    robot.rt.script.extend((0.05, word) for word in words)
+    robot.rt.early.append(True)
+    until(lambda: not robot.rt.script)
+    time.sleep(0.3)
+
+
+def test_ignores_speech_until_called(robot):
+    heard = []
+    robot.node.publish_heard = lambda text, action_id=0: heard.append(text)
+    hear(robot, "오늘 뉴스입니다", "모비아 안녕")
+    assert robot.rt.said == [] and heard == []
+    assert robot.node.state_value[0] == "idle"
+    hear(robot, "모비야, 몇 시야?", "고마워")
+    assert robot.rt.said == ["대답:몇 시야?", "대답:고마워"]
+    assert heard == ["몇 시야?", "고마워"]
+    assert robot.node.state_value[0] == "listening"
+
+
+def test_call_alone_gets_cue_and_waits_again_after_quiet(robot, monkeypatch):
+    monkeypatch.setattr(wake_gate, "TALK_S", 0.4)
+    hear(robot, "모비야.", "안녕")
+    assert robot.rt.said == [talk.WAKE_TEXT, "대답:안녕"]
+    time.sleep(0.6)
+    hear(robot, "혼잣말")
+    assert len(robot.rt.said) == 2
+
+
+def test_emergency_is_heard_without_call(robot):
+    hear(robot, "살려줘")
+    assert robot.rt.said == ["대답:살려줘"]
+
+
+def test_greeting_can_be_answered_without_call(robot):
+    robot.node.on_action(RobotAction(type=RobotAction.GREET))
+    until(lambda: robot.rt.said)
+    hear(robot, "안녕")
+    assert robot.rt.said[-1] == "대답:안녕"
+
+
+def test_fall_reply_needs_no_call_even_after_quiet(robot, monkeypatch):
+    monkeypatch.setattr(wake_gate, "TALK_S", 0.0)
+    robot.detect_fall((0.2, "괜찮아"))
+    until(lambda: talk.FALL_OK_TEXT in robot.rt.said)

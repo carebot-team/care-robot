@@ -63,6 +63,7 @@ export TYPECAST_API_KEY
    Gemma 서버 창(127.0.0.1:8081)과 Whisper 창(127.0.0.1:8082)을 열고, Orin `18081`→PC `8081`, Orin `18083`→PC `8082`, PC `18090`→Orin `8090` 터널을 연결합니다. 8081에 다른 서버가 떠 있으면 Gemma 모델과 Q LoRA인지 확인하고, 아니면 오류로 멈춥니다. 이 창은 켜 둡니다.
 2. **Orin**: `bash ~/care-robot/ros2_ws/start-mobi-ros.sh` (저장소 위치에 맞게 바꿉니다)
 3. 대시보드: PC 브라우저에서 `http://127.0.0.1:18090`
+4. `대화 준비 완료`가 나오면 “모비야”라고 부릅니다. 자세한 규칙은 [대화 노드 설명](../../ros2_ws/src/care_bringup/README.md#대화-노드-conversation-orin-전용)에 있습니다.
 
 Orin 방화벽과 SSH 설정은 [예전 연결 순서](../legacy/SETUP.md#2-서버-실행-순서)와 같습니다. Gemma가 꺼지거나 터널이 끊기면 장면 판단은 `unknown`/`other`, 대화는 고정 문장으로 이어집니다.
 

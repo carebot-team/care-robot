@@ -137,6 +137,7 @@ class JudgeRequest:
         self._lock = threading.Lock()
         self._sock = None
         self.aborted = False
+        self.took = 0.0   # 답을 받기까지 걸린 시간(초)
 
     def post(self, url, body, timeout):
         """url에 body(JSON)를 POST하고 응답 JSON을 돌려준다. 200이 아니면 OSError."""
@@ -186,16 +187,27 @@ class JudgeRequest:
 
 
 def judgments_for(judgments, person_id, now, max_age):
-    """지금 보낼 사람의 판단 중 아직 유효한 것만 남긴다.
+    """지금 보낼 사람의 판단 중 다수결에 쓸 것만 남긴다 (오래된 것 → 최근 것 순서).
 
     - 판단을 보낼 때 화면에 있던 사람(scene_person_id)이 person_id인 것만 쓴다.
       다른 사람을 찍은 판단이 다수결에 섞이면 A의 박수가 B의 동작으로 나간다.
       등록되지 않은 사람끼리는 모두 unknown이라 서로 구분하지 못한다.
-    - 유효 시간은 결과를 받은 시각이 아니라 그 사진의 프레임을 받은 시각(captured_at)으로 잰다.
-      그래야 Gemma 판단이 늦게 와도 그만큼 오래된 장면이 지금 상태로 남지 않는다.
+    - 유효 시간(max_age)은 그 사람의 가장 최근 판단에만 적용한다. 판단마다 적용하면 Gemma가 느리거나
+      대화로 쉴 때 3개(VOTE_MIN_FRAMES)가 모이기 전에 첫 판단이 빠져 계속 unknown/other가 된다.
+      대신 다수결에는 max_age보다 오래된 판단이 섞일 수 있다.
+    - 판단 사이가 max_age보다 길게 비었으면(자리 비움, Gemma 끊김) 그 앞의 판단은 쓰지 않는다.
+    - 시각은 결과를 받은 때가 아니라 그 사진의 프레임을 받은 때(captured_at)로 잰다.
     """
-    return [j for j in judgments
-            if j.get("scene_person_id") == person_id and now - j["captured_at"] <= max_age]
+    kept = []
+    newer_at = now
+    for j in reversed(judgments):
+        if j.get("scene_person_id") != person_id:
+            continue
+        if newer_at - j["captured_at"] > max_age:
+            break
+        kept.append(j)
+        newer_at = j["captured_at"]
+    return kept[::-1]
 
 
 def stable_state(recent):

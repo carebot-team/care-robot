@@ -42,10 +42,24 @@ def test_age_counts_from_capture_not_reply():
     assert stable_for(recent, "A", now=105.5) is None
 
 
-def test_expired_votes_drop_out_one_by_one():
-    recent = [judgment("A", "clap", captured_at=70.0)] * 2 + [judgment("A", "none", captured_at=95.0)] * 3
-    assert stable_for(recent, "A")["action"] == "none"
-    assert len(judgments_for(recent, "A", 100.0, MAX_AGE)) == 3
+def test_slow_judgments_still_reach_votes():
+    # 판단이 6.5초마다 오고 대화로 한 번 쉬어도, 최근 판단이 20초 안이면 앞의 판단까지 다수결에 쓴다
+    recent = [judgment("A", "clap", captured_at=t) for t in (70.0, 76.5, 90.0)]
+    assert stable_for(recent, "A", now=100.0)["action"] == "clap"
+    assert stable_for(recent, "A", now=110.5) is None         # 최근 판단이 20초를 넘으면 모두 버림
+
+
+def test_age_uses_latest_judgment_of_that_person():
+    # B의 새 판단이 A의 오래된 판단을 살려 두면 안 된다
+    recent = [judgment("A", "clap", captured_at=75.0)] * 3 + [judgment("B", "none", captured_at=99.0)]
+    assert judgments_for(recent, "A", 100.0, MAX_AGE) == []
+
+
+def test_votes_before_long_gap_are_dropped():
+    # 20초 넘게 판단이 없다가(자리 비움, Gemma 끊김) 다시 시작하면 그 앞의 동작은 쓰지 않는다
+    recent = [judgment("A", "clap", captured_at=60.0)] * 2 + [judgment("A", "none", captured_at=95.0)]
+    assert judgments_for(recent, "A", 100.0, MAX_AGE) == recent[2:]
+    assert stable_for(recent, "A") is None
 
 
 class SlowGemma:

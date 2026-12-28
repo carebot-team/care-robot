@@ -55,7 +55,7 @@ class PeopleTracker(Node):
         self.declare_parameter("vlm_url", "http://127.0.0.1:18081/v1/chat/completions")   # PC Gemma (SSH 터널)
         self.declare_parameter("vlm_timeout_s", 15.0)
         self.declare_parameter("vlm_gap_s", 0.5)          # 판단 사이 쉬는 시간
-        self.declare_parameter("vlm_max_age_s", 20.0)     # 마지막 Gemma 판단이 이보다 오래되면 unknown/other
+        self.declare_parameter("vlm_max_age_s", 20.0)     # 그 사람의 마지막 Gemma 판단이 이보다 오래되면 unknown/other
         # Gemma 서버는 -np 1(요청 하나씩)이라 대화 노드가 대답을 만드는 동안(THINKING) 새 장면 판단을 보내지 않는다.
         # THINKING이 되면 이미 보낸 판단도 끊어 대화 요청이 기다리지 않게 한다(on_interaction_state).
         # THINKING이 vlm_pause_max_s보다 길면(대화 노드 멈춤 등) 다시 판단한다.
@@ -114,6 +114,7 @@ class PeopleTracker(Node):
         self.display = FaceDisplay()
         self.next_vlm_at = 0.0
         self.last_vlm_error = float("-inf")
+        self.vlm_times = []            # 장면 판단 한 번에 걸린 시간(초), 10번마다 로그로 남김
         self.last_face_error = float("-inf")
         self.last_summary = None
         self.talk_state = InteractionState.IDLE
@@ -322,8 +323,10 @@ class PeopleTracker(Node):
         body = {"messages": [{"role": "user", "content": content}], "max_tokens": 120,
                 "temperature": 0.2, "response_format": {"type": "json_object"},
                 "chat_template_kwargs": {"enable_thinking": False}}   # Gemma 생각 단계 끔 (JSON만 바로)
+        started = time.monotonic()
         reply = request.post(self.get_parameter("vlm_url").value, body,
                              float(self.get_parameter("vlm_timeout_s").value))
+        request.took = time.monotonic() - started
         return parse_judge(reply["choices"][0]["message"]["content"])
 
     def current_stable(self, judgments):
@@ -390,6 +393,11 @@ class PeopleTracker(Node):
                 self.last_vlm_error = now
             self.next_vlm_at = now + 5.0
             return
+        self.vlm_times.append(future.request.took)
+        if len(self.vlm_times) >= 10:
+            times, self.vlm_times = self.vlm_times, []
+            self.get_logger().info(
+                f"Gemma 장면 판단 시간 · 최근 {len(times)}번 평균 {sum(times) / len(times):.1f}초, 최대 {max(times):.1f}초")
         if result is not None:
             result["scene_person_id"] = future.scene_person_id
             result["captured_at"] = future.captured_at

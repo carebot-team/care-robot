@@ -89,15 +89,16 @@ ros2 topic echo /navigation/result
 | `face_emotion` | Gemma 표정 5회 다수결 + `AI/orin/face_emotion.py` 평소 대비 상태 | 기존 대화 코드와 같은 규칙. Gemma의 슬픔·화남을 표정 모델이 뒷받침하지 않으면 `unknown`. Gemma가 판단 못 하면 `unknown` |
 | `valence` | `AI/orin/face_emotion.py` | 표정 모델 점수 그대로 (-1~+1) |
 | `position` | 얼굴 중심의 정렬된 Depth | 카메라 광학 좌표(m). Depth가 없으면 NaN |
-| `action` | Gemma(`vlm_url`, 기본 `http://127.0.0.1:18081/v1/chat/completions`), 사람이 보인 최근 3회 다수결 | 기존 대화 코드와 같은 프롬프트와 JSON 형식. Gemma·터널이 끊겼거나 15초 안에 답이 없거나, 지금 보내는 사람을 찍은 판단 중 20초(`vlm_max_age_s`, 사진 프레임을 받은 시각 기준) 안의 것이 3회 미만이면 `other` |
+| `action` | Gemma(`vlm_url`, 기본 `http://127.0.0.1:18081/v1/chat/completions`), 사람이 보인 최근 3회 다수결 | 기존 대화 코드와 같은 프롬프트와 JSON 형식. Gemma·터널이 끊겼거나 15초 안에 답이 없거나, 지금 보내는 사람을 찍은 판단이 3회 미만이거나, 그중 가장 최근 것이 20초(`vlm_max_age_s`, 사진 프레임을 받은 시각 기준)를 넘으면 `other` |
 
 - 가장 큰 얼굴 한 명만 보냅니다. 얼굴이 없으면 빈 목록을 보냅니다.
-- 표정·동작 다수결은 판단을 보낼 때 화면에 있던 사람(`person_id`)별로 따로 셉니다. 사람이 바뀌면 앞사람의 판단은 쓰지 않습니다. 등록되지 않은 사람끼리는 모두 `unknown`이라 구분하지 못합니다.
+- 표정·동작 다수결은 판단을 보낼 때 화면에 있던 사람(`person_id`)별로 따로 셉니다. 사람이 바뀌면 앞사람의 판단은 쓰지 않습니다. 20초 제한은 그 사람의 가장 최근 판단에만 적용하므로 다수결에는 더 오래된 판단이 섞일 수 있습니다. 판단 사이가 20초 넘게 비었으면 그 앞의 판단은 쓰지 않습니다. 등록되지 않은 사람끼리는 모두 `unknown`이라 구분하지 못합니다.
 - 얼굴은 안 보이지만 Gemma가 사람을 봤으면(예: 손으로 얼굴 가림) `person_id`가 `unknown`인 한 명을 보냅니다. 동작(`cover_face` 등)은 그대로 들어갑니다.
 - 카메라 영상이 1초 넘게 분석되지 않으면 보내지 않습니다. 받는 쪽은 이를 인식 노드 멈춤으로 봅니다.
 - 장면 판단 요청은 이 노드만 보냅니다(대화 요청은 `conversation` 노드가 같은 Gemma 서버로 보냅니다). `AI/orin/robot-start.sh`로 켜는 독립 앱(`voice_vision_chat_whisper.py` → `robot_runtime.py`)도 카메라를 직접 열기 때문에 동시에 켜지 않습니다.
 - Gemma 서버는 요청을 하나씩 처리합니다(`-np 1`). 대화 노드가 대답을 만드는 동안(`/interaction/state`가 `thinking`) 새 장면 판단을 보내지 않고, 이미 보낸 판단은 연결을 끊어 서버가 멈추게 해서 대화가 뒤로 밀리지 않게 합니다. `thinking`이 20초(`vlm_pause_max_s`)를 넘으면 다시 판단하고, `vlm_pause_on_talk:=false`로 끌 수 있습니다.
-- 끄려면 `people:=false`, Gemma 없이 시험하려면 `use_vlm:=false`를 지정합니다. 다른 서버 주소는 `vlm_url:=`로 지정합니다.
+- 끄려면 `people:=false`, Gemma 없이 시험하려면 `use_vlm:=false`를 지정합니다. 다른 서버 주소는 `vlm_url:=`로 지정하며, 대시보드의 Gemma 상태도 이 주소로 확인합니다.
+- 장면 판단 10번마다 걸린 시간의 평균과 최대를 `people_tracker` 로그(`Gemma 장면 판단 시간`)에 남깁니다.
 
 ```bash
 bash run-real.sh python_site_packages:="$HOME/pyvenv/lib/python3.12/site-packages"

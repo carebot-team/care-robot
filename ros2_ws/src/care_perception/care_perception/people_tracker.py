@@ -35,7 +35,7 @@ from care_interfaces.action import RegisterFace
 from care_perception.people_utils import (
     FER_EVERY_SEC, JUDGE_PROMPT, JUDGMENT_KEEP, REGISTER_GAP_SEC, SCENE_ACTIONS,
     CoverEnd, FaceBaseline, FaceDisplay, IdentityVote, check_registration,
-    clip_valence, confirm_cover, deproject, face_center_depth, face_is_in_frame, final_emotion_action,
+    check_cover, clip_valence, confirm_cover, deproject, face_center_depth, face_is_in_frame, final_emotion_action,
     JudgeRequest, id_confidence, judgments_for, parse_judge, stable_state,
 )
 from care_perception.realsense_fall import read_image
@@ -334,7 +334,7 @@ class PeopleTracker(Node):
         """지금 보낼 사람의 Gemma 판단 다수결. 꺼져 있거나 남은 판단이 부족하면 None (판단 불가)."""
         if not self.get_parameter("use_vlm").value:
             return None
-        return confirm_cover(stable_state(judgments), judgments, self.cover_end.hidden_since)
+        return confirm_cover(stable_state(judgments), judgments)
 
     # ---------- 5Hz 주기 ----------
     def tick(self):
@@ -356,6 +356,7 @@ class PeopleTracker(Node):
             self.vlm_future.request = request
             self.vlm_future.captured_at = self.latest[4]
             people = self.latest[1]
+            self.vlm_future.face_visible = bool(people)
             self.vlm_future.scene_person_id = (
                 people[0]["person_id"] if len(people) == 1 else Person.UNKNOWN_ID if not people else None
             )
@@ -403,9 +404,12 @@ class PeopleTracker(Node):
             self.get_logger().info(
                 f"Gemma 장면 판단 시간 · 최근 {len(times)}번 평균 {sum(times) / len(times):.1f}초, 최대 {max(times):.1f}초")
         if result is not None:
+            result = check_cover(result, future.face_visible)
             result["scene_person_id"] = future.scene_person_id
             result["captured_at"] = future.captured_at
             self.judgments.append(result)
+            if result["action"] == "cover_face":   # 확인에 필요한 다음 판단을 쉬지 않고 바로 보낸다
+                self.next_vlm_at = now
 
     def publish(self, now):
         if self.latest is None or now - self.latest[3] > float(self.get_parameter("max_age_s").value):

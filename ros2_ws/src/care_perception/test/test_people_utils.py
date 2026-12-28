@@ -4,7 +4,8 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from care_perception.people_utils import (
-    CoverEnd, JudgeRequest, check_cover, confirm_cover, judgments_for, stable_state,
+    CoverEnd, JudgeRequest, check_cover, confirm_cover, judgments_for,
+    person_without_face, stable_state,
 )
 
 MAX_AGE = 20.0
@@ -115,6 +116,16 @@ def test_cover_face_is_ignored_when_face_is_visible():
     assert check_cover(cover, True)["action"] == "none"
     assert check_cover(cover, False) == cover
     assert check_cover(clap, True) == clap
+    assert check_cover({**cover, "event": "A person is covering the face."}, True)["event"] == ""
+
+
+def test_person_stays_while_judging_without_face():
+    # 얼굴이 안 보인 뒤 판단이 모이기 전에는 "판단 중"으로 사람을 유지한다 (새 사람 인사 막기)
+    assert person_without_face(None, 109.0, 100.0, MAX_AGE)
+    assert not person_without_face(None, 121.0, 100.0, MAX_AGE)          # 판단이 계속 안 오면 없다고 봄
+    assert not person_without_face(None, 5.0, float("-inf"), MAX_AGE)    # 처음부터 아무도 없었음
+    assert person_without_face({"present": True}, 200.0, 100.0, MAX_AGE)
+    assert not person_without_face({"present": False}, 101.0, 100.0, MAX_AGE)   # 나간 것이 확인되면 바로 없음
 
 
 class SlowGemma:

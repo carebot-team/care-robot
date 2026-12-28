@@ -316,8 +316,20 @@ class FaceBaseline:
 def check_cover(result, face_visible):
     """같은 사진에서 얼굴이 검출됐으면 cover_face를 none으로 바꾼다 (안경 만지기, 턱 괴기 등의 오감지 막기)."""
     if face_visible and result["action"] == "cover_face":
-        return {**result, "action": "none"}
+        return {**result, "action": "none", "event": ""}   # 장면 설명에도 가렸다고 적혀 있을 수 있음
     return result
+
+
+def person_without_face(stable, now, present_at, max_age):
+    """얼굴이 안 보일 때도 사람이 있다고 보낼지 정한다.
+
+    Gemma 판단이 3개 모이기 전(stable None)은 "판단 중"이다. 이때 빈 목록을 보내면 대화 쪽이 사람이
+    나갔다고 보고, 다시 사람이 확인될 때 새 사람 등장 인사를 한다. 그래서 방금까지 있던 사람은 있다고 본다.
+    present_at: 사람이 있다고 마지막으로 확인한 시각. max_age가 지나도 판단이 없으면(Gemma 끊김) 없다고 본다.
+    """
+    if stable is not None:
+        return stable["present"]
+    return now - present_at <= max_age
 
 
 def confirm_cover(stable, judgments):

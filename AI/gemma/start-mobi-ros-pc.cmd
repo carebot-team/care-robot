@@ -113,9 +113,11 @@ exit /b 0
 
 echo Connecting to Orin "%MOBI_SSH%"...
 echo Keep this window open. Dashboard: http://127.0.0.1:18090
-ssh.exe -NT -o ExitOnForwardFailure=yes -R 127.0.0.1:18081:127.0.0.1:8081 -R 127.0.0.1:18083:127.0.0.1:8082 -L 127.0.0.1:18090:127.0.0.1:8090 "%MOBI_SSH%"
+rem Wi-Fi가 끊기면 약 45초(15초 x 3회) 뒤 ssh가 끝나게 한다. 없으면 창이 멈춘 채 남는다
+ssh.exe -NT -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -R 127.0.0.1:18081:127.0.0.1:8081 -R 127.0.0.1:18083:127.0.0.1:8082 -L 127.0.0.1:18090:127.0.0.1:8090 "%MOBI_SSH%"
 if errorlevel 1 (
-    echo SSH tunnel failed. If port 18081 or 18083 is in use on the Orin, close the previous tunnel and retry.
+    echo SSH tunnel failed or was disconnected. Check the network and run this file again.
+    echo If port 18081 or 18083 is in use on the Orin, close the previous tunnel and retry.
     goto :fail_pop
 )
 popd

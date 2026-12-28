@@ -2,11 +2,11 @@
 
 Windows PC에서 Gemma 4 E4B IT Q4_K_M과 외부 Q LoRA를 실행합니다. 저장 이미지 분석, 텍스트 회귀 평가, Orin 음성 대화는 각각 별도 모드입니다. 음성 모드로 실시간 장면을 볼 수 없습니다. 이 모드들은 ROS와 운영 제어를 사용하지 않습니다. Orin ROS 2용 서버는 [아래](#ros-2-실행용-서버)를 보세요. [Orin 월드모델 입력 시험](integration/README.md)에서는 저장 사진으로 상태 집계와 대상별 조회까지 확인할 수 있습니다. 학습된 월드모델 추론은 실행하지 않습니다.
 
-[모비 AI](../README.md) · [기존 Windows 서버](../legacy/kanana/README.md) · [기존 Orin 앱](../orin/README.md)
+[모비 AI](../README.md) · [예전 Windows 서버](../legacy/kanana/README.md) · [Orin 앱](../orin/README.md)
 
 ## PC 준비
 
-Python 3.11 이상, OpenSSH 클라이언트, Gemma 4와 멀티모달 프로젝터를 지원하는 CUDA용 llama-server가 필요합니다. 권한이 있는 세 파일을 [이름과 체크섬](configs/weights.json)에 맞춰 같은 폴더에 둡니다. 시작 시 파일 해시와 로드된 LoRA 하나의 경로 및 배율 1을 확인합니다. 서버는 루프백 임시 포트만 사용합니다(ROS 2용 서버만 `127.0.0.1:8081` 고정).
+Python 3.11 이상, OpenSSH 클라이언트, Gemma 4와 멀티모달 프로젝터를 지원하는 CUDA용 llama-server가 필요합니다. 권한이 있는 세 파일을 [이름과 체크섬](configs/weights.json)에 맞춰 같은 폴더에 둡니다. 학습에서 내보낸 `Q.gguf`만 있는 폴더로는 실행할 수 없고, 기본 모델과 이미지 프로젝터(`mmproj-F16.gguf`)도 함께 있어야 합니다. 시작 시 파일 해시와 로드된 LoRA 하나의 경로 및 배율 1을 확인합니다. 서버는 루프백 임시 포트만 사용합니다(ROS 2용 서버만 `127.0.0.1:8081` 고정).
 
 저장소 루트에서 PowerShell로 실행합니다. 예시 경로는 실제 경로로 바꾸세요.
 

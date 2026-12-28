@@ -51,7 +51,7 @@ export TYPECAST_API_KEY
 
 ### 2. 서버 실행 순서
 
-1. **PC** (PowerShell, 저장소 최상위 폴더). `MOBI_SSH`는 호스트 키를 미리 확인한 Orin SSH 별칭입니다.
+1. **PC** (PowerShell, 저장소 최상위 폴더). `MOBI_SSH`는 호스트 키를 미리 확인한 Orin SSH 별칭입니다. 아래 경로는 예시이니 실제 경로로 바꾸세요. `MOBI_WEIGHTS`에는 [세 파일](../gemma/README.md#pc-준비)이 모두 있는 폴더를 넣습니다.
 
    ```powershell
    $env:MOBI_WEIGHTS = 'C:\models\mobi'

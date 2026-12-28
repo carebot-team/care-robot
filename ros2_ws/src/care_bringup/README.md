@@ -1,6 +1,6 @@
 # 모비 낙상 대응 ROS 2 워크스페이스
 
-[팀 아키텍처 v0.5](../../../docs/architecture.md) 4장의 시연을 ROS 2 Jazzy 패키지로 구성했습니다. 공용 메시지는 `main`의 `care_interfaces`(토픽 약속 v1)를 그대로 씁니다. 빌드·실행 스크립트는 `ros2_ws/`에 있습니다.
+[팀 아키텍처 v0.5](../../../docs/architecture.md) 4장의 시연을 ROS 2 Jazzy 패키지로 구성했습니다. 공용 메시지는 `care_interfaces`(토픽 약속 v1)를 쓰며, 낙상 응답에 필요한 `fall_*` 행동과 `action_id`를 추가했습니다. 빌드·실행 스크립트는 `ros2_ws/`에 있습니다.
 
 ## WSL에서 Gazebo로 실행
 
@@ -73,7 +73,7 @@ ros2 topic echo /navigation/result
    ```
 
 3. Waffle Pi에서는 표준 TurtleBot3 bringup을 사용합니다. Orin과 Pi가 같은 ROS 도메인에서 `/scan`, `/odom`을 주고받는지 확인합니다. Orin에서는 실제 방의 지도와 Nav2를 준비하고, `map → odom → base_footprint`와 `base_footprint → D435 컬러 광학 프레임`이 연결됐는지 확인합니다. D435 장착 위치와 각도는 실측값으로 설정합니다. Nav2는 장애물 감지에 `/scan`을 사용하도록 설정합니다.
-4. `run-real.sh`는 기본적으로 주행이 꺼져 있습니다. 지도와 장비 연결을 확인한 후 실물 주행을 별도로 시험할 때 `enable_motion:=true`를 지정합니다. LED·LCD·서보는 팀 시리얼 명령표에 맞춰 `care_hardware`에 연결할 부분입니다. 전체 대화, 얼굴 식별과 기억, 하드웨어 응답 확인은 별도 통합 대상입니다.
+4. `run-real.sh`는 기본적으로 주행이 꺼져 있습니다. 지도와 장비 연결을 확인한 후 실물 주행을 별도로 시험할 때 `enable_motion:=true`를 지정합니다. LED·LCD·서보는 팀 시리얼 명령표에 맞춰 `care_hardware`에 연결할 부분입니다.
 
 카메라가 이미 ROS 2 드라이버에서 실행 중이면 `start_camera:=false`를 사용합니다. 다른 모델 경로나 기존 낙상 코드 폴더는 `engine:=`과 `runtime_dir:=`로 지정합니다. 코드를 바꾼 뒤에는 `bash build.sh`로 다시 빌드합니다.
 
@@ -110,7 +110,7 @@ ros2 topic echo /perception/people
 
 ## 대화 노드 `conversation` (Orin 전용)
 
-`run-real.sh`를 실행하면 기본으로 함께 켜집니다. 기존 AI 대화 앱을 고치지 않고 불러서 씁니다.
+`run-real.sh`를 실행하면 기본으로 함께 켜집니다. `AI/orin`의 대화 앱 코드를 불러서 씁니다. PC의 Whisper로 받아쓰려면 `run-real.sh` 대신 `start-mobi-ros.sh`로 실행합니다. `run-real.sh`를 바로 실행하면 `STT_URL`을 따로 지정하지 않는 한 Orin에서 Whisper를 돌립니다. 두 스크립트는 빌드 폴더도 다릅니다(`~/mobi_fall_ros2_build`, `~/mobi_ai_readme_build`).
 
 | 하는 일 | 쓰는 코드 |
 | --- | --- |

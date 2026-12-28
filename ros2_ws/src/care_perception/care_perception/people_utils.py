@@ -217,17 +217,18 @@ def judgments_for(judgments, person_id, now, max_age):
 
 
 class CoverEnd:
-    """얼굴이 다시 보이면 그 전에 찍은 cover_face 판단을 다수결에서 뺀다.
+    """얼굴이 다시 보이면 그 전에 찍은 cover_face와 "사람 없음" 판단을 다수결에서 뺀다.
 
     저장 개수(JUDGMENT_KEEP)를 늘리면 끝난 얼굴 가림이 더 오래 남는다. 얼굴이 계속 보이는 것은
     가림이 끝났다는 확실한 근거이고 Gemma 판단보다 빨리(5Hz) 알 수 있다.
+    빈 방을 찍은 "사람 없음"도 남겨 두면, 들어온 사람이 곧 얼굴을 가렸을 때 나간 것으로 본다.
     다른 동작은 얼굴이 보인다고 틀린 판단이 되지 않으므로 그대로 둔다.
     """
 
     def __init__(self):
         self.since = None                 # 얼굴이 계속 보이기 시작한 시각 (안 보이면 None)
         self.frame_at = float("-inf")
-        self.ended_at = float("-inf")     # 이 시각 전에 찍은 cover_face는 쓰지 않음
+        self.ended_at = float("-inf")     # 이 시각 전에 찍은 cover_face와 "사람 없음"은 쓰지 않음
 
     def update(self, frame_at, face_present):
         if frame_at - self.frame_at > COVER_END_SEC:   # 중간에 영상이 끊겼으면 처음부터
@@ -242,7 +243,8 @@ class CoverEnd:
             self.ended_at = self.since
 
     def keep(self, judgments):
-        return [j for j in judgments if j["action"] != "cover_face" or j["captured_at"] >= self.ended_at]
+        return [j for j in judgments
+                if (j["action"] != "cover_face" and j["person"] > 0) or j["captured_at"] >= self.ended_at]
 
 
 def stable_state(recent):

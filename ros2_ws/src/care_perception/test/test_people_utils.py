@@ -87,6 +87,17 @@ def test_old_cover_face_is_dropped_when_face_returns():
     assert end.keep(clap) == clap
 
 
+def test_old_empty_room_is_dropped_when_face_appears():
+    # 빈 방을 찍은 판단이 남아 있어도, 들어온 사람이 곧 얼굴을 가렸을 때 "나갔다"고 하지 않는다
+    empty = [dict(judgment("unknown", "none", captured_at=t), person=0) for t in (90.0, 93.0, 96.0)]
+    end = cover_end((96.0, False), (97.0, True), (97.5, True), (98.0, True), (99.0, False))
+    assert person_without_face(stable_for(empty, "unknown"), 100.0, 98.0, MAX_AGE) is False
+    assert person_without_face(stable_for(end.keep(empty), "unknown"), 100.0, 98.0, MAX_AGE) is True
+    # 얼굴이 보인 뒤에 찍은 "사람 없음"은 실제로 나간 것이므로 그대로 쓴다
+    left = [dict(judgment("unknown", "none", captured_at=t), person=0) for t in (99.0, 99.5, 100.0)]
+    assert person_without_face(stable_for(end.keep(empty + left), "unknown"), 100.0, 98.0, MAX_AGE) is False
+
+
 def test_brief_face_does_not_end_cover():
     # 가리는 중에 얼굴이 잠깐 잡힌 것(1초 미만)이나 영상이 끊긴 사이는 가림이 끝난 것으로 보지 않는다
     end = cover_end((97.0, True), (97.6, True), (97.8, False), (98.0, True), (98.6, True))

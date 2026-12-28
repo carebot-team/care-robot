@@ -19,7 +19,6 @@ from pathlib import Path
 import site
 import sys
 import time
-import urllib.request
 
 import message_filters
 import rclpy
@@ -37,7 +36,7 @@ from care_perception.people_utils import (
     FER_EVERY_SEC, JUDGE_PROMPT, REGISTER_GAP_SEC, SCENE_ACTIONS, VOTE_FRAMES,
     FaceBaseline, FaceDisplay, IdentityVote, check_registration,
     clip_valence, deproject, face_center_depth, face_is_in_frame, final_emotion_action,
-    id_confidence, parse_judge, stable_state,
+    JudgeRequest, id_confidence, judgments_for, parse_judge, stable_state,
 )
 from care_perception.realsense_fall import read_image
 
@@ -56,9 +55,10 @@ class PeopleTracker(Node):
         self.declare_parameter("vlm_url", "http://127.0.0.1:18081/v1/chat/completions")   # PC Gemma (SSH 터널)
         self.declare_parameter("vlm_timeout_s", 15.0)
         self.declare_parameter("vlm_gap_s", 0.5)          # 판단 사이 쉬는 시간
-        self.declare_parameter("vlm_max_age_s", 20.0)     # 마지막 Gemma 판단이 이보다 오래되면 unknown/other
+        self.declare_parameter("vlm_max_age_s", 20.0)     # 그 사람의 마지막 Gemma 판단이 이보다 오래되면 unknown/other
         # Gemma 서버는 -np 1(요청 하나씩)이라 대화 노드가 대답을 만드는 동안(THINKING) 새 장면 판단을 보내지 않는다.
-        # 이미 보낸 판단 1회는 끝까지 기다린다. THINKING이 vlm_pause_max_s보다 길면(대화 노드 멈춤 등) 다시 판단한다.
+        # THINKING이 되면 이미 보낸 판단도 끊어 대화 요청이 기다리지 않게 한다(on_interaction_state).
+        # THINKING이 vlm_pause_max_s보다 길면(대화 노드 멈춤 등) 다시 판단한다.
         self.declare_parameter("vlm_pause_on_talk", True)
         self.declare_parameter("vlm_pause_max_s", 20.0)
 
@@ -101,20 +101,20 @@ class PeopleTracker(Node):
             callback_group=ReentrantCallbackGroup())
 
         self.camera_info = None
-        self.frame = None              # (color, depth, info) 가장 최근 프레임
+        self.frame = None              # (color, depth, info, 받은 시각) 가장 최근 프레임
         self.frame_seq = 0
         self.done_seq = 0
         self.face_pool = ThreadPoolExecutor(max_workers=1)
         self.vlm_pool = ThreadPoolExecutor(max_workers=1)
         self.face_future = None
         self.vlm_future = None
-        self.latest = None             # (header, people[dict], jpeg, 받은 시각)
+        self.latest = None             # (header, people[dict], jpeg, 분석 끝난 시각, 프레임 받은 시각)
         self.judgments = deque(maxlen=VOTE_FRAMES)
         self.baseline = FaceBaseline()
         self.display = FaceDisplay()
-        self.last_judgment_at = float("-inf")
         self.next_vlm_at = 0.0
         self.last_vlm_error = float("-inf")
+        self.vlm_times = []            # 장면 판단 한 번에 걸린 시간(초), 10번마다 로그로 남김
         self.last_face_error = float("-inf")
         self.last_summary = None
         self.talk_state = InteractionState.IDLE
@@ -150,7 +150,7 @@ class PeopleTracker(Node):
         info = self.camera_info
         if info is None or (color.width, color.height) != (depth.width, depth.height):
             return
-        self.frame = (color, depth, info)
+        self.frame = (color, depth, info, time.monotonic())
         self.frame_seq += 1
 
     # ---------- 얼굴 분석 (작업 스레드) ----------
@@ -302,6 +302,11 @@ class PeopleTracker(Node):
     def on_interaction_state(self, message):
         self.talk_state = message.state
         self.talk_state_at = time.monotonic()
+        # 대답을 만들기 시작하면 이미 보낸 장면 판단도 끊는다. 서버가 하나씩 처리해서(-np 1)
+        # 판단이 끝날 때까지 대화 요청이 기다리다 8초(SLM_TIMEOUT)를 넘기지 않게 한다.
+        if (message.state == InteractionState.THINKING and self.get_parameter("vlm_pause_on_talk").value
+                and self.vlm_future is not None):
+            self.vlm_future.request.abort()
 
     def talk_busy(self, now):
         """대화 노드가 대답을 만드는 중이면 True (그동안 새 장면 판단을 보내지 않음)."""
@@ -310,7 +315,7 @@ class PeopleTracker(Node):
                 and now - self.talk_state_at < float(self.get_parameter("vlm_pause_max_s").value))
 
     # ---------- 동작 판단 (Gemma, 작업 스레드) ----------
-    def judge(self, jpeg):
+    def judge(self, jpeg, request):
         content = [
             {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + base64.b64encode(jpeg).decode()}},
             {"type": "text", "text": JUDGE_PROMPT},
@@ -318,20 +323,17 @@ class PeopleTracker(Node):
         body = {"messages": [{"role": "user", "content": content}], "max_tokens": 120,
                 "temperature": 0.2, "response_format": {"type": "json_object"},
                 "chat_template_kwargs": {"enable_thinking": False}}   # Gemma 생각 단계 끔 (JSON만 바로)
-        request = urllib.request.Request(
-            self.get_parameter("vlm_url").value, data=json.dumps(body).encode(),
-            headers={"Content-Type": "application/json"},
-        )
-        with urllib.request.urlopen(request, timeout=float(self.get_parameter("vlm_timeout_s").value)) as reply:
-            return parse_judge(json.load(reply)["choices"][0]["message"]["content"])
+        started = time.monotonic()
+        reply = request.post(self.get_parameter("vlm_url").value, body,
+                             float(self.get_parameter("vlm_timeout_s").value))
+        request.took = time.monotonic() - started
+        return parse_judge(reply["choices"][0]["message"]["content"])
 
-    def current_stable(self, now):
-        """Gemma 판단 다수결. 꺼져 있거나 오래됐으면 None (판단 불가)."""
+    def current_stable(self, judgments):
+        """지금 보낼 사람의 Gemma 판단 다수결. 꺼져 있거나 남은 판단이 부족하면 None (판단 불가)."""
         if not self.get_parameter("use_vlm").value:
             return None
-        if now - self.last_judgment_at > float(self.get_parameter("vlm_max_age_s").value):
-            return None
-        return stable_state(self.judgments)
+        return stable_state(judgments)
 
     # ---------- 5Hz 주기 ----------
     def tick(self):
@@ -340,12 +342,16 @@ class PeopleTracker(Node):
         self.collect_vlm(now)
         if self.face_future is None and self.frame is not None and self.frame_seq != self.done_seq:
             self.done_seq = self.frame_seq
-            color, depth, info = self.frame
+            color, depth, info, frame_at = self.frame
             self.face_future = self.face_pool.submit(self.analyze_face, color, depth, info)
             self.face_future.header = color.header
+            self.face_future.frame_at = frame_at
         if (self.get_parameter("use_vlm").value and self.vlm_future is None
                 and self.latest is not None and now >= self.next_vlm_at and not self.talk_busy(now)):
-            self.vlm_future = self.vlm_pool.submit(self.judge, self.latest[2])
+            request = JudgeRequest()
+            self.vlm_future = self.vlm_pool.submit(self.judge, self.latest[2], request)
+            self.vlm_future.request = request
+            self.vlm_future.captured_at = self.latest[4]
             people = self.latest[1]
             self.vlm_future.scene_person_id = (
                 people[0]["person_id"] if len(people) == 1 else Person.UNKNOWN_ID if not people else None
@@ -363,7 +369,7 @@ class PeopleTracker(Node):
                 self.get_logger().warning(f"얼굴 분석 오류 · {error}")
                 self.last_face_error = now
             return
-        self.latest = (future.header, people, jpeg, now)
+        self.latest = (future.header, people, jpeg, now, future.frame_at)
         scores = people[0]["face_scores"] if people else None
         baseline_state = self.baseline.state
         delta = self.baseline.delta if baseline_state in ("평소", "밝아짐", "가라앉음") else None
@@ -380,21 +386,31 @@ class PeopleTracker(Node):
         try:
             result = future.result()
         except Exception as error:  # Gemma 꺼짐·터널 끊김·시간 초과: action만 other로, 나머지는 계속
+            if future.request.aborted:   # 대화 때문에 일부러 끊은 판단: 경고·5초 쉬기 없이 다음 판단으로
+                return
             if now - self.last_vlm_error >= 30:
                 self.get_logger().warning(f"Gemma 장면 판단 실패 · action=other로 보냄 · {error}")
                 self.last_vlm_error = now
             self.next_vlm_at = now + 5.0
             return
+        self.vlm_times.append(future.request.took)
+        if len(self.vlm_times) >= 10:
+            times, self.vlm_times = self.vlm_times, []
+            self.get_logger().info(
+                f"Gemma 장면 판단 시간 · 최근 {len(times)}번 평균 {sum(times) / len(times):.1f}초, 최대 {max(times):.1f}초")
         if result is not None:
             result["scene_person_id"] = future.scene_person_id
+            result["captured_at"] = future.captured_at
             self.judgments.append(result)
-            self.last_judgment_at = now
 
     def publish(self, now):
         if self.latest is None or now - self.latest[3] > float(self.get_parameter("max_age_s").value):
             return  # 최신 분석이 없으면 보내지 않음 → 받는 쪽이 "인식 멈춤"으로 판단
-        header, people, _, _ = self.latest
-        stable = self.current_stable(now)
+        header, people = self.latest[:2]
+        # 판단은 보낼 때 찍힌 사람별로 나눠 쓴다 (얼굴이 없으면 얼굴 없이 찍은 판단만)
+        target = people[0]["person_id"] if people else Person.UNKNOWN_ID
+        judgments = judgments_for(self.judgments, target, now, float(self.get_parameter("vlm_max_age_s").value))
+        stable = self.current_stable(judgments)
         emotion, action = final_emotion_action(stable, self.baseline.state)
         if not people and stable is not None and stable["present"]:
             # 얼굴은 안 보이지만 Gemma는 사람을 봄 (예: 손으로 얼굴 가림) → 신원·표정·위치는 모름으로 보냄
@@ -422,7 +438,7 @@ class PeopleTracker(Node):
 
         scene = {}
         if stable is not None and stable["present"] and len(people) == 1:
-            latest_judgment = self.judgments[-1]
+            latest_judgment = judgments[-1]
             person_id = people[0]["person_id"]
             if latest_judgment["person"] == 1 and latest_judgment["scene_person_id"] == person_id:
                 scene = {"person_id": person_id, "event": latest_judgment["event"]}

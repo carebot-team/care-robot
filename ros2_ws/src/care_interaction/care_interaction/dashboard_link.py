@@ -65,12 +65,14 @@ def health(url, timeout=1.5):
 
 
 class DashboardLink:
-    def __init__(self, node, rt, runtime_dir, face_dir, mouth, register_service):
+    def __init__(self, node, rt, runtime_dir, face_dir, mouth, register_service, vlm_url=""):
         """node: 대화 노드, rt: robot_runtime 모듈
+        vlm_url: people_tracker가 쓰는 장면 판단 주소 (비우면 rt.VLM_URL)
         register_service: (user_id, name, samples, on_feedback) → 목표 전송 future (액션 서버가 없으면 None)"""
         self.node, self.rt, self.mouth = node, rt, mouth
         self.face_dir = Path(face_dir)
         self.register_service = register_service
+        self.vlm_url = vlm_url or rt.VLM_URL
         self.names = {}
         self.identity = None          # 이름 바꾸기용 FaceIdentity (처음 쓸 때 불러옴)
         self.last_frame = 0.0
@@ -165,9 +167,8 @@ class DashboardLink:
         self.users()
 
     def watch_services(self):
-        rt = self.rt
         # 장면 판단과 대화가 같은 Gemma 서버면 한 번만 확인. 주소를 따로 바꿨으면 둘 다 살아 있어야 정상
-        urls = {url.split("/v1/")[0] + "/health" for url in (rt.VLM_URL, rt.SLM_URL)}
+        urls = {url.split("/v1/")[0] + "/health" for url in (self.vlm_url, self.rt.SLM_URL)}
         while True:
             self.state.update_services(gemma=all(health(url) for url in urls))
             time.sleep(30)

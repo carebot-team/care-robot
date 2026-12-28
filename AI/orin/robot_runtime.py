@@ -514,6 +514,17 @@ def vlm_chat(messages, json_mode=False, max_tokens=150):
 _slm_down_until = 0.0        # 이 시각 전까지는 대화 모델에 요청하지 않음 (연결 실패 직후)
 
 
+def slm_server_alive():
+    """대화 모델 서버의 /health가 1초 안에 답하면 True.
+    llama-server는 다른 요청을 처리하는 중에도 /health에 바로 답하므로, 대답이 늦었을 때
+    서버가 바쁜 것(살아 있음)인지 PC·와이파이·터널이 끊긴 것인지 구분하는 데 씀."""
+    try:
+        with urllib.request.urlopen(SLM_URL.split("/v1/")[0] + "/health", timeout=1) as r:
+            return json.load(r).get("status") == "ok"
+    except Exception:
+        return False
+
+
 def slm_chat(messages, max_tokens=SLM_MAX_TOKENS, temperature=None):
     """messages: [{"role", "content"}] → 대답 글자
     연결이 한 번 실패하면 SLM_RETRY_SEC초 동안은 바로 예외를 냄 → 부르는 쪽이 고정 문장으로 즉시 대답 (8초 기다림 방지)"""
@@ -534,8 +545,12 @@ def slm_chat(messages, max_tokens=SLM_MAX_TOKENS, temperature=None):
         if e.code == 503:                  # 모델 로딩 중이면 잠시 쉬었다가 다시 시도
             _slm_down_until = time.time() + SLM_RETRY_SEC
         raise
-    except (urllib.error.URLError, TimeoutError, OSError):   # PC 꺼짐·와이파이 끊김·응답 늦음
-        _slm_down_until = time.time() + SLM_RETRY_SEC
+    except (urllib.error.URLError, TimeoutError, OSError) as e:   # PC 꺼짐·와이파이 끊김·응답 늦음
+        timed_out = isinstance(e, TimeoutError) or isinstance(getattr(e, "reason", None), TimeoutError)
+        # 시간만 넘었고 서버는 살아 있으면(다른 요청 처리로 바쁨) 이번만 고정 문장, 다음 대답은 바로 다시 시도.
+        # 서버도 답이 없을 때만 SLM_RETRY_SEC초 동안 쉰다 (끊긴 PC를 매번 8초씩 기다리지 않게)
+        if not (timed_out and slm_server_alive()):
+            _slm_down_until = time.time() + SLM_RETRY_SEC
         raise
     if _slm_down_until:
         print("  [대화 모델 다시 연결됨]")
@@ -1599,6 +1614,20 @@ def fit_history(fixed_chars, history):
     return [m for pair in pairs for m in pair]
 
 
+def slm_chat_fit(messages, temperature):
+    """slm_chat과 같되, 서버가 400(문맥 2048토큰 초과 등)으로 거절하면 대화 기록을 빼고 한 번만 다시 요청.
+    글자 수 한도(SLM_PROMPT_CHARS)는 토큰 수의 어림값이라 드물게 넘을 수 있어서 둠.
+    messages에서 기록을 직접 지우므로 같은 대답의 두 번째 생성(반복 감지)도 기록 없이 보냄."""
+    try:
+        return slm_chat(messages, temperature=temperature)
+    except urllib.error.HTTPError as e:
+        if e.code != 400 or len(messages) <= 2:
+            raise
+        print(f"  [sLM] 요청 거절(400) → 대화 기록 {len(messages) - 2}개 빼고 다시")
+        del messages[1:-1]
+        return slm_chat(messages, temperature=temperature)
+
+
 def slm_line(kind, st, user_text, history, fallback):
     """sLM으로 한국어 대사 만들기 (사진 없이 VLM의 판단 결과만 사용)"""
     user_id = current_user_id(st)
@@ -1665,7 +1694,7 @@ def slm_line(kind, st, user_text, history, fallback):
     line = ""
     for temp in (None, 0.7):                # 반복이면 한 번 더 (조금 더 다양하게)
         try:
-            raw = slm_chat(messages, temperature=temp).strip()
+            raw = slm_chat_fit(messages, temp).strip()
         except Exception as e:              # 서버 오류여도 대화는 계속
             print(f"  [sLM 오류] {e}")
             return fallback_for(kind, user_text, fallback)

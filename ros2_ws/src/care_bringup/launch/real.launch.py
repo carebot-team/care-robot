@@ -45,6 +45,7 @@ def generate_launch_description():
     talk["runtime_dir"] = ParameterValue(LaunchConfiguration("talk_runtime_dir"), value_type=str)
     talk["face_dir"] = ParameterValue(LaunchConfiguration("runtime_dir"), value_type=str)   # people_tracker가 쓰는 얼굴 폴더
     talk["color_topic"] = ParameterValue(LaunchConfiguration("color_topic"), value_type=str)
+    talk["vlm_url"] = ParameterValue(LaunchConfiguration("vlm_url"), value_type=str)   # 대시보드가 같은 서버 상태를 표시하게
     talk["dashboard"] = ParameterValue(LaunchConfiguration("dashboard"), value_type=bool)
     return LaunchDescription([
         DeclareLaunchArgument("start_camera", default_value="true"),

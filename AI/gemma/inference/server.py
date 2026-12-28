@@ -2,6 +2,7 @@
 
 import base64
 import hashlib
+from http.client import HTTPException  # http()가 모듈 이름을 가려서 이름으로 가져옴
 import json
 import os
 import shutil
@@ -53,7 +54,8 @@ def probe(at):
             return "other"
     except urllib.error.HTTPError as e:
         return "loading" if e.code == 503 else "other"
-    except (OSError, ValueError):
+    # HTTP가 아닌 프로그램(BadStatusLine 등)이나 JSON이 객체가 아닌 응답도 "다른 서버"로 본다
+    except (OSError, ValueError, HTTPException, AttributeError):
         return "other"
     try:
         props = http("/props", at=at, timeout=3)
@@ -63,7 +65,7 @@ def probe(at):
             return "other"
         if not adapter_ok(http("/lora-adapters", at=at, timeout=3), base / "Q.gguf"):
             return "other"
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, HTTPException):
         return "other"
     return "gemma"
 

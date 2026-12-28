@@ -46,14 +46,14 @@ flowchart TB
 | 분야 | 지금 되는 것 | 남은 일 |
 |---|---|---|
 | [얼굴 화면](firmware/esp32_face/README.md) | 표정 17개를 실물 보드에서 표시, PC 시뮬레이터 | 머리 터치와 시리얼 통신 |
-| [음성 대화](AI/README.md) | Gemma 대화, "모비야" 호출, 낙상 호소 대응 | 실제 XVF3800 마이크로 확인, ROS 대화 노드를 Gemma로 전환 |
+| [음성 대화](AI/README.md) | Gemma 대화, "모비야" 호출, 낙상 호소 대응 | 실제 XVF3800 마이크로 확인 |
 | [ROS 2](ros2_ws/src/README.md) | 사람 인식 노드와 대시보드를 Orin에서 실행, Gazebo용 낙상 접근 흐름 | 시리얼 브리지와 터치 감정 노드를 전체 실행에 연결, 실물 주행 |
 | [서보](ros2_ws/src/care_hardware/README.md) | 가짜 서보로 목·팔 움직임 계산 | 실제 STS3215 구동 |
 | [몸통 보드](firmware/nucleo_body/README.md) | FreeRTOS 설계, [시리얼 명령표 v0.1 초안](docs/serial_protocol.md) | 펌웨어 작성 |
 | [3D 상체](cad/README.md) | 출력 부품 01~18 초안과 전체 조립 모델 | 부품 실측, 수정, 출력, 조립 |
 | [월드모델·강화학습](rl_training/README.md) | 학습 코드, 안전 제한, ROS 정책 노드 | 학습한 정책을 실제 로봇 동작에 연결 |
 
-> 음성 대화는 지금 두 갈래입니다. **Gemma 음성 모드**는 ROS 없이 따로 실행하고, **ROS 전체 실행**은 아직 이전 구성인 Kanana와 Qwen 서버를 씁니다.
+> 음성 대화는 지금 두 갈래입니다. **Gemma 음성 모드**는 ROS 없이 따로 실행하고, **ROS 전체 실행**은 PC에서 `AI\gemma\start-mobi-ros-pc.cmd`로 켠 Gemma 서버 하나를 장면 판단과 대화에 함께 씁니다.
 
 ## 실행해 보기
 
@@ -70,7 +70,7 @@ cd care-robot
 | 가정집 시뮬레이터 | WSL Ubuntu | `bash gazebo_world/build_gazebo_ws.sh` 후 안내대로 실행 | [gazebo_world](gazebo_world/README.md) |
 | 얼굴 표정 보기 | Ubuntu, WSL | 서브모듈을 받은 뒤 `sim/`에서 `make run` | [esp32_face](firmware/esp32_face/README.md#pc-시뮬레이터-sim) |
 | Gemma 음성 대화 | Windows PC + Orin | `.\AI\gemma\start-mobi-gemma.cmd` | [AI/gemma](AI/gemma/README.md) |
-| ROS 전체 실행 | Orin | `bash ros2_ws/start-mobi-ros.sh` | [AI/orin](AI/orin/README.md) |
+| ROS 전체 실행 | Windows PC + Orin | PC `.\AI\gemma\start-mobi-ros-pc.cmd` 후 Orin `bash ros2_ws/start-mobi-ros.sh` | [AI/orin](AI/orin/README.md) |
 
 ROS 전체 실행에서 바퀴 주행은 기본으로 꺼져 있습니다.
 

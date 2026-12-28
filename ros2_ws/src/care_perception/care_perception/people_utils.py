@@ -9,8 +9,14 @@
 
 from collections import Counter, deque
 from statistics import fmean, median
+import http.client
 import json
 import math
+import select
+import socket
+import threading
+import time
+import urllib.parse
 
 # ----- voice_vision_chat_moonshine.py와 같은 값 -----
 VOTE_FRAMES = 5          # 사람 유무·감정에 쓰는 최근 판단 개수
@@ -117,6 +123,91 @@ def parse_judge(text):
         "action": action if action in ACTIONS or action in SCENE_ACTIONS else "other",
         "event": event,
     }
+
+
+class JudgeRequest:
+    """장면 판단 HTTP 요청 한 번. 다른 스레드에서 abort()로 끊을 수 있다.
+
+    Gemma 서버는 요청을 하나씩 처리한다(-np 1). 대화 노드가 대답을 만들기 시작할 때
+    이미 보낸 장면 판단을 끊으면, 서버가 그 요청을 멈추고 대화 요청을 바로 처리한다
+    (llama-server는 연결이 끊기면 작업을 취소한다). 끊긴 요청은 ConnectionAbortedError를 낸다.
+    """
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._sock = None
+        self.aborted = False
+        self.took = 0.0   # 답을 받기까지 걸린 시간(초)
+
+    def post(self, url, body, timeout):
+        """url에 body(JSON)를 POST하고 응답 JSON을 돌려준다. 200이 아니면 OSError."""
+        parts = urllib.parse.urlsplit(url)
+        cls = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
+        conn = cls(parts.hostname, parts.port, timeout=timeout)
+        try:
+            conn.connect()
+            with self._lock:   # 연결 전에 끊으라고 했으면 보내지 않음, 연결 뒤면 abort()가 소켓을 닫음
+                if self.aborted:
+                    raise ConnectionAbortedError("대화가 대답을 만드는 중이라 장면 판단을 취소함")
+                self._sock = conn.sock
+            path = parts.path + ("?" + parts.query if parts.query else "")
+            conn.request("POST", path or "/", body=json.dumps(body).encode(),
+                         headers={"Content-Type": "application/json"})
+            # 답이 올 때까지 0.1초마다 abort()를 확인하며 기다린다. 다른 스레드의 shutdown()만으로는
+            # 멈춘 recv가 깨지 않는 OS(Windows)가 있어서, OS와 관계없이 0.1초 안에 끊기게 한다
+            deadline = time.monotonic() + timeout
+            while not select.select([conn.sock], [], [], 0.1)[0]:
+                if self.aborted:
+                    raise ConnectionAbortedError("대화가 대답을 만드는 중이라 장면 판단을 취소함")
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(f"장면 판단 {timeout:g}초 안에 답 없음")
+            reply = conn.getresponse()
+            data = reply.read()
+            if reply.status != 200:
+                raise OSError(f"HTTP {reply.status}")
+            return json.loads(data)
+        except Exception:
+            if self.aborted:
+                raise ConnectionAbortedError("대화가 대답을 만드는 중이라 장면 판단을 취소함") from None
+            raise
+        finally:
+            with self._lock:
+                self._sock = None
+            conn.close()
+
+    def abort(self):
+        with self._lock:
+            self.aborted = True
+            sock = self._sock
+        if sock is not None:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)   # 응답을 기다리며 멈춘 recv를 바로 깨움
+            except OSError:
+                pass
+
+
+def judgments_for(judgments, person_id, now, max_age):
+    """지금 보낼 사람의 판단 중 다수결에 쓸 것만 남긴다 (오래된 것 → 최근 것 순서).
+
+    - 판단을 보낼 때 화면에 있던 사람(scene_person_id)이 person_id인 것만 쓴다.
+      다른 사람을 찍은 판단이 다수결에 섞이면 A의 박수가 B의 동작으로 나간다.
+      등록되지 않은 사람끼리는 모두 unknown이라 서로 구분하지 못한다.
+    - 유효 시간(max_age)은 그 사람의 가장 최근 판단에만 적용한다. 판단마다 적용하면 Gemma가 느리거나
+      대화로 쉴 때 3개(VOTE_MIN_FRAMES)가 모이기 전에 첫 판단이 빠져 계속 unknown/other가 된다.
+      대신 다수결에는 max_age보다 오래된 판단이 섞일 수 있다.
+    - 판단 사이가 max_age보다 길게 비었으면(자리 비움, Gemma 끊김) 그 앞의 판단은 쓰지 않는다.
+    - 시각은 결과를 받은 때가 아니라 그 사진의 프레임을 받은 때(captured_at)로 잰다.
+    """
+    kept = []
+    newer_at = now
+    for j in reversed(judgments):
+        if j.get("scene_person_id") != person_id:
+            continue
+        if newer_at - j["captured_at"] > max_age:
+            break
+        kept.append(j)
+        newer_at = j["captured_at"]
+    return kept[::-1]
 
 
 def stable_state(recent):

@@ -347,7 +347,9 @@ class PeopleTracker(Node):
             self.face_future.header = color.header
             self.face_future.frame_at = frame_at
         if (self.get_parameter("use_vlm").value and self.vlm_future is None
-                and self.latest is not None and now >= self.next_vlm_at and not self.talk_busy(now)):
+                and self.latest is not None and now >= self.next_vlm_at and not self.talk_busy(now)
+                # 카메라가 멈췄을 때 같은 사진을 계속 보내면 사진 한 장이 다수결 여러 표가 된다
+                and now - self.latest[3] <= float(self.get_parameter("max_age_s").value)):
             request = JudgeRequest()
             self.vlm_future = self.vlm_pool.submit(self.judge, self.latest[2], request)
             self.vlm_future.request = request

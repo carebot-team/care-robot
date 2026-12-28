@@ -48,9 +48,9 @@ ros2 topic echo /navigation/result
 | --- | --- |
 | `care_interfaces` | 팀 공용 메시지. `RobotAction`과 `NavigationResult`는 `uint32 action_id`로 짝을 맞추고, 위치의 시각과 좌표계는 `target_point.header`를 사용합니다. |
 | `care_perception` | `people_tracker`는 D435 영상에서 등록 얼굴·표정·위치를 읽고 PC의 Gemma 4 E4B로 장면(표정·동작)을 판단해 `/perception/people`(5Hz)에 보냅니다. Gazebo는 모형에 맞춰 모의 `FallEvent`를 보냅니다. Orin은 D435 컬러와 정렬된 Depth를 기존 `FallPoseProcessor`에 연결하고, 낙상 의심 상태에서 시간상 가까운 3D 하강 근거가 있으면 `confirmed`를 보냅니다. |
-| `care_emotion` | `/perception/fall`의 `confirmed`에서 걱정 표정과 `approach`를 보냅니다. 같은 번호의 `/navigation/result`가 `succeeded`면 `check_on`을 보냅니다. 실물에서는 안부 뒤 `/interaction/heard`를 보고 괜찮음이면 표정을 되돌리고, 도움 요청·무응답이면 걱정 표정을 유지하며 `[모의] 가족 알림 발생`을 남깁니다(실제 발송 없음). |
+| `care_emotion` | `/perception/fall`의 `confirmed`에서 걱정 표정과 `approach`를 보냅니다. 같은 번호의 `/navigation/result`가 `succeeded`면 `check_on`을 보냅니다. 실물에서는 안부 뒤 `/interaction/heard`를 보고 괜찮음이면 표정을 되돌리고, 도움 요청·무응답이면 걱정 표정을 유지하며 `[모의] 가족 알림 발생`을 남깁니다(실제 발송 없음). 대답이 없으면 한 번 더 묻고, 결과를 `fall_*` 행동으로 대화 노드에 보냅니다. |
 | `care_navigation` | TF로 사람 위치를 `map`으로 변환해 Nav2 `NavigateToPose`에 요청하고, 도착 거리를 확인합니다. 주행 속도 토픽 `/cmd_vel`은 Nav2가 보냅니다. |
-| `care_interaction` | `conversation`: 기존 AI 대화 앱(`robot_runtime.py` + Whisper 실행본)을 ROS에 연결한 대화 노드. `/perception/people`을 보고 먼저 말 걸기·대답하고, `check_on`이면 "괜찮으세요?"(Typecast)를 말합니다. `/interaction/state`, `/interaction/heard`를 보냅니다. `fall_check_in`: Gazebo 시험용 안부 음성과 모의 응답입니다. |
+| `care_interaction` | `conversation`: 기존 AI 대화 앱(`robot_runtime.py` + Whisper 실행본)을 ROS에 연결한 대화 노드. `/perception/people`을 보고 먼저 말 걸기·대답하고, `check_on`이면 "괜찮으세요? 다치거나 아픈 곳이 있나요?"(Typecast)를 말하고, `fall_*` 결과에 맞는 안내를 말하며 대시보드에 낙상 상태를 표시합니다. `/interaction/state`, `/interaction/heard`를 보냅니다. `fall_check_in`: Gazebo 시험용 안부 음성과 모의 응답입니다. |
 | `care_hardware` | `/robot/expression`에 따라 Gazebo LED를 켜고 끕니다. |
 | `care_bringup` | 시뮬레이션과 실물의 실행 설정입니다. Gazebo는 기존 집 구조에서 만든 지도와 초기 위치를 사용합니다. |
 
@@ -138,9 +138,12 @@ ros2 topic echo /interaction/heard
 
 | 대답 해석 (`care_emotion/reply_rules.py`) | 예 |
 | --- | --- |
-| 괜찮음 | 괜찮아요, 일어났어, 안 아파, 네 |
-| 도움 필요 | 도와주세요, 아파, 못 일어나겠어, 괜찮지 않아, 119, 어지러워 |
-| 판단 못 함 | 그 밖의 말 → 계속 기다림, 12초 지나면 무응답 |
+| 괜찮음 | 괜찮아요, 일어났어, 안 아파, 다친 데 없어 |
+| 도움 필요 | 도와주세요, 아파, 괜찮지 않아, 어지러워, 가슴이 답답해 → 도움 요청 안내 |
+| 급함 | 못 일어나겠어, 119, 살려줘, 쓰러졌어, 숨을 못 쉬겠어 → 119 전화 안내 |
+| 판단 못 함 | "네"를 포함한 그 밖의 말 → 계속 기다림. 12초 지나면 한 번 더 묻고, 다시 12초 지나면 무응답 |
+
+같은 낙상의 안부·듣기·대답·결과는 `action_id`로 짝을 맞춥니다. 판정이 60초 동안 오지 않으면 대화 노드는 일반 대화로 돌아갑니다. 가족이나 119에 실제로 연락하는 기능은 없습니다.
 
 ## 대시보드 (Orin 전용)
 

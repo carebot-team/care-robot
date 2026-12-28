@@ -1,6 +1,6 @@
 # 모비 낙상 대응 ROS 2 워크스페이스
 
-[팀 아키텍처 v0.4](../../../docs/architecture.md) 4장의 시연을 ROS 2 Jazzy 패키지로 구성했습니다. 공용 메시지는 `main`의 `care_interfaces`(토픽 약속 v1)를 그대로 씁니다. 빌드·실행 스크립트는 `ros2_ws/`에 있습니다.
+[팀 아키텍처 v0.5](../../../docs/architecture.md) 4장의 시연을 ROS 2 Jazzy 패키지로 구성했습니다. 공용 메시지는 `main`의 `care_interfaces`(토픽 약속 v1)를 그대로 씁니다. 빌드·실행 스크립트는 `ros2_ws/`에 있습니다.
 
 ## WSL에서 Gazebo로 실행
 

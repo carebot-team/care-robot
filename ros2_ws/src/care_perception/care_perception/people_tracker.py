@@ -35,7 +35,7 @@ from care_interfaces.action import RegisterFace
 from care_perception.people_utils import (
     FER_EVERY_SEC, JUDGE_PROMPT, JUDGMENT_KEEP, REGISTER_GAP_SEC, SCENE_ACTIONS,
     CoverEnd, FaceBaseline, FaceDisplay, IdentityVote, check_registration,
-    clip_valence, deproject, face_center_depth, face_is_in_frame, final_emotion_action,
+    clip_valence, confirm_cover, deproject, face_center_depth, face_is_in_frame, final_emotion_action,
     JudgeRequest, id_confidence, judgments_for, parse_judge, stable_state,
 )
 from care_perception.realsense_fall import read_image
@@ -334,7 +334,7 @@ class PeopleTracker(Node):
         """지금 보낼 사람의 Gemma 판단 다수결. 꺼져 있거나 남은 판단이 부족하면 None (판단 불가)."""
         if not self.get_parameter("use_vlm").value:
             return None
-        return stable_state(judgments)
+        return confirm_cover(stable_state(judgments), judgments, self.cover_end.hidden_since)
 
     # ---------- 5Hz 주기 ----------
     def tick(self):

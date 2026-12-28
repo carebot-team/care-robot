@@ -3,7 +3,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from care_perception.people_utils import CoverEnd, JudgeRequest, judgments_for, stable_state
+from care_perception.people_utils import CoverEnd, JudgeRequest, confirm_cover, judgments_for, stable_state
 
 MAX_AGE = 20.0
 
@@ -89,6 +89,31 @@ def test_brief_face_does_not_end_cover():
     end = cover_end((97.0, True), (97.6, True), (97.8, False), (98.0, True), (98.6, True))
     assert end.keep(COVERED) == COVERED
     assert cover_end((97.0, True), (99.5, True)).keep(COVERED) == COVERED
+
+
+def confirmed(actions, hidden_since, start=90.0):
+    recent = [judgment("unknown", a, captured_at=start + i) for i, a in enumerate(actions)]
+    stable = confirm_cover(stable_state(recent), recent, hidden_since)
+    return stable and stable["action"]
+
+
+def test_cover_face_needs_two_in_a_row():
+    cover = "cover_face"
+    assert confirmed([cover], 89.0) is None
+    assert confirmed([cover, cover], 89.0) == cover            # 얼굴이 계속 안 보였으면 2개로 확정
+    assert confirmed([cover, cover], None) is None              # 얼굴이 보이면 3개를 기다림
+    assert confirmed([cover, cover], 90.5) is None              # 첫 사진 뒤에 얼굴이 보였으면 3개를 기다림
+    assert confirmed([cover, "none"], 89.0) is None
+    assert confirmed([cover, "none", cover], 89.0) == "none"    # 떨어진 2개는 오감지로 봄
+    assert confirmed(["none", cover, cover], None) == cover
+    assert confirmed(["clap", "clap"], 89.0) is None            # 다른 동작은 그대로 3개
+    assert confirmed(["clap", "none", "clap"], 89.0) == "clap"
+
+
+def test_hidden_since_restarts_when_face_seen_or_video_stops():
+    assert cover_end((1.0, False), (1.2, False)).hidden_since == 1.0
+    assert cover_end((1.0, False), (1.2, True), (1.4, False)).hidden_since == 1.4
+    assert cover_end((1.0, False), (5.0, False)).hidden_since == 5.0
 
 
 class SlowGemma:

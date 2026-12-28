@@ -224,17 +224,23 @@ class CoverEnd:
     """
 
     def __init__(self):
-        self.since = None                 # 얼굴이 계속 보이기 시작한 시각
-        self.seen_at = float("-inf")
+        self.since = None                 # 얼굴이 계속 보이기 시작한 시각 (안 보이면 None)
+        self.hidden_since = None          # 얼굴이 계속 안 보이기 시작한 시각 (보이면 None)
+        self.frame_at = float("-inf")
         self.ended_at = float("-inf")     # 이 시각 전에 찍은 cover_face는 쓰지 않음
 
     def update(self, frame_at, face_present):
+        if frame_at - self.frame_at > COVER_END_SEC:   # 중간에 영상이 끊겼으면 처음부터
+            self.since = self.hidden_since = None
+        self.frame_at = frame_at
         if not face_present:
             self.since = None
+            if self.hidden_since is None:
+                self.hidden_since = frame_at
             return
-        if self.since is None or frame_at - self.seen_at > COVER_END_SEC:   # 중간에 영상이 끊겼으면 처음부터
+        self.hidden_since = None
+        if self.since is None:
             self.since = frame_at
-        self.seen_at = frame_at
         if frame_at - self.since >= COVER_END_SEC:
             self.ended_at = self.since
 
@@ -308,6 +314,27 @@ class FaceBaseline:
             else:
                 self.state, self.down_since = "평소", None
         return self.state
+
+
+def confirm_cover(stable, judgments, hidden_since):
+    """cover_face는 연속 2개일 때만 인정하고, 그동안 얼굴도 계속 안 보였으면 3개를 기다리지 않는다.
+
+    다수결은 3개 중 2개면 되므로 처음 2개가 모두 cover_face면 3번째가 무엇이든 결과가 같다.
+    대신 떨어진 2개(가림, 아님, 가림)는 인정하지 않아 오감지를 줄인다.
+    hidden_since: 얼굴이 계속 안 보이기 시작한 시각 (CoverEnd.hidden_since)
+    """
+    if stable is None:
+        last = judgments[-2:]
+        if (hidden_since is not None and len(last) == 2
+                and all(j["person"] > 0 and j["action"] == "cover_face" and j["captured_at"] >= hidden_since
+                        for j in last)):
+            return {"present": True, "emotion": "unknown", "action": "cover_face"}   # 표정은 3개가 모인 뒤에
+        return None
+    if stable["action"] == "cover_face":
+        actions = [j["action"] for j in judgments if j["person"] > 0][-ACTION_VOTE_FRAMES:]
+        if ("cover_face", "cover_face") not in zip(actions, actions[1:]):
+            return {**stable, "action": "none"}
+    return stable
 
 
 def vlm_dark_doubtful(emotion, face_state):

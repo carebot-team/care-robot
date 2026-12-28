@@ -53,6 +53,7 @@ class Conversation(Node):
         self.declare_parameter("dashboard", True)         # 기존 웹 대시보드 (포트는 robot_runtime.DASHBOARD_PORT)
         self.declare_parameter("face_dir", "")            # 얼굴 특징값 폴더 = people_tracker의 runtime_dir (비우면 runtime_dir)
         self.declare_parameter("color_topic", "/camera/camera/color/image_raw")   # 대시보드 영상
+        self.declare_parameter("vlm_url", "")             # 대시보드 상태 확인용 = people_tracker의 vlm_url (비우면 robot_runtime.VLM_URL)
 
         runtime = Path(self.get_parameter("runtime_dir").value).expanduser()
         site_packages = self.get_parameter("python_site_packages").value
@@ -97,7 +98,7 @@ class Conversation(Node):
             face_dir = self.get_parameter("face_dir").value or str(runtime)
             try:
                 self.dashboard = DashboardLink(self, rt, runtime, Path(face_dir).expanduser(), self.mouth,
-                                               self.request_registration)
+                                               self.request_registration, self.get_parameter("vlm_url").value)
                 self.create_subscription(Image, self.get_parameter("color_topic").value,
                                          self.dashboard.update_frame, qos_profile_sensor_data)
                 self.get_logger().info(f"대시보드: http://127.0.0.1:{rt.DASHBOARD_PORT} (LAN: http://<Orin-IP>:{rt.DASHBOARD_PORT})")

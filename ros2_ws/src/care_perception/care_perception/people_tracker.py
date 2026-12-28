@@ -33,7 +33,7 @@ from std_msgs.msg import String
 from care_interfaces.msg import InteractionState, Person, PersonArray
 from care_interfaces.action import RegisterFace
 from care_perception.people_utils import (
-    FER_EVERY_SEC, JUDGE_PROMPT, REGISTER_GAP_SEC, SCENE_ACTIONS, VOTE_FRAMES,
+    FER_EVERY_SEC, JUDGE_PROMPT, JUDGMENT_KEEP, REGISTER_GAP_SEC, SCENE_ACTIONS,
     FaceBaseline, FaceDisplay, IdentityVote, check_registration,
     clip_valence, deproject, face_center_depth, face_is_in_frame, final_emotion_action,
     JudgeRequest, id_confidence, judgments_for, parse_judge, stable_state,
@@ -109,7 +109,7 @@ class PeopleTracker(Node):
         self.face_future = None
         self.vlm_future = None
         self.latest = None             # (header, people[dict], jpeg, 분석 끝난 시각, 프레임 받은 시각)
-        self.judgments = deque(maxlen=VOTE_FRAMES)
+        self.judgments = deque(maxlen=JUDGMENT_KEEP)
         self.baseline = FaceBaseline()
         self.display = FaceDisplay()
         self.next_vlm_at = 0.0

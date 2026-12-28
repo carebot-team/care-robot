@@ -18,6 +18,10 @@ import threading
 import time
 import urllib.parse
 
+# 저장해 둘 장면 판단 개수. 모든 사람이 같이 쓰므로 VOTE_FRAMES보다 크게 두어,
+# 얼굴 인식이 끊겼다 이어져도 한 사람의 판단이 VOTE_MIN_FRAMES개 남게 한다
+JUDGMENT_KEEP = 10
+
 # ----- voice_vision_chat_moonshine.py와 같은 값 -----
 VOTE_FRAMES = 5          # 사람 유무·감정에 쓰는 최근 판단 개수
 ACTION_VOTE_FRAMES = 3   # 짧은 행동은 최근 3회만 따로 다수결

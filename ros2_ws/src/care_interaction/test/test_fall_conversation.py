@@ -11,10 +11,12 @@ import pytest
 rclpy = pytest.importorskip("rclpy")
 from rclpy.executors import SingleThreadedExecutor  # noqa: E402
 from rclpy.parameter import Parameter  # noqa: E402
+from rclpy.qos import DurabilityPolicy, QoSProfile  # noqa: E402
 
+from care_emotion import fall_response  # noqa: E402
 from care_emotion.fall_response import FallResponse  # noqa: E402
 from care_interaction import conversation as talk, wake_gate  # noqa: E402
-from care_interfaces.msg import FallEvent, RobotAction  # noqa: E402
+from care_interfaces.msg import Expression, FallEvent, RobotAction  # noqa: E402
 
 RUNTIME = '''
 import types
@@ -102,16 +104,19 @@ def robot(tmp_path, monkeypatch):
     spin = threading.Thread(target=executor.spin, daemon=True)
     spin.start()
 
+    spinner = executor
+
     class Robot:
         rt, node, response = talker.rt, talker, fall
         actions = results
+        executor = spinner
 
-        def detect_fall(self, *script):
+        def detect_fall(self, *script, position=float("nan")):
             self.rt.script.extend(script)
             until(lambda: falls.get_subscription_count() and talker.count_publishers("/emotion/action"))
             time.sleep(0.3)
             event = FallEvent(level=FallEvent.CONFIRMED, person_id="user_001")
-            event.position.x = float("nan")   # 위치를 모르면 주행 없이 바로 안부를 묻는다
+            event.position.x = position   # 위치를 모르면 주행 없이 바로 안부를 묻는다
             falls.publish(event)
 
     yield Robot()
@@ -236,3 +241,136 @@ def test_fall_reply_needs_no_call_even_after_quiet(robot, monkeypatch):
     monkeypatch.setattr(wake_gate, "TALK_S", 0.0)
     robot.detect_fall((0.2, "괜찮아"))
     until(lambda: talk.FALL_OK_TEXT in robot.rt.said)
+
+
+# ---------- 다른 노드(정책 노드 등)와 말·표정이 겹칠 때 ----------
+GREET = RobotAction(type=RobotAction.GREET)
+OPENER = "대답:"   # 가짜 make_line의 먼저 말 걸기
+
+
+@pytest.fixture
+def other(robot):
+    """/robot/expression과 /emotion/action을 함께 쓰는 다른 노드."""
+    qos = QoSProfile(depth=10, durability=DurabilityPolicy.TRANSIENT_LOCAL)   # 바로 덮인 표정도 보게
+    node = rclpy.create_node("other")
+    faces = []
+    node.create_subscription(Expression, "/robot/expression", lambda m: faces.append((m.face, m.gaze)), qos)
+    face_pub = node.create_publisher(Expression, "/robot/expression", qos)
+    action_pub = node.create_publisher(RobotAction, "/emotion/action", 10)
+    robot.executor.add_node(node)
+    until(lambda: faces and action_pub.get_subscription_count() >= 2)
+
+    class Other:
+        shown = faces
+        act = action_pub.publish
+
+        def show(self, face, gaze="hold"):
+            face_pub.publish(Expression(face=face, gesture="none", gaze=gaze))
+            until(lambda: (face, gaze) in faces)
+            time.sleep(0.3)
+
+    yield Other()
+    robot.executor.remove_node(node)
+    node.destroy_node()
+
+
+def test_greet_is_not_repeated_right_after_opener(robot):
+    robot.rt.PROACTIVE_COOLDOWN = 30
+    robot.node.set_parameters([Parameter("proactive", value=True)])
+    robot.node.people.pending = ("smile", None)   # 대화 노드가 스스로 먼저 말 걸기
+    until(lambda: robot.rt.said)
+    robot.node.on_action(GREET)
+    time.sleep(0.4)
+    assert robot.rt.said == [OPENER]
+
+
+def test_opener_is_not_repeated_right_after_greet(robot):
+    robot.rt.SAME_OPENER_GAP = 300
+    robot.node.set_parameters([Parameter("proactive", value=True)])
+    robot.node.on_action(GREET)
+    until(lambda: robot.rt.said)
+    robot.node.people.pending = ("appear", None)
+    time.sleep(0.4)
+    assert robot.rt.said == [OPENER]
+
+
+def test_greet_does_not_cut_into_talk(robot):
+    robot.rt.QUIET_AFTER_TALK = 15
+    hear(robot, "모비야, 몇 시야?")
+    robot.node.on_action(GREET)
+    time.sleep(0.4)
+    assert robot.rt.said == ["대답:몇 시야?"]
+
+
+def test_old_greet_is_dropped(robot, monkeypatch):
+    monkeypatch.setattr(talk, "GREET_MAX_AGE_S", 0.3)
+    robot.rt.script.append((0.8, ""))   # 듣는 중에 인사 요청이 와서 늦어짐
+    robot.rt.early.append(True)
+    until(lambda: not robot.rt.script)
+    robot.node.on_action(GREET)
+    time.sleep(1.2)
+    assert robot.rt.said == []
+
+
+def test_no_opener_while_approaching_fallen_person(robot):
+    robot.node.set_parameters([Parameter("proactive", value=True)])
+    robot.detect_fall(position=1.0)   # 위치를 알아 접근부터 함
+    until(lambda: RobotAction.APPROACH in robot.actions)
+    robot.node.people.pending = ("smile", None)
+    robot.node.on_action(GREET)
+    time.sleep(0.4)
+    assert robot.rt.said == []
+
+
+def test_no_opener_after_help_until_alert_ends(robot, monkeypatch):
+    monkeypatch.setattr(talk, "FALL_ALERT_S", 1.0)
+    robot.detect_fall((0.1, "도와줘"))
+    until(lambda: talk.FALL_HELP_TEXT in robot.rt.said)
+    robot.node.on_action(GREET)
+    time.sleep(0.4)
+    assert robot.rt.said == [ASK, talk.FALL_HELP_TEXT]
+    time.sleep(0.8)
+    robot.node.on_action(GREET)
+    until(lambda: robot.rt.said[-1] == OPENER)
+
+
+@pytest.mark.parametrize("while_speaking", [False, True])   # 대답하기 전에 / 대답하는 중에
+def test_fall_reply_is_judged_even_if_another_check_on_comes(robot, other, while_speaking):
+    robot.response.set_parameters([Parameter("reply_timeout_s", value=5.0)])
+    robot.detect_fall()
+    until(lambda: ASK in robot.rt.said)
+    if while_speaking:
+        robot.rt.script.append((0.5, "도와줘"))
+        until(lambda: not robot.rt.script)
+    other.act(RobotAction(type=RobotAction.CHECK_ON, action_id=7, target_person_id="unknown"))
+    if not while_speaking:
+        until(lambda: robot.rt.said == [ASK, ASK])
+        robot.rt.script.append((0.05, "도와줘"))
+    until(lambda: talk.FALL_HELP_TEXT in robot.rt.said)
+    assert robot.actions.count(RobotAction.FALL_HELP) == 1
+
+
+def test_fall_face_comes_back_when_another_node_changes_it(robot, other):
+    worried = ("worried", "follow")
+    robot.response.set_parameters([Parameter("reply_timeout_s", value=5.0)])
+    robot.detect_fall()
+    until(lambda: worried in other.shown)
+    other.show("happy")
+    assert other.shown[-1] == worried
+    robot.rt.script.append((0.05, "괜찮아"))
+    until(lambda: talk.FALL_OK_TEXT in robot.rt.said)
+    other.show("happy")
+    assert other.shown[-1] == ("happy", "hold")   # 끝난 뒤에는 다른 노드 표정을 그대로 둠
+
+
+def test_help_face_is_kept_then_released(robot, other, monkeypatch):
+    monkeypatch.setattr(fall_response, "ALERT_HOLD_S", 1.5)
+    robot.detect_fall((0.1, "도와줘"))
+    until(lambda: talk.FALL_HELP_TEXT in robot.rt.said)
+    other.show("neutral")
+    assert other.shown[-1] == ("worried", "follow")
+    count = len(other.shown)
+    time.sleep(1.5)
+    assert len(other.shown) == count              # 서로 되풀이해 보내지 않음
+    other.show("sleepy")
+    assert other.shown[-1] == ("sleepy", "hold")

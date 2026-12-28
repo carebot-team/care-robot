@@ -106,11 +106,11 @@ care-robot/
 | 토픽 | 메시지 | 보내는 쪽 → 받는 쪽 | 언제 보내나 | QoS |
 |---|---|---|---|---|
 | `/perception/people` | `PersonArray` | perception → emotion, interaction, hardware(쳐다보기) | 계속, 5Hz | 기본 |
-| `/perception/fall` | `FallEvent` | perception → emotion | 사건 (의심·확정) | 기본 |
+| `/perception/fall` | `FallEvent` | perception → emotion, interaction(낙상 중 먼저 말 걸지 않기) | 사건 (의심·확정) | 기본 |
 | `/hardware/touch` | `Touch` | hardware → emotion | 사건 (톡·쓰다듬기·손 대기가 판정될 때) | 기본 |
 | `/hardware/body` | `BodyEvent` | hardware → emotion | 사건 (들어 올림·내려놓음·기울어짐) | 기본 |
 | `/emotion/state` | `EmotionState` | emotion → interaction(말투·대시보드) | 바뀔 때 + 1Hz | 기본 |
-| `/robot/expression` | `Expression` | emotion → hardware | 바뀔 때 | transient_local |
+| `/robot/expression` | `Expression` | emotion → hardware, emotion(낙상 표정 지키기) | 바뀔 때 | transient_local |
 | `/emotion/action` | `RobotAction` | emotion → navigation, interaction | 사건 (행동을 정할 때) | 기본 |
 | `/navigation/result` | `NavigationResult` | navigation → emotion | 사건 (이동이 끝날 때) | 기본 |
 | `/interaction/state` | `InteractionState` | interaction → emotion | 바뀔 때 | transient_local |

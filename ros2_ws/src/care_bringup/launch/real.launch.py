@@ -48,6 +48,7 @@ def generate_launch_description():
     talk["vlm_url"] = ParameterValue(LaunchConfiguration("vlm_url"), value_type=str)   # 대시보드가 같은 서버 상태를 표시하게
     talk["dashboard"] = ParameterValue(LaunchConfiguration("dashboard"), value_type=bool)
     talk["wake_word"] = ParameterValue(LaunchConfiguration("wake_word"), value_type=bool)
+    talk["proactive"] = ParameterValue(LaunchConfiguration("proactive"), value_type=bool)
     return LaunchDescription([
         DeclareLaunchArgument("start_camera", default_value="true"),
         DeclareLaunchArgument("enable_motion", default_value="false"),
@@ -68,6 +69,7 @@ def generate_launch_description():
         DeclareLaunchArgument("whisper_model", default_value="small"),
         DeclareLaunchArgument("dashboard", default_value="true"),
         DeclareLaunchArgument("wake_word", default_value="true"),   # "모비야"라고 불러야 대답
+        DeclareLaunchArgument("proactive", default_value="true"),   # 정책 노드가 greet로 말을 걸게 할 때만 false
         OpaqueFunction(function=start_camera),
         # 대화 노드를 켜면 "괜찮으세요?"는 대화 노드(은경)가 말하고, 대답은 care_emotion이 판단한다
         IncludeLaunchDescription(

@@ -32,7 +32,7 @@ from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from sensor_msgs.msg import Image
 from std_msgs.msg import String
 
-from care_interfaces.msg import EmotionState, InteractionState, Person, PersonArray, RobotAction, Utterance
+from care_interfaces.msg import EmotionState, FallEvent, InteractionState, Person, PersonArray, RobotAction, Utterance
 from care_interfaces.action import RegisterFace
 from care_interaction.dashboard_link import DashboardLink
 from care_interaction.people_state import PeopleState, person_dict
@@ -48,6 +48,8 @@ FALL_NO_RESPONSE_STATUS = "응답 없음 · 사람 확인 필요"
 WAKE_TEXT = "네, 말씀하세요."
 FALL_RESULT_WAIT_S = 1.0    # 낙상 대답을 보낸 뒤 care_emotion의 판정을 기다리는 시간
 FALL_CHECK_MAX_S = 60.0     # 안부를 물은 뒤 이 시간 동안 판정이 없으면(감정 노드 멈춤 등) 일반 대화로 돌아감
+FALL_ALERT_S = 120.0        # 도움 필요·무응답 뒤 먼저 말 걸지 않는 시간 (care_emotion이 걱정 표정을 지키는 시간과 같음)
+GREET_MAX_AGE_S = 10.0      # 듣거나 말하느라 이보다 늦어진 인사 요청은 버림
 
 
 class Conversation(Node):
@@ -89,6 +91,9 @@ class Conversation(Node):
         self.log_path = runtime / rt.LOG_FILE
         self.people = PeopleState(rt.opener_key, rt.trend_summary, Person.UNKNOWN_ID)
         self.actions = queue.Queue()
+        self.greet_at = 0.0           # 마지막 GREET를 받은 시각
+        self.fall_until = 0.0         # 낙상 때문에 이때까지 먼저 말 걸지 않음
+        self.check_ids = set()        # 대답을 기다리는 안부(CHECK_ON)의 action_id
         self.state_value = None
         self.person_id = Person.UNKNOWN_ID
         self.robot_emotion = None
@@ -100,6 +105,7 @@ class Conversation(Node):
         self.heard_pub = self.create_publisher(Utterance, "/interaction/heard", 10)
         self.create_subscription(PersonArray, "/perception/people", self.on_people, 10)
         self.create_subscription(RobotAction, "/emotion/action", self.on_action, 10)
+        self.create_subscription(FallEvent, "/perception/fall", self.on_fall, 10)
         self.create_subscription(EmotionState, "/emotion/state", self.on_emotion, 1)
         self.create_subscription(String, "/perception/scene_context", self.on_scene_context, 1)
 
@@ -139,7 +145,15 @@ class Conversation(Node):
             except Exception as error:
                 self.get_logger().warning(f"관찰 기록 오류 · {error}")
 
+    def on_fall(self, event):
+        if event.level == FallEvent.CONFIRMED:   # 다가가는 동안(안부를 묻기 전)에도 먼저 말 걸지 않게
+            self.fall_until = max(self.fall_until, time.monotonic() + FALL_CHECK_MAX_S)
+
     def on_action(self, action):
+        if action.type == RobotAction.GREET:
+            self.greet_at = time.monotonic()
+        elif action.type == RobotAction.CHECK_ON:
+            self.check_ids.add(action.action_id)
         if action.type in (RobotAction.CHECK_ON, RobotAction.GREET) or action.type in FALL_RESULTS:
             self.actions.put(action)
 
@@ -154,7 +168,7 @@ class Conversation(Node):
                 return check_on
             if action.type == RobotAction.CHECK_ON:
                 check_on = action
-            elif check_on is None or (action.type in FALL_RESULTS and action.action_id == check_on.action_id):
+            elif check_on is None or (action.type in FALL_RESULTS and action.action_id in self.check_ids):
                 return action
 
     def on_emotion(self, message):
@@ -299,6 +313,12 @@ class Conversation(Node):
             key = rt.current_user_id(st) or "__unidentified__"
             return key, histories.setdefault(key, [])
 
+        def opener_ok(reason):
+            """먼저 말 걸어도 되는지. 스스로 말 걸 때와 GREET 요청이 같은 간격 규칙을 쓴다."""
+            now = time.time()
+            return (now - last_by_key.get(reason, 0.0) >= rt.SAME_OPENER_GAP
+                    and now - last_opener > rt.PROACTIVE_COOLDOWN and now - last_talk > rt.QUIET_AFTER_TALK)
+
         def answer(user_text):
             st = self.observation()
             key, history = session(st)
@@ -317,10 +337,14 @@ class Conversation(Node):
                     self.get_logger().warning("낙상 안부 결과가 오지 않아 일반 대화로 돌아감")
                     self.show_fall_status(FALL_NO_RESPONSE_STATUS)
                     fall_check = None
+                    self.check_ids.clear()
                 if action is not None and action.type in FALL_RESULTS:
-                    if fall_check is not None and fall_check.action_id != action.action_id:
+                    if fall_check is not None and action.action_id not in self.check_ids:
                         continue   # 이전 낙상의 결과
                     fall_check = None
+                    self.check_ids.clear()
+                    self.fall_until = (0.0 if action.type == RobotAction.FALL_OK
+                                       else time.monotonic() + FALL_ALERT_S)
                     if action.type == RobotAction.FALL_NO_RESPONSE:
                         self.show_fall_status(FALL_NO_RESPONSE_STATUS)
                         if heard:   # 무응답 처리 직후에 받아쓴 말도 버리지 않고 대답
@@ -334,7 +358,12 @@ class Conversation(Node):
                     write("낙상응답", st, heard, line, t_line)
                     last_talk = time.time()
                     continue
-                if action is not None and not (fall_check and action.type == RobotAction.GREET):
+                fall_quiet = fall_check is not None or time.monotonic() < self.fall_until
+                if action is not None and action.type == RobotAction.GREET and (
+                        fall_quiet or time.monotonic() - self.greet_at > GREET_MAX_AGE_S or not opener_ok("appear")):
+                    self.get_logger().info("인사 요청 건너뜀 · 낙상 대응 중이거나 방금 말했거나 늦은 요청")
+                    action = None
+                if action is not None:
                     st = self.observation()
                     key, history = session(st)
                     if action.type == RobotAction.CHECK_ON:
@@ -343,9 +372,12 @@ class Conversation(Node):
                                                 line=self.get_parameter("check_on_text").value,
                                                 person_id=action.target_person_id, action_id=action.action_id)
                         fall_check, fall_check_at = action, time.monotonic()
+                        self.check_ids.add(action.action_id)
+                        fall_quiet = True
                         self.get_logger().info(f"낙상 안부 · {line}")
                     else:
                         line, t_line = self.say("opener", st, "", history, opener="appear")
+                        last_by_key["appear"] = time.time()
                     history.append({"role": "assistant", "content": line})
                     histories[key] = history[-rt.HISTORY_TURNS * 2:]
                     write("낙상안부" if action.type == RobotAction.CHECK_ON else "인사", st, "", line, t_line)
@@ -353,22 +385,20 @@ class Conversation(Node):
 
                 # 1) 먼저 말 걸기 (기존 main()과 같은 규칙)
                 pending = self.people.take_pending() if self.get_parameter("proactive").value else None
-                if fall_check:   # 낙상 대답을 기다리는 동안에는 먼저 말 걸지 않음
+                if fall_quiet:   # 낙상 대응 중에는 먼저 말 걸지 않음
                     pending = None
                 st_now = self.observation()
                 if pending and pending[0] in ("sad", "angry") and rt.vlm_dark_doubtful(st_now):
                     pending = None
                 now = time.time()
-                if (self.get_parameter("proactive").value and rt.USE_TREND and not pending and not fall_check
+                if (self.get_parameter("proactive").value and rt.USE_TREND and not pending and not fall_quiet
                         and now - last_trend_opener > rt.TREND_OPENER_GAP
                         and now - last_opener > rt.PROACTIVE_COOLDOWN and now - last_talk > rt.QUIET_AFTER_TALK):
                     if st_now and st_now.get("trend") and st_now["trend"][0] == "down":
                         pending, last_trend_opener = ("trend_down", st_now), now
                     elif rt.face_mood(st_now) and rt.face_mood(st_now)[0] == "down":
                         pending, last_trend_opener = ("trend_down", st_now), now
-                if pending and now - last_by_key.get(pending[0], 0.0) < rt.SAME_OPENER_GAP:
-                    pending = None
-                if pending and now - last_opener > rt.PROACTIVE_COOLDOWN and now - last_talk > rt.QUIET_AFTER_TALK:
+                if pending and opener_ok(pending[0]):
                     reason, st = pending
                     last_by_key[reason] = now
                     if st and st_now and st_now.get("face"):
@@ -409,7 +439,9 @@ class Conversation(Node):
                     continue
                 if self.gate.enabled:
                     self.get_logger().info(f"들은 말 · {user_text}")
-                self.publish_heard(user_text, action_id)
+                # 기다리는 동안 다른 노드의 CHECK_ON이 와도 낙상 노드가 대답을 받게, 기다리는 번호마다 보낸다
+                for reply_id in (sorted(self.check_ids | {action_id}) if fall_check else [action_id]):
+                    self.publish_heard(user_text, reply_id)
                 if self.dashboard:
                     self.dashboard.state.update_dialogue(user_text=user_text)
 

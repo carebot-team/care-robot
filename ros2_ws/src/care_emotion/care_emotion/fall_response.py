@@ -4,6 +4,8 @@ check_reply=True(실물): "괜찮으세요?" 다음 /interaction/heard를 보고
   괜찮아요 → 표정·LED 되돌림 / 도와주세요·무응답 → 걱정 표정 유지 + [모의] 가족 알림 (실제 발송 없음)
   대답이 없으면 한 번 더 묻는다. 결과는 FALL_*로 대화 노드에 보내 안내를 말하게 한다.
 check_reply=False(Gazebo): 말하기가 끝나면 바로 되돌림 (대답은 fall_check_in의 모의 응답이 처리)
+
+낙상 대응 중과 도움 필요·무응답 뒤 ALERT_HOLD_S 동안 다른 노드가 표정을 바꾸면 걱정 표정을 다시 보낸다.
 """
 
 import math
@@ -19,6 +21,8 @@ from care_interfaces.msg import (
     Expression, FallEvent, InteractionState, NavigationResult, Person, RobotAction, Utterance,
 )
 from care_emotion.reply_rules import classify
+
+ALERT_HOLD_S = 120.0   # 도움 필요·무응답 뒤 걱정 표정을 지키는 시간 (touch_emotion의 fall_pause_s와 같음)
 
 
 class FallResponse(Node):
@@ -41,6 +45,9 @@ class FallResponse(Node):
         self.blocked_until = 0
         self.phase_deadline = None
         self.retried = False
+        self.alert = None                # 지켜야 할 표정 (face, gesture, gaze, target_person_id)
+        self.alert_until = 0.0
+        self.create_subscription(Expression, "/robot/expression", self.on_expression, state_qos)
         self.create_subscription(Utterance, "/interaction/heard", self.on_heard, 10)
         self.create_timer(0.5, self.check_timeout, clock=Clock(clock_type=ClockType.STEADY_TIME))
         self.publish_expression("neutral", Expression.GAZE_HOLD)
@@ -53,6 +60,19 @@ class FallResponse(Node):
         expression.gaze = gaze
         expression.target_person_id = self.person_id if self.person_id != Person.UNKNOWN_ID else ""
         self.expressions.publish(expression)
+        return face, expression.gesture, gaze, expression.target_person_id
+
+    def on_expression(self, msg):
+        """낙상 대응 중에 다른 노드가 표정을 바꾸면 걱정 표정으로 되돌린다. 우리가 보낸 것은 같은 값이라 걸러진다."""
+        if self.alert is None or (msg.face, msg.gesture, msg.gaze, msg.target_person_id) == self.alert:
+            return
+        if self.phase == "idle" and time.monotonic() >= self.alert_until:
+            self.alert = None
+            return
+        self.get_logger().info(f"낙상 대응 중 · 다른 노드의 표정({msg.face}) 대신 걱정 표정 유지")
+        msg.header.stamp = self.get_clock().now().to_msg()
+        msg.face, msg.gesture, msg.gaze, msg.target_person_id = self.alert
+        self.expressions.publish(msg)
 
     def on_fall(self, event):
         if event.level != FallEvent.CONFIRMED or not event.person_id or self.phase != "idle":
@@ -67,7 +87,7 @@ class FallResponse(Node):
 
         self.action_id = (uuid.uuid4().int & 0xFFFFFFFF) or 1
         self.person_id = event.person_id
-        self.publish_expression("worried", Expression.GAZE_FOLLOW)
+        self.alert = self.publish_expression("worried", Expression.GAZE_FOLLOW)
 
         point = event.position
         if not all(math.isfinite(value) for value in (point.x, point.y, point.z)):
@@ -171,7 +191,10 @@ class FallResponse(Node):
         self.retried = False
         self.action_id = 0
         self.person_id = ""
-        if not keep_alert:
+        if keep_alert:
+            self.alert_until = time.monotonic() + ALERT_HOLD_S
+        else:
+            self.alert = None
             self.publish_expression("neutral", Expression.GAZE_HOLD)
 
 

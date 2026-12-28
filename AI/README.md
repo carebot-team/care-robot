@@ -44,4 +44,4 @@ AI/
 
 [모델 전환 기록](reports/model-migration.md) · [학습 이력](reports/gemma-training.md) · [비교 결과](reports/gemma-benchmark.md) · [월드모델 연동 규격](../rl_training/MODEL_SPEC.md)
 
-기존 운영 환경의 [Kanana·Qwen 연결 안내](legacy/SETUP.md)와 [Orin 문서](orin/README.md)는 유지보수용입니다. Gemma 실행에는 해당 서버를 시작할 필요가 없습니다.
+ROS 2로 모비를 실행하는 방법은 [Orin 문서](orin/README.md)에 있습니다. [Kanana·Qwen 연결 안내](legacy/SETUP.md)는 예전 구성의 유지보수용이며, Gemma 실행에는 Kanana·Qwen 서버를 시작할 필요가 없습니다.

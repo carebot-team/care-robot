@@ -81,7 +81,7 @@ Orin 방화벽과 SSH 설정은 [예전 연결 순서](../legacy/SETUP.md#2-서�
 | `legacy/` | 예전 카나나(PC)·Qwen(Orin) 실행 파일입니다. 현재 실행 경로에서는 쓰지 않습니다. |
 | `orin/requirements.txt` | 공유 코드에서 직접 사용하는 Whisper, OpenCV, HSEmotion, ONNX Runtime 등 Python 패키지 목록입니다. RealSense와 TensorRT는 Orin 환경에서 준비합니다. |
 | `orin/voice_vision_chat_whisper.py` | `STT_URL`이 설정되면 녹음한 음성을 외부 Whisper에 보내고 전사 결과를 받습니다. 복약이나 가족 연락처럼 문맥이 중요한 경우에는 필요에 따라 다시 인식하거나 확인 질문으로 연결합니다. |
-| `orin/robot_runtime.py` | 마이크 녹음의 시작·종료, 카메라 관찰, Gemma 호출(장면 판단 `VLM_URL`, 대화 `SLM_URL`, 기본 모두 `http://127.0.0.1:18081/v1/chat/completions`), 대화 이력과 사용자별 기억, Typecast 음성 생성, 스피커 재생, 대시보드를 관리합니다. 서버 주소는 `MOBI_VLM_URL`, `MOBI_SLM_URL` 환경 변수로 바꿀 수 있고 마이크 장치는 이 파일에서 설정합니다. |
+| `orin/robot_runtime.py` | 마이크 녹음의 시작·종료, 카메라 관찰, Gemma 호출(장면 판단 `VLM_URL`, 대화 `SLM_URL`, 기본 모두 `http://127.0.0.1:18081/v1/chat/completions`), 대화 이력과 사용자별 기억, Typecast 음성 생성, 스피커 재생, 대시보드를 관리합니다. 대화 서버 주소는 `MOBI_SLM_URL` 환경 변수로 바꿉니다. 장면 판단 주소는 ROS 2 실행에서는 `MOBI_VLM_URL`이 아니라 launch 인자로 바꿉니다(예: `start-mobi-ros.sh vlm_url:=http://127.0.0.1:18081/v1/chat/completions`). `MOBI_VLM_URL`은 단독 앱에서만 장면 판단에 쓰입니다. 마이크 장치는 이 파일에서 설정합니다. |
 | `orin/stt_command_preview.py` | Whisper가 읽은 텍스트에서 복약·가족 연락·기기 조작과 관련된 표현을 정리하고, 인식 보완 또는 확인 질문이 필요한지 판단하는 규칙을 제공합니다. |
 | `orin/dashboard_server.py` | 포트 `8090`에서 웹 화면, 영상, 상태 응답을 제공합니다. `/api/state`에서 현재 상태를 제공하고 `/api/control`에서 관리자 화면의 동작을 처리합니다. 관리자 PIN은 Orin의 로컬 설정에 저장합니다. |
 | `orin/dashboard/index.html` | 사용자 정보, 카메라, 감정 그래프, 관리자 화면의 구조를 정의합니다. |

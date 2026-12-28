@@ -1947,6 +1947,7 @@ def main():
             # 2) 듣기 (이 동안에도 관찰은 계속됨)
             if dashboard and not dashboard.conversation_enabled():
                 dashboard.update_mic("대화 일시정지")
+                getattr(ear, "discard", lambda: None)()   # 멈추기 전후에 한 말이 다시 켤 때 처리되지 않게 함
                 time.sleep(0.2)
                 continue
             if dashboard:

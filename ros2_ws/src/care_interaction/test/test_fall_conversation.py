@@ -243,6 +243,28 @@ def test_fall_reply_needs_no_call_even_after_quiet(robot, monkeypatch):
     until(lambda: talk.FALL_OK_TEXT in robot.rt.said)
 
 
+def test_speech_around_pause_is_not_answered_after_resume(robot):
+    ear, board = robot.node.ear, Dashboard()
+    ear.ahead = None                         # WhisperListener처럼 받아쓰는 동안 미리 들은 말
+    ear.discard = lambda: setattr(ear, "ahead", None)
+
+    def listen():
+        time.sleep(0.05)
+        text, ear.ahead = ear.ahead, None
+        return robot.rt.accept(text) if text else ""
+
+    ear.listen = listen
+    robot.node.dashboard = board             # 대화 일시정지
+    time.sleep(0.3)
+    ear.ahead = "모비야, 멈출 때 한 말"
+    time.sleep(0.5)
+    board.state.conversation_enabled = lambda: True
+    time.sleep(0.3)
+    assert robot.rt.said == []
+    ear.ahead = "모비야, 다시 켠 뒤 한 말"
+    until(lambda: robot.rt.said == ["대답:다시 켠 뒤 한 말"])
+
+
 # ---------- 다른 노드(정책 노드 등)와 말·표정이 겹칠 때 ----------
 GREET = RobotAction(type=RobotAction.GREET)
 OPENER = "대답:"   # 가짜 make_line의 먼저 말 걸기

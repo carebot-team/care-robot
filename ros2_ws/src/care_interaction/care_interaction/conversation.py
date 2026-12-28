@@ -413,6 +413,7 @@ class Conversation(Node):
                 # 2) 듣기 (대시보드에서 대화를 멈췄으면 쉬기 — 기존과 같음. 낙상 대답은 멈춤 중에도 듣는다)
                 if not fall_check and self.dashboard and not self.dashboard.state.conversation_enabled():
                     self.dashboard.state.update_mic("대화 일시정지")
+                    getattr(self.ear, "discard", lambda: None)()   # 멈추기 전후에 한 말이 다시 켤 때 처리되지 않게 함
                     self.publish_state(InteractionState.IDLE)
                     time.sleep(0.2)
                     continue

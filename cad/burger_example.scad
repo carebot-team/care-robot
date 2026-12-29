@@ -1,4 +1,4 @@
-// 버거(TurtleBot3 Burger) 위에 같은 상체를 올렸을 때 (출력하지 않음). 12/29부터 외주 주문의 기준
+// 버거(TurtleBot3 Burger) 위에 같은 상체를 올렸을 때 (출력하지 않음). 12/29부터 출력의 기준
 // 열기: OpenSCAD에서 F5. 넘어가는 각도·무게는 콘솔(ECHO)에 나온다. 와플 파이 모델(assembly.scad)은 바꾸지 않는다.
 //
 // 상체는 assembly.scad 그대로 두고 버거를 그 아래로 옮겨 그린다. 버거 판과 상체 층 판은 같은 와플 플레이트라
@@ -25,7 +25,7 @@ bg_drop     = bg_plates[3] - bg_plates[2];   // 라즈베리파이 층을 빼면
 
 // ---------- 20 보조 받침 ----------
 feet = [for (p = burger_foot_pts()) [bg_cx + p[0], p[1], bf_up]];   // [뒤 -y, 뒤 +y, 앞 -y, 앞 +y]
-m_feet = 76;                            // 2개 무게 g (모델 부피 x PETG)
+m_feet = 76;                            // 2개 무게 g (모델 부피 x PLA, 채움 100%)
 
 // ---------- 계산 ----------
 W = [0, bg_wheel_y, 0];  Wr = [0, -bg_wheel_y, 0];  K = [bg_caster_x, 0, 0];

@@ -59,13 +59,32 @@ module chamfer_box(x0, x1, hw, z0, z1, k) {
     }
 }
 
+// 둥근 모양 (look 1, 2): 뒤 10mm는 몸통 시트와 겹치게 그대로 두고, 앞으로 갈수록 옆·위·아래와 네 모서리가 둥글어진다.
+// 앞 가장자리 호는 45°에서 시작해서 앞면을 바닥에 놓고 받침 없이 출력
+soft_r = 29;  soft_c = 30;
+module soft_box(x0, x1, hw, z0, z1, r, cr) {
+    dx = r * cos(45);
+    hull() for (i = [-1 : 12]) let(a = 90 - 45 * max(i, 0) / 12, d = r * (1 - sin(a)), u = cos(a) / cos(45), q = 3 + (cr - 3) * (1 - pow(1 - u, 2)))
+        translate([(i < 0 ? x0 : x1 - dx + dx * u) - (i < 0 ? 0 : 0.01), 0, 0]) rotate([90, 0, 90]) linear_extrude(0.01)
+            for (sy = [-1, 1], z = [z0 + d + q, z1 - d - q]) translate([sy * (hw - d - q), z]) circle(r = q);
+}
+module cover_solid(outer) {
+    if (look) {
+        if (outer) soft_box(x_rb, x_co, cov_hw, z_bot, z_top, soft_r, soft_c);
+        else soft_box(x_rb - 1, x_ci, cov_hw - cov_t, z_bot + cov_t, z_top - cov_t, soft_r - cov_t, soft_c - cov_t);
+    }
+    else if (outer) chamfer_box(x_rb, x_co, cov_hw, z_bot, z_top, ch);
+    else chamfer_box(x_rb - 1, x_ci, cov_hw - cov_t, z_bot + cov_t, z_top - cov_t, ch - cov_t * (sqrt(2) - 1));
+}
+// 그릴 구멍을 뚫는 자리: 둥근 모양 / 하트 (look 1, 2)
+function grille_in(p) = look ? let(x = abs(p[0]) / 21, y = (p[1] + 3) / 21) pow(x * x + y * y - 0.8, 3) - x * x * y * y * y <= 0 : norm(p) <= grille_r;
+
 module front_cover() {
-    k_in = ch - cov_t * (sqrt(2) - 1);
     difference() {
         union() {
             difference() {
-                chamfer_box(x_rb, x_co, cov_hw, z_bot, z_top, ch);
-                chamfer_box(x_rb - 1, x_ci, cov_hw - cov_t, z_bot + cov_t, z_top - cov_t, k_in);
+                cover_solid(true);
+                cover_solid(false);
                 // 윗판은 top_x0부터 (뒤쪽은 열림)
                 translate([x_rb - 1, -(cov_hw - cov_t), z_top - cov_t - 1]) cube([top_x0 + 1 - x_rb, 2 * (cov_hw - cov_t), cov_t + 2]);
             }
@@ -79,7 +98,7 @@ module front_cover() {
         }
         // 스피커 그릴 (육각 배열 구멍)
         for (i = [-6 : 6], j = [-6 : 6]) let(p = [i * grille_p + (j % 2) * grille_p / 2, j * grille_p * sqrt(3) / 2])
-            if (norm(p) <= grille_r) translate([x_ci - 1, p[0], spk_z + p[1]]) rotate([0, 90, 0]) cylinder(d = grille_d, h = cov_t + 2, $fn = 16);
+            if (grille_in(p)) translate([x_ci - 1, p[0], spk_z + p[1]]) rotate([0, 90, 0]) cylinder(d = grille_d, h = cov_t + 2, $fn = 16);
     }
 }
 

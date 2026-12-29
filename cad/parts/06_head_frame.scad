@@ -143,7 +143,7 @@ module head_frame() {
 // 06b 화면 누름 막대: 앞면이 화면 고정 기둥 끝을 누름. 안쪽 M2.5 2개 → 화면 기둥, 양 끝 M3 → 06 나사 기둥
 module clamp_bar() {
     difference() {
-        translate([-bar_t, -post_y - 4, -bar_h / 2]) cube([bar_t, 2 * post_y + 8, bar_h]);
+        translate([-bar_t, -post_y - 3, -bar_h / 2]) cube([bar_t, 2 * post_y + 6, bar_h]);   // 더 길면 19 껍데기 아래 모서리에 닿음
         for (s = [-1, 1]) translate([0, s * screen_holes[0] / 2, 0]) rotate([0, 90, 0]) hole(m25_hole, 20);
         for (s = [-1, 1]) translate([0, s * post_y, 0]) rotate([0, 90, 0]) hole(m3_hole, 20);
     }

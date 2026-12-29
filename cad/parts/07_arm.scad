@@ -37,7 +37,25 @@ function arm_tip_z() = z_tip;
 
 module td_along_x(d, t = 20) { rotate([0, 90, 0]) rotate([0, 0, 180]) teardrop_hole(d, t); }   // 출력 위 = -y
 
+// 둥근 팔 (look 1, 2): 가로대 폭에서 끝으로 가며 좁아지는 지느러미 모양. 안쪽 면 가장자리를 둥글림 (바깥 면이 출력 바닥)
+flip_r = 16;
+module flipper() {
+    translate([0, y_out, 0]) rotate([90, 0, 0]) hull() for (i = [0 : 8]) let(a = 45 * i / 8, d = 7 * (1 - cos(a)), h = body_t - 7 * (sin(45) - sin(a)))
+        for (e = [0, 1]) let(k = e ? d : 1.2 - min(1.2, h), hh = e ? h - 0.05 : 0) translate([0, 0, max(hh, 0)]) linear_extrude(0.05) {
+            translate([-x_out + d, z_bar - bar_t]) square([2 * (x_out - d), 1]);
+            translate([0, z_tip + flip_r + 24]) circle(r = flip_r + 2.5 - d);
+            translate([0, z_tip + flip_r]) circle(r = flip_r - d);
+        }
+}
+
 module arm() {
+    if (look) difference() {
+        union() { arm_basic(false); flipper(); }
+        arm_holes();
+    }
+    else arm_basic(true);
+}
+module arm_basic(slim) {
     difference() {
         union() {
             // 앞뒤 혼 판: 위쪽은 축 둘레 반지름 top_r 원호 (벌릴 때 뒷면 커넥터 아래 끝보다 안쪽)
@@ -49,25 +67,28 @@ module arm() {
             // U자 가로대
             translate([-x_out, y_out - root_w, z_bar - bar_t]) cube([2 * x_out, root_w, bar_t]);
             // 몸통: 가로대 → 팔 끝 (둥근 끝)
-            translate([0, y_out, 0]) rotate([90, 0, 0]) linear_extrude(body_t) hull() {
+            if (slim) translate([0, y_out, 0]) rotate([90, 0, 0]) linear_extrude(body_t) hull() {
                 translate([-body_w / 2, z_bar - bar_t]) square([body_w, 1]);
                 translate([0, z_tip + tip_r]) circle(r = tip_r);
             }
             // 가로대와 몸통 사이 보강 (몸통 폭 → U자 폭)
-            translate([0, y_out, 0]) rotate([90, 0, 0]) linear_extrude(body_t)
+            if (slim) translate([0, y_out, 0]) rotate([90, 0, 0]) linear_extrude(body_t)
                 polygon([[-x_out, z_bar - bar_t], [x_out, z_bar - bar_t], [body_w / 2, z_bar - bar_t - 12], [-body_w / 2, z_bar - bar_t - 12]]);
         }
         // 살빼기 구멍 (y 관통)
-        translate([0, y_out + 1, 0]) rotate([90, 0, 0]) linear_extrude(body_t + 2) hull() {
+        if (slim) translate([0, y_out + 1, 0]) rotate([90, 0, 0]) linear_extrude(body_t + 2) hull() {
             translate([0, z_bar - bar_t - 20]) circle(r = body_w / 2 - rail);
             translate([0, z_tip + tip_r + 4]) circle(r = body_w / 2 - rail);
         }
-        // 혼 M3 4개 + 가운데 나사 머리 자리 (앞 = 출력 혼, 뒤 = 보조 혼)
+        arm_holes();
+    }
+}
+// 혼 M3 4개 + 가운데 나사 머리 자리 (앞 = 출력 혼, 뒤 = 보조 혼)
+module arm_holes() {
         for (s = [-1, 1]) {
             for (i = [-1, 1], j = [-1, 1]) translate([s * (x_in + plate_t / 2), i * sts_horn_sq / 2, j * sts_horn_sq / 2]) td_along_x(sts_horn_screw_hole, plate_t + 2);
             translate([s * (x_in + plate_t / 2), 0, 0]) td_along_x(sts_horn_center_d, plate_t + 2);
         }
-    }
 }
 
 module arm_print() {

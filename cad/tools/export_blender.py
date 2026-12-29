@@ -18,6 +18,7 @@ import trimesh
 
 HERE = Path(__file__).resolve().parent
 OPENSCAD = os.environ.get("OPENSCAD", "openscad")
+LOOK = os.environ.get("LOOK")           # 겉모습 비교용: params.scad의 look을 덮어씀 (0, 1, 2)
 ROBOTIS = "https://raw.githubusercontent.com/ROBOTIS-GIT/turtlebot3/main/turtlebot3_description/meshes/"
 MESHES = {"base": "bases/burger_base.stl", "tire_L": "wheels/left_tire.stl", "tire_R": "wheels/right_tire.stl", "lds": "sensors/lds.stl"}
 PLATE_X = -32                          # 버거 판 가운데 x (params.scad bg_cx)
@@ -50,10 +51,13 @@ PARTS = {
     "sts_tilt": ("서보 목 끄덕임", DEV, "servo"), "supports": ("층 서포트", DECK, "gold"),
 }
 
+if LOOK == "2":
+    PARTS |= {"19d": ("19d 머리 위 귀", P1, "head"), "skirt": ("버거 치마 시트", SHEET, "sheet")}
+
 
 def scad_part(key, folder):
     out = Path(folder) / f"{key}.stl"
-    r = subprocess.run([OPENSCAD, "-D", f'g="{key}"', "-o", str(out), str(HERE / "view_parts.scad")], capture_output=True, text=True)
+    r = subprocess.run([OPENSCAD, *(["-D", f"look={LOOK}"] if LOOK else []), "-D", f'g="{key}"', "-o", str(out), str(HERE / "view_parts.scad")], capture_output=True, text=True)
     if r.returncode or not out.exists():
         raise SystemExit(f"{key}: OpenSCAD 실패\n{r.stderr}")
     want = "layers = " + str([int(v) if v == int(v) else v for v in LAYERS])

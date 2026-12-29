@@ -21,6 +21,7 @@ Can be imported on Windows without rclpy / care_interfaces installed to test
 from __future__ import annotations
 
 import json
+import math
 import time
 import uuid
 from pathlib import Path

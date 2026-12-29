@@ -674,3 +674,47 @@ def test_gemma_vlm_v2_60d_outfit_memory_and_lossless_52d_to_60d_upgrade(tmp_path
     cmd60 = ad60.step(2.1)
     assert cmd60 is not None
 
+
+def test_loud_sound_policy_step_and_valid_esp32_happiness_face(tmp_path: Path) -> None:
+    """Regression test for:
+    1) care_policy_node._update_caution_dynamics using math.exp() on loud sound without NameError.
+    2) safety_shield moderate happiness (0.48 <= o_happy < 0.62) emitting valid ESP32 face 'happy' (never 'smile')."""
+    from rl_training.common.organic_emotions import OrganicEmotionEngine
+    from rl_training.common.schema import ESP32_FACES
+
+    # 1) PolicyRuntimeAdapter handles sudden loud sound without NameError
+    cfg = StormConfig(use_depth_cnn=False, d_model=32, n_layers=1, n_heads=2, stoch_dims=4, stoch_classes=4, context_len=4)
+    wm = StormWorldModel(cfg)
+    ac = StormActorCritic(cfg)
+    ckpt = tmp_path / "mini_loud.pt"
+    torch.save({"storm_config": cfg.__dict__, "wm_state_dict": wm.state_dict(), "ac_state_dict": ac.state_dict()}, ckpt)
+    onnx_path = tmp_path / "mini_loud.onnx"
+    export_storm_onnx(onnx_path, checkpoint_path=ckpt)
+
+    adapter = PolicyRuntimeAdapter(onnx_path=onnx_path, shadow_mode=False)
+    adapter.ingest_audio_level(now_sec=5.0, level=0.92, bearing_rad=0.45)
+    assert adapter.aggregator.is_loud_sound_active(5.1) is True
+    cmd_loud = adapter.step(now_sec=5.1)
+    assert cmd_loud is not None
+    assert cmd_loud.esp32_expression in ESP32_FACES
+    assert adapter.aggregator.last_affective is not None
+    assert math.isfinite(adapter.aggregator.last_affective.caution)
+
+    # 2) Moderate happiness (0.48 <= o_happy < 0.62) must output 'happy' in ESP32_FACES, never 'smile'
+    shield = SafetyShield(seed=7)
+    agg = StateAggregator()
+    agg.reset(now_sec=0.0)
+    agg.seed_familiar_room()
+    agg.update_rpi(RpiBasePacket(stamp=1.0, min_lidar_dist_m=2.0))
+    agg.update_camera(CameraPerceptionPacket(stamp=1.0, person_detected=False))
+    agg.update_emotion(EmotionInternalState(stamp=1.0, caution=0.05, env_familiarity=0.95))
+
+    for o_happy in (0.48, 0.55, 0.61, 0.62, 0.85):
+        eng = OrganicEmotionEngine(seed=7)
+        eng.emo[:] = 0.05
+        eng.emo[7] = o_happy  # happiness
+        agg.last_organic_emotion = eng._make_snapshot()
+        shield.reset(seed=7)
+        cmd_happy = shield.filter(PolicyAction(intent=HighLevelIntent.WAIT), agg)
+        assert cmd_happy.esp32_expression == "happy"
+        assert cmd_happy.esp32_expression in ESP32_FACES

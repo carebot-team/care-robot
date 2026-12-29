@@ -600,7 +600,7 @@ class SafetyShield:
                 # ZERO floor-staring tremble & ZERO head-bowing (keep head upright monitoring surroundings!)
                 mood = "worried"
                 intensity = max(intensity, float(np.clip(org_fear_val, 0.50, 0.82)))
-                if face in ("neutral", "smile", "happy", "love"):
+                if face in ("neutral", "happy", "love"):
                     face = "worried"
                 if gesture == "cover_eyes":
                     gesture = "flinch"
@@ -722,7 +722,7 @@ class SafetyShield:
                     mood = "happy"
                 intensity = max(intensity, float(np.clip(o_happy, 0.48, 0.92)))
                 if face in ("neutral", "confused", "sleepy") and cam.qwen_action != "sleepy":
-                    face = "happy" if o_happy >= 0.62 else "smile"
+                    face = "happy"
                 if gesture == "droop":
                     gesture = "none"
             elif org_regime == "calm" and caution < 0.35:

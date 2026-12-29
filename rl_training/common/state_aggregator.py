@@ -455,6 +455,12 @@ class StateAggregator:
             pkt.name_call_bearing_rad = self.mic.name_call_bearing_rad
             pkt.name_call_stamp = self.mic.name_call_stamp
             pkt.caller_hint_id = self.mic.caller_hint_id
+        # Preserve active loud-sound metadata when callers reconstruct MicInteractionPacket without it
+        if pkt.loud_sound_stamp < -50.0 and self.mic.sudden_loud_sound:
+            pkt.sudden_loud_sound = self.mic.sudden_loud_sound
+            pkt.sound_bearing_rad = self.mic.sound_bearing_rad
+            pkt.loud_sound_stamp = self.mic.loud_sound_stamp
+            pkt.ambient_noise_level = max(pkt.ambient_noise_level, self.mic.ambient_noise_level)
         self.mic = pkt
 
     def update_emotion(self, pkt: EmotionInternalState) -> None:

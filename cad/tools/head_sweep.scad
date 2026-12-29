@@ -21,7 +21,7 @@ if(g=="cover") translate([xf,0,-dz - cover_top()[2]]) front_cover();
 if(g=="bracket") translate([0,0,-neck_tilt_axis_z()]) neck_tilt_bracket();
 if(g=="tservo") translate([-sts_shaft_x,0,0]) rotate([90,0,0]) dummy_sts3215_full();
 if(g=="frame") head_frame_assembled();
-if(g=="shell") { head_shell_assembled(); if (look == 2) for (q = [0, 1]) mirror([0, q, 0]) top_ear(); }
+if(g=="shell") head_shell_assembled();
 if(g=="sheet") head_sheet_3d();
 if(g=="face") face_assembled();
 if(g=="dev"){ translate(head_screen_box()[0]) cube(head_screen_box()[1]); translate(head_cam_box()[0]) cube(head_cam_box()[1]);}

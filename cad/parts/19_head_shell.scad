@@ -34,7 +34,7 @@ module shell_solid(d, x0, r, x1) {
 module shell_outer() {
     shell_solid(c + hsh_t, x_bo, hsh_round, x_fr);
     // 위 모서리가 많이 둥글면 귀 덮개 위쪽이 뜨므로 덮개가 닿는 자리를 평평하게 채움
-    if (look) for (s = [-1, 1]) mirror([0, s > 0 ? 0 : 1, 0]) xz_extrude(y_out - 6, 6) ear_pill(ear_rim, ear_foot);
+    for (s = [-1, 1]) mirror([0, s > 0 ? 0 : 1, 0]) xz_extrude(y_out - 6, 6) ear_pill(ear_rim, ear_foot);
 }
 
 // 귀 창·덮개 외곽 (2D: x, z)
@@ -95,13 +95,13 @@ module ear_cap() {
     }
 }
 
-// 19d 머리 위 귀 (look 2): 껍데기 위 M2 구멍(06 위 리브 너트)에 같이 조인다. 뒷면을 바닥에 놓고 출력
+// 19d 머리 위 귀 (params의 top_ears): 껍데기 위 M2 구멍(06 위 리브 너트)에 같이 조인다. 뒷면을 바닥에 놓고 출력
 top_r = 18;  top_t = 14;
 module top_ear() {
     h = head_top_holes()[0];
     difference() {
         translate([0, h[1] - 5, z_r[1] + 5]) hull() for (a = [45 : 15 : 90]) for (s = [-1, 1])
-            translate([h[0] + s * (top_t / 2 - 6 * (1 - cos(a) / cos(45)) * 0 - 4 * (sin(a) - sin(45))) - 0.05, 0, 0]) rotate([0, 90, 0]) cylinder(r = top_r - 6 * (1 - sin(a)), h = 0.1, $fn = 72);
+            translate([h[0] + s * (top_t / 2 - 4 * (sin(a) - sin(45))) - 0.05, 0, 0]) rotate([0, 90, 0]) cylinder(r = top_r - 6 * (1 - sin(a)), h = 0.1, $fn = 72);
         shell_solid(c + hsh_t + 0.1, x_bo, hsh_round, x_fr);
         translate([h[0], h[1], z_r[1]]) { cylinder(d = m2_hole, h = 50); translate([0, 0, c + hsh_t + 4]) cylinder(d = 4.6, h = 50); }
     }
@@ -112,7 +112,7 @@ module face_panel() { difference() { head_outline(-0.2); head_windows(0.5); } }
 
 module head_shell_assembled(caps = true) {
     head_shell();
-    if (caps) for (s = [-1, 1]) mirror([0, s > 0 ? 0 : 1, 0]) ear_cap();
+    if (caps) for (s = [-1, 1]) mirror([0, s > 0 ? 0 : 1, 0]) { ear_cap(); if (top_ears) top_ear(); }
 }
 module face_assembled() { yz_extrude(head_x_front(), face_t) face_panel(); }
 
@@ -131,6 +131,7 @@ if (part == "print") {
     for (i = [0, 1]) translate([48 + i * 36, -40, 0]) mirror([i, 0, 0]) translate([-ear_cx, 0, -y_out]) rotate([90, 0, 0]) ear_cap();   // L, R
 } else if (part == "shell") head_shell();
 else if (part == "ear") ear_cap();
+else if (part == "top_ear") for (i = [0, 1]) translate([i * 45, 0, 0]) mirror([0, i, 0]) translate([-z_r[1], 0, -(head_top_holes()[0][0] - top_t / 2 - 0.05)]) rotate([0, -90, 0]) mirror([1, 0, 0]) translate([-2 * head_top_holes()[0][0], 0, 0]) top_ear();
 else if (part == "face") face_panel();
 else { color("white") head_shell_assembled(); color([0.07, 0.07, 0.09]) face_assembled(); }
 echo(str("19 머리 껍데기: ", round(head_shell_box()[1][0] * 10) / 10, " x ", 2 * y_out, " x ", round(head_shell_box()[1][2] * 10) / 10, "mm (귀 덮개 포함 폭 ", 2 * (y_out + ear_out),

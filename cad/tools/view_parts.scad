@@ -3,6 +3,7 @@
 include <../burger_example.scad>
 use <../parts/02_d435_mount.scad>
 use <../parts/20_burger_foot.scad>
+use <../parts/21_burger_skirt.scad>
 show_items = false;  show_tb = false;  show_parts = false;  report = false;  show_burger = false;
 g = "";
 
@@ -40,8 +41,8 @@ module view() {
     if (g == "19") head() head_shell_assembled(caps = false);
     if (g == "19b_L" || g == "19b_R") head() at_side(s) ear_cap();
     if (g == "19d") head() for (q = [-1, 1]) at_side(q) top_ear();
-    // 버거 치마 시트 (look 2, 모양만): 바퀴 위에서 버거 윗판까지 두르는 1mm 시트
-    if (g == "skirt") translate([layer_cx, 0, tb_top_z - bg_top_z + 72]) linear_extrude(bg_top_z - 72) difference() { offset(30) square([88, 81], center = true); offset(29) square([88, 81], center = true); }
+    if (g == "21") translate([layer_cx, 0, tb_top_z - bg_top_z]) skirt_3d();
+    if (g == "21b") translate([layer_cx, 0, tb_top_z - bg_top_z]) skirt_clips();
     if (g == "19c") head() face_assembled();
     if (g == "20_front" || g == "20_back") translate([layer_cx, 0, tb_top_z - bg_top_z]) rotate(g == "20_front" ? 0 : 180) burger_foot();
     // 산 부품·장비 (바깥 크기만 맞춘 모양)

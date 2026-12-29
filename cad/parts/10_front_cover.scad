@@ -22,12 +22,11 @@ cov_hw  = 70;                             // 폭 반
 x_ci    = spk_front_from_edge() + 0.5;    // 앞판 안쪽 면: 스피커 앞면 + 0.5
 x_co    = x_ci + cov_t;
 x_rb    = 0;                              // 옆판 뒤 끝 = 층 앞 끝
-z_bot   = l_bot(1) - 2;                   // 아랫면 (라이다 윗면 141 위)
+z_bot   = l_bot(1) - 2.8;                 // 아랫면 (라이다 윗면 141 위)
 z_top   = l_top(4);
-ch      = 8;                              // 앞 모서리 45° 모따기 (앞판을 바닥에 두고 출력)
 top_x0  = plate_tab_out + 1.5;            // 윗판은 여기부터 앞으로 (4층 판 귀 위 볼트 머리를 비킴)
 spk_z   = l_top(2) + spk_cz_above_l2();   // 스피커 가운데 높이
-grille_r = 20;  grille_d = 3;  grille_p = 5;
+grille_d = 3;  grille_p = 5;
 
 // 10b 받침
 a_tab_y = max(plate_tab_ys);              // 쓰는 판 귀 |y|
@@ -52,14 +51,7 @@ function cover_boss_boxes() = [for (z = scr_zs, s = [-1, 1]) [[a_x1 + 0.3, s * s
 function cover_front_x() = x_co;
 function cover_top() = [top_x0, x_co, z_top, cov_hw];   // 윗판 [x0, x1, 윗면 z, |y|] (끄덕임 검사용)
 
-module chamfer_box(x0, x1, hw, z0, z1, k) {
-    hull() {
-        translate([x0, -hw, z0]) cube([x1 - k - x0, 2 * hw, z1 - z0]);
-        translate([x0, -(hw - k), z0 + k]) cube([x1 - x0, 2 * (hw - k), z1 - z0 - 2 * k]);
-    }
-}
-
-// 둥근 모양 (look 1, 2): 뒤 10mm는 몸통 시트와 겹치게 그대로 두고, 앞으로 갈수록 옆·위·아래와 네 모서리가 둥글어진다.
+// 둥근 모양: 뒤 10mm는 몸통 시트와 겹치게 그대로 두고, 앞으로 갈수록 옆·위·아래와 네 모서리가 둥글어진다.
 // 앞 가장자리 호는 45°에서 시작해서 앞면을 바닥에 놓고 받침 없이 출력
 soft_r = 29;  soft_c = 30;
 module soft_box(x0, x1, hw, z0, z1, r, cr) {
@@ -69,15 +61,11 @@ module soft_box(x0, x1, hw, z0, z1, r, cr) {
             for (sy = [-1, 1], z = [z0 + d + q, z1 - d - q]) translate([sy * (hw - d - q), z]) circle(r = q);
 }
 module cover_solid(outer) {
-    if (look) {
-        if (outer) soft_box(x_rb, x_co, cov_hw, z_bot, z_top, soft_r, soft_c);
-        else soft_box(x_rb - 1, x_ci, cov_hw - cov_t, z_bot + cov_t, z_top - cov_t, soft_r - cov_t, soft_c - cov_t);
-    }
-    else if (outer) chamfer_box(x_rb, x_co, cov_hw, z_bot, z_top, ch);
-    else chamfer_box(x_rb - 1, x_ci, cov_hw - cov_t, z_bot + cov_t, z_top - cov_t, ch - cov_t * (sqrt(2) - 1));
+    if (outer) soft_box(x_rb, x_co, cov_hw, z_bot, z_top, soft_r, soft_c);
+    else soft_box(x_rb - 1, x_ci, cov_hw - cov_t, z_bot + cov_t, z_top - cov_t, soft_r - cov_t, soft_c - cov_t);
 }
-// 그릴 구멍을 뚫는 자리: 둥근 모양 / 하트 (look 1, 2)
-function grille_in(p) = look ? let(x = abs(p[0]) / 21, y = (p[1] + 3) / 21) pow(x * x + y * y - 0.8, 3) - x * x * y * y * y <= 0 : norm(p) <= grille_r;
+// 그릴 구멍을 뚫는 자리: 하트
+function grille_in(p) = let(x = abs(p[0]) / 21, y = (p[1] + 3) / 21) pow(x * x + y * y - 0.8, 3) - x * x * y * y * y <= 0;
 
 module front_cover() {
     difference() {

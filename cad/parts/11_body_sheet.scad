@@ -23,8 +23,8 @@ sht_t   = 1.0;                       // PP 시트 두께 [가정]
 sht_yin = 70.2;                      // 옆 시트 안쪽 면 |y| (커버 옆판 바깥 70 + 0.2)
 sht_xfr = xf + 10;                   // 앞 끝: 커버 옆판 위에 10mm 겹침
 sht_xbk = xb - 38;                   // 뒤 시트 안쪽 면 (09 허브 뒷면 −36.2 + 여유)
-sht_r   = look ? 30 : 10;                        // 뒤 모서리 굽힘 안쪽 반지름
-sht_z0  = l_bot(1) - 2;              // 커버와 같음
+sht_r   = 30;                        // 뒤 모서리 굽힘 안쪽 반지름
+sht_z0  = l_bot(1) - 2.8;            // 커버와 같음
 sht_z1  = l_top(4);
 // 어깨 (조립 모델과 같은 식)
 sh_ax_x = xb + 2 + nucleo_size[1] + 2 + sts_l / 2 - sts_shaft_x;
@@ -60,6 +60,9 @@ scr_x    = (blk_x[0] + blk_x[1]) / 2 + 1;
 // 클립 자리 [x 서포트, 앞(1)/뒤(-1), |y| 부호, 아래 z]: 1→2층·2→3층 서포트 모두
 clips = [for (g = [1, 2], p = support_xy[g]) [layer_cx + p[0], sign(p[0]), sign(p[1]), l_top(g) + 0.3]];
 function clips_list() = clips;
+function clip_height() = clip_h;      // 21에서도 같은 클립을 씀
+function clip_pad_y() = pad_y;
+function clip_screw_x() = scr_x;
 function clip_hole(cl) = [cl[0] + cl[1] * scr_x, cl[2] * sht_yin, cl[3] + clip_h / 2];   // 시트 나사 자리 [x, y, z]
 
 module sheet_clip() {

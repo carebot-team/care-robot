@@ -67,4 +67,4 @@ assert(bolts[0][0] + m3_head_d / 2 < in_x0 - wall, "03 볼트 머리가 서보 �
 assert(z_s - deck_t - base_t >= sts_conn_h, "커넥터가 바닥판에 닿습니다");
 neck_pan_base();
 if (show_dummy) translate([sx, 0, z_s + sts_t / 2]) dummy_sts3215_full(idler = false);
-echo(str("03 목 좌우 받침: 서보 고정 M2 x ", case_screw_len, "mm 4개 (동봉 나사, 실물 길이 확인), 플레이트 고정 M3 x ", base_t + waffle_thick + 4, "mm + 너트 2개"));
+echo(str("03 목 좌우 받침: 서보 고정 M2 x ", case_screw_len, "mm 4개 (동봉 나사, 실물 길이 확인), 플레이트 고정 M3 x 16mm + 와셔 + 너트 2개"));

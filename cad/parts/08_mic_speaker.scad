@@ -31,10 +31,11 @@ wall_h   = 14;                        // 옆벽 높이 (2층 윗면 위)
 in_y = sp_w / 2 + c;
 pl_z = spk_ear_len / 2 + 2;
 
-// 조립 모델용 상자 2개: 앞쪽(앞판·보강, 층 앞 끝 바깥), 발(층 위)
+// 조립 모델용 상자 4개: 앞쪽(앞판·보강, 층 앞 끝 바깥), 좌우 발(층 위), 가로대
 function spk_bracket_boxes() = [
     [[-sp_d, -in_y - wall_t, -pl_z], [x_pl1 + sp_d, 2 * (in_y + wall_t), 2 * pl_z]],
-    [[x_edge - foot_len, -(foot_y + 6), z_l2], [foot_len, 2 * (foot_y + 6), wall_h]]];
+    for (s = [-1, 1]) [[x_edge - foot_len, s > 0 ? in_y : -foot_y - 6, z_l2], [foot_len, foot_y + 6 - in_y, wall_h]],   // 옆벽 + 발
+    [[x_edge + mpr_pad_x - 5, -in_y, z_l2], [mpr_pad[0], 2 * in_y, mpr_pad[2]]]];                                       // 가로대 (14 자리)
 function spk_front_from_edge() = sp_d + spk_tab_clear;   // 층 앞 끝 → 스피커 앞면
 function spk_cz_above_l2() = spk_cz_rel;
 
@@ -54,11 +55,18 @@ module spk_bracket() {
             for (s = [-1, 1]) translate([x_edge - foot_len, s > 0 ? in_y : -foot_y - 6, z_l2]) cube([foot_len - 2, foot_y + 6 - in_y, 3]);
             // 발 뒤 끝을 잇는 가로대 (두 발이 따로 놀지 않게)
             translate([x_edge - foot_len, -foot_y - 6, z_l2]) cube([6, 2 * (foot_y + 6), 3]);
+            // 14 MPR121 받침을 나중에 다는 자리 (12/29): 옆벽 사이 가로대를 두껍게. 출력 때 옆벽 사이를 평평하게 건너가 받침이 필요 없음
+            translate([x_edge + mpr_pad_x - 5, -in_y - 1, z_l2]) cube([mpr_pad[0], 2 * in_y + 2, mpr_pad[2]]);
         }
         // 스피커 몸체 창
         translate([x_pl0 - 1, -in_y, -sp_h / 2 - c]) cube([plate_t + 2, 2 * in_y, sp_h + 2 * c]);
         // 귀 M3 (앞판 관통)
         for (s = [-1, 1]) translate([x_pl0 + plate_t / 2, 0, s * spk_ear_pitch / 2]) rotate([0, 90, 0]) hole(m3_hole, plate_t + 2);
+        // 14 자리: 위에서 M3, 너트는 밑면 칸 (조립 전에 넣어 둠). 출력 때 가로라 구멍은 눈물방울
+        for (y = mpr_pad_ys) translate([x_edge + mpr_pad_x, y, z_l2]) {
+            rotate([0, 0, 90]) teardrop_hole(m3_hole, 20);
+            translate([0, 0, -1]) rotate([0, 0, 30]) cylinder(d = (m3_nut_af + c) / cos(30), h = m3_nut_h + 0.4 + 1, $fn = 6);
+        }
         // 발 M3 긴 홈 (x 방향 2mm, 오차용)
         for (s = [-1, 1]) translate([x_edge - foot_len + 6 + 9, s * foot_y, z_l2]) td_slot_x(m3_hole, 2);
     }
@@ -75,4 +83,4 @@ if (show_dummy) {
     color("black", 0.7) translate([-sp_d, -sp_w / 2, -sp_h / 2]) cube([sp_d, sp_w, sp_h]);
     color("black", 0.7) for (s = [-1, 1]) translate([spk_ear_x[0], -4, s > 0 ? sp_h / 2 : -spk_ear_len / 2]) cube([spk_ear_x[1] - spk_ear_x[0], 8, (spk_ear_len - sp_h) / 2]);
 }
-echo("08a 스피커 받침: 귀 M3x10 + 너트 2개, 발 M3x16 + 너트 2개");
+echo("08a 스피커 받침: 귀 M3x10 + 너트 2개, 발 M3x16 + 너트 2개, 14 자리에 M3 너트 2개를 미리 넣음");

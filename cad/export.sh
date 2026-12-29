@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # 모든 부품을 stl/ 폴더로 내보낸다. 사용: bash cad/export.sh  (Windows는 Git Bash)
+# 주문을 나눌 때 뺄 부품: SKIP="09 14" bash cad/export.sh (1차 주문)
 # 위험 부품을 여유 두 벌로 뽑을 때: CLEARS="0.3 0.5" bash cad/export.sh
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -8,6 +9,7 @@ command -v "$OPENSCAD" >/dev/null 2>&1 || OPENSCAD="/c/Program Files/OpenSCAD/op
 mkdir -p stl
 for f in $(ls parts/*.scad test/*.scad | grep -v 12_head_sheet); do   # 12는 2D 전개도라 아래에서 DXF로
   name="$(basename "$f" .scad)"
+  case " ${SKIP:-} " in *" ${name%%_*} "*) echo "== $name 건너뜀 (SKIP)"; continue;; esac
   if [ "$name" = 18_mic_case ] && [ ! -f vendor/xvf3800_case_down.stl ]; then echo "== 18 건너뜀: python cad/tools/fetch_xvf_case.py 먼저"; continue; fi
   for c in ${CLEARS:-0.3}; do
     suffix=""; [ -n "${CLEARS:-}" ] && suffix="_c${c/./}"

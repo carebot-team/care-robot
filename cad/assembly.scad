@@ -122,7 +122,7 @@ items = concat(plates, supports, [
     BX("16 거치판 날개", place(adapter_flange_box(), [xb, 0, layer_top(3)], 1), 0, "khaki", 0, "어댑터"),
     B("스피커", [spk_front - speaker_size[2] / 2, 0], spk_cz - speaker_size[1] / 2, [speaker_size[2], speaker_size[0], speaker_size[1]], m_speaker, "black", 0, "스피커"),
     BX("08a 스피커 받침 앞", place(spk_bracket_boxes()[0], [spk_front, 0, spk_cz], 1), m_spk_bracket * 0.7, "khaki", 0, "스피커", true),
-    BX("08a 스피커 받침 발", place(spk_bracket_boxes()[1], [spk_front, 0, spk_cz], 1), m_spk_bracket * 0.3, "khaki", 2, "스피커", true),
+    for (i = [1 : 3]) BX("08a 스피커 받침 발", place(spk_bracket_boxes()[i], [spk_front, 0, spk_cz], 1), m_spk_bracket * 0.1, "khaki", 2, "스피커", true),
     // 3층: Nucleo(뒤), 어깨 1축 서보 2개(눕힘, 등 맞댐)
     B("Nucleo + MPU-6050", [xb + gap + nucleo_size[1] / 2, 0], layer_top(3) + nucleo_z0(), [nucleo_size[1], nucleo_size[0], nucleo_size[2]], m_nucleo, "white", 3, "nucleo"),
     BX("15 Nucleo 받침", place(nucleo_tray_box(), [xb, 0, layer_top(3)], 1), m_nucleo_tray, "khaki", 3, "nucleo", true),   // 껍데기: 기둥 위 보드와 겹침은 정상

@@ -33,6 +33,10 @@ def generate_launch_description():
         key: ParameterValue(LaunchConfiguration(key), value_type=str)
         for key in ("runtime_dir", "python_site_packages", "engine", "color_topic", "depth_topic", "info_topic")
     }
+    perception.update({key: ParameterValue(LaunchConfiguration(key), value_type=str)
+                       for key in ("lying_check", "lying_photo_dir", "vlm_url")})
+    perception.update({key: ParameterValue(LaunchConfiguration(key), value_type=float)
+                       for key in ("camera_height_m", "camera_tilt_deg")})
     people = {
         key: ParameterValue(LaunchConfiguration(key), value_type=str)
         for key in ("runtime_dir", "python_site_packages", "color_topic", "depth_topic", "info_topic", "vlm_url")
@@ -74,6 +78,11 @@ def generate_launch_description():
         DeclareLaunchArgument("proactive", default_value="true"),   # 정책 노드가 greet로 말을 걸게 할 때만 false
         DeclareLaunchArgument("sound_watch", default_value="true"),   # 큰 소리와 말한 방향을 /audio/*로 보냄
         DeclareLaunchArgument("bang_rms", default_value="8000.0"),
+        # 천천히 쓰러진 사람 확인. Gemma 판단을 실제 사진으로 확인하기 전에는 log(기록만)로 둔다
+        DeclareLaunchArgument("lying_check", default_value="log"),
+        DeclareLaunchArgument("camera_height_m", default_value="0.0"),
+        DeclareLaunchArgument("camera_tilt_deg", default_value="0.0"),
+        DeclareLaunchArgument("lying_photo_dir", default_value=""),
         OpaqueFunction(function=start_camera),
         # 대화 노드를 켜면 "괜찮으세요?"는 대화 노드(은경)가 말하고, 대답은 care_emotion이 판단한다
         IncludeLaunchDescription(

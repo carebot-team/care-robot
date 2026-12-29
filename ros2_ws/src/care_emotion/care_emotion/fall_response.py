@@ -2,6 +2,7 @@
 
 check_reply=True(실물): "괜찮으세요?" 다음 /interaction/heard를 보고 판단한다.
   괜찮아요 → 표정·LED 되돌림 / 도와주세요·무응답 → 걱정 표정 유지 + [모의] 가족 알림 (실제 발송 없음)
+  신뢰도가 ALERT_CONFIDENCE보다 낮은 낙상(누운 이유를 모름)은 대답이 없어도 알리지 않는다.
   대답이 없으면 한 번 더 묻는다. 결과는 FALL_*로 대화 노드에 보내 안내를 말하게 한다.
 check_reply=False(Gazebo): 말하기가 끝나면 바로 되돌림 (대답은 fall_check_in의 모의 응답이 처리)
 
@@ -22,6 +23,7 @@ from care_interfaces.msg import (
 )
 from care_emotion.reply_rules import classify
 
+ALERT_CONFIDENCE = 0.75  # 이보다 낮으면 안부만 묻고, 무응답이어도 가족 알림은 보내지 않음
 ALERT_HOLD_S = 120.0   # 도움 필요·무응답 뒤 걱정 표정을 지키는 시간 (touch_emotion의 fall_pause_s와 같음)
 
 
@@ -45,6 +47,7 @@ class FallResponse(Node):
         self.blocked_until = 0
         self.phase_deadline = None
         self.retried = False
+        self.sure = True                 # 무응답이면 가족에게 알릴 낙상인지
         self.alert = None                # 지켜야 할 표정 (face, gesture, gaze, target_person_id)
         self.alert_until = 0.0
         self.create_subscription(Expression, "/robot/expression", self.on_expression, state_qos)
@@ -87,6 +90,7 @@ class FallResponse(Node):
 
         self.action_id = (uuid.uuid4().int & 0xFFFFFFFF) or 1
         self.person_id = event.person_id
+        self.sure = not 0 < event.confidence < ALERT_CONFIDENCE   # 신뢰도를 안 보낸 낙상(0)은 알림 쪽으로
         self.alert = self.publish_expression("worried", Expression.GAZE_FOLLOW)
 
         point = event.position
@@ -181,8 +185,11 @@ class FallResponse(Node):
         if self.get_parameter("check_reply").value:
             self.publish_action(RobotAction.FALL_NO_RESPONSE)
         reason = "대상자 무응답" if self.phase == "awaiting_reply" else f"{self.phase} 시간 초과"
-        self.get_logger().warning(f"[모의] 가족 알림 발생 · {reason}")
-        self.finish(keep_alert=True)
+        if self.sure:
+            self.get_logger().warning(f"[모의] 가족 알림 발생 · {reason}")
+        else:
+            self.get_logger().info(f"[기록] 가족 알림 없음 · 누운 이유를 확인하지 못함 · {reason}")
+        self.finish(keep_alert=self.sure)
 
     def finish(self, keep_alert=False):
         self.blocked_person = self.person_id

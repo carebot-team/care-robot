@@ -662,11 +662,9 @@ class FallPoseProcessor:
         )
         result = draw_pose(image, detections, self.keypoint_confidence)
 
-        primary = self._select_primary(detections)
-        metrics: FallMetrics | None = None
-        if primary is not None:
-            metrics = calculate_metrics(
-                primary,
+        def metrics_of(detection: dict[str, np.ndarray | float]) -> FallMetrics:
+            return calculate_metrics(
+                detection,
                 image.shape[0],
                 self.keypoint_confidence,
                 self.wide_ratio,
@@ -677,6 +675,18 @@ class FallPoseProcessor:
                 depth_scale,
                 depth_intrinsics,
             )
+
+        primary = self._select_primary(detections)
+        metrics = metrics_of(primary) if primary is not None else None
+        # 다른 사람이 더 크게 보여도 누운 사람을 놓치지 않게 모두 본다
+        lying = []
+        for detection in detections:
+            pose = metrics if detection is primary else metrics_of(detection)
+            if pose.fall_like and pose.tilted:
+                lying.append({
+                    "box": tuple(float(v) for v in detection["box"]),
+                    "position": (pose.depth_x_m, pose.depth_y_m, pose.depth_m),
+                })
 
         state, state_seconds, motion = self.tracker.update(
             metrics,
@@ -692,6 +702,7 @@ class FallPoseProcessor:
             "state": state,
             "state_seconds": float(state_seconds),
             "people": len(detections),
+            "lying": lying,
             "fps": float(fps),
             "inference_ms": float(inference_ms),
             "box_ratio": float(metrics.box_ratio) if metrics else None,

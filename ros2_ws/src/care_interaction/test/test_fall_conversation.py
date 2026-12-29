@@ -112,11 +112,11 @@ def robot(tmp_path, monkeypatch):
         actions = results
         executor = spinner
 
-        def detect_fall(self, *script, position=float("nan")):
+        def detect_fall(self, *script, position=float("nan"), confidence=1.0):
             self.rt.script.extend(script)
             until(lambda: falls.get_subscription_count() and talker.count_publishers("/emotion/action"))
             time.sleep(0.3)
-            event = FallEvent(level=FallEvent.CONFIRMED, person_id="user_001")
+            event = FallEvent(level=FallEvent.CONFIRMED, person_id="user_001", confidence=confidence)
             event.position.x = position   # 위치를 모르면 주행 없이 바로 안부를 묻는다
             falls.publish(event)
 
@@ -426,3 +426,26 @@ def test_direction_is_sent_only_for_words_meant_for_the_robot(robot):
     assert sent == []
     hear(robot, "모비야, 몇 시야?", "나 좀 도와줘")
     assert sent == [{"bearing_rad": 2.5, "kind": "voice"}, {"bearing_rad": 2.5, "kind": "help"}]
+
+
+@pytest.mark.parametrize("confidence, alerted", [(1.0, True), (0.5, False), (0.0, True)])
+def test_no_answer_alerts_only_for_a_sure_fall(robot, monkeypatch, confidence, alerted):
+    """누운 이유를 모르는 낙상(0.5)은 두 번 물어도 대답이 없으면 기록만 남긴다."""
+    logs = []
+    logger = types.SimpleNamespace(info=logs.append, warning=logs.append)
+    monkeypatch.setattr(robot.response, "get_logger", lambda: logger)
+    robot.detect_fall(confidence=confidence)
+    until(lambda: RobotAction.FALL_NO_RESPONSE in robot.actions)
+    until(lambda: robot.response.phase == "idle")
+    assert robot.actions.count(RobotAction.CHECK_ON) == 2
+    assert any("[모의] 가족 알림 발생" in line for line in logs) == alerted
+    assert any("[기록] 가족 알림 없음" in line for line in logs) != alerted
+    assert (robot.response.alert is not None) == alerted
+
+
+def test_help_is_alerted_even_when_unsure(robot, monkeypatch):
+    logs = []
+    logger = types.SimpleNamespace(info=logs.append, warning=logs.append)
+    monkeypatch.setattr(robot.response, "get_logger", lambda: logger)
+    robot.detect_fall((0.1, "도와줘"), confidence=0.5)
+    until(lambda: any("[모의] 가족 알림 발생" in line for line in logs))

@@ -18,6 +18,7 @@ setup(
     license="MIT",
     entry_points={"console_scripts": [
         "realsense_fall = care_perception.realsense_fall:main",
+        "lying_photos = care_perception.lying_check:main",
         "gazebo_fall = care_perception.gazebo_fall:main",
         "people_tracker = care_perception.people_tracker:main",
     ]},

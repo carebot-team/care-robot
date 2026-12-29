@@ -137,7 +137,7 @@ care-robot/
 |---|---|---|
 | `Person` | `person_id`, `id_confidence`, `position`, `face_emotion`, `valence`, `action` | face_emotion: happy, sad, angry, surprised, neutral, unknown / action: smile, cover_face, hug, clap, none, other (AI 브랜치 `robot_runtime.py`의 값과 같음) |
 | `PersonArray` | `header`, `people[]` | |
-| `FallEvent` | `level`, `person_id`, `position`, `confidence` | level: suspect, confirmed |
+| `FallEvent` | `level`, `person_id`, `position`, `confidence` | level: suspect, confirmed / confirmed의 confidence가 0.75보다 낮으면(0은 제외) 안부만 묻고, 대답이 없어도 가족 알림은 보내지 않음 |
 | `Touch` | `part`, `gesture`, `duration` | part: head, body / gesture: tap, stroke, hold |
 | `BodyEvent` | `kind` | lifted, put_down, tilted |
 | `EmotionState` | `mood`, `intensity`, `person_id`, `intimacy` | mood 처음 값: neutral, happy, sulky, worried |

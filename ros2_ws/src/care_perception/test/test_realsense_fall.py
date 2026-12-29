@@ -74,3 +74,39 @@ def test_other_results_keep_the_alert(watch):
     watch.node.on_action(RobotAction(type=RobotAction.FALL_HELP))
     watch.see(LIE, 30)
     assert watch.falls() == 1
+
+
+def test_person_lying_behind_a_standing_visitor_is_listed(monkeypatch):
+    """화면에 더 크게 보이는 방문객이 서 있어도 뒤에 누운 사람을 상태에 넣는다. TensorRT 추론만 가짜다."""
+    np, _ = pytest.importorskip("numpy"), pytest.importorskip("cv2")
+
+    def person(box, shoulder, hip):
+        keypoints = np.zeros((17, 3), dtype=np.float32)
+        keypoints[[5, 6]], keypoints[[11, 12]] = (*shoulder, 0.9), (*hip, 0.9)
+        return {"box": np.array(box, dtype=np.float32), "keypoints": keypoints, "score": 0.9}
+
+    visitor = person((20, 20, 220, 470), (120, 130), (120, 270))
+    lying = person((330, 330, 600, 410), (390, 370), (490, 372))
+    sitting = person((330, 330, 500, 440), (410, 345), (410, 420))    # 바닥에 다리를 뻗고 앉음
+    seen = [visitor, lying]
+    pose = ModuleType("pose_tensorrt_test")
+    pose.DEFAULT_ENGINE = "none"
+    pose.TensorRTPose = lambda path: SimpleNamespace(infer=lambda x: None, close=lambda: None)
+    pose.letterbox = lambda image: (None, 1.0, 0, 0)
+    pose.decode_pose = lambda *args: seen
+    pose.draw_pose = lambda image, detections, threshold: image.copy()
+    monkeypatch.setitem(sys.modules, "pose_tensorrt_test", pose)
+    monkeypatch.delitem(sys.modules, "pose_fall_runtime", raising=False)
+    monkeypatch.syspath_prepend(str(ORIN))
+    from pose_fall_runtime import FallPoseProcessor
+
+    processor = FallPoseProcessor()
+    frame = dict(depth_image=np.full((480, 640), 2000, dtype=np.uint16), depth_scale=0.001,
+                 depth_intrinsics=SimpleNamespace(fx=600.0, fy=600.0, ppx=320.0, ppy=240.0))
+    image = np.zeros((480, 640, 3), dtype=np.uint8)
+    _, status = processor.process_bgr(image, **frame)
+    assert status["people"] == 2 and [p["box"] for p in status["lying"]] == [(330.0, 330.0, 600.0, 410.0)]
+    assert status["lying"][0]["position"] == pytest.approx((170 / 300, 132 / 300, 2.0))
+    seen[:] = [visitor, sitting]
+    assert processor.process_bgr(image, **frame)[1]["lying"] == []
+    monkeypatch.delitem(sys.modules, "pose_fall_runtime")

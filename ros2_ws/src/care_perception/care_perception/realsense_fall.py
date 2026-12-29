@@ -13,7 +13,7 @@ from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import CameraInfo, Image
 
-from care_interfaces.msg import FallEvent, Person
+from care_interfaces.msg import FallEvent, Person, RobotAction
 
 
 def read_image(np, message, dtype, channels=1):
@@ -55,6 +55,7 @@ class RealSenseFall(Node):
         self.camera_info = None
         self.last_warning = float("-inf")
         self.publisher = self.create_publisher(FallEvent, "/perception/fall", 10)
+        self.create_subscription(RobotAction, "/emotion/action", self.on_action, 10)
         self.create_subscription(
             CameraInfo, self.get_parameter("info_topic").value, self.on_info, qos_profile_sensor_data
         )
@@ -69,6 +70,13 @@ class RealSenseFall(Node):
         )
         self.sync.registerCallback(self.on_frames)
         self.get_logger().info("D435 RGB·정렬된 Depth·카메라 보정 정보 대기 중")
+
+    def on_action(self, action):
+        """괜찮다고 하면 15초 경고 유지를 풀어, 그사이 다시 쓰러져도 새 낙상으로 알린다."""
+        if action.type == RobotAction.FALL_OK:
+            self.processor.dismiss_fall_alert()
+            self.last_fall_evidence = float("-inf")
+            self.last_level = None
 
     def on_info(self, info):
         self.camera_info = info

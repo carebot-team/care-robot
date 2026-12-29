@@ -160,6 +160,7 @@ class FallResponse(Node):
             self.get_logger().info(f"[대답] 괜찮음 · 가족 알림 없음 · \"{utterance.text}\"")
             self.publish_action(RobotAction.FALL_OK)
             self.finish()
+            self.blocked_until = 0   # 일어나다 곧 다시 쓰러질 수 있어, 괜찮다고 한 뒤의 새 낙상은 바로 받는다
         elif verdict in ("help", "urgent"):
             self.get_logger().warning(f"[모의] 가족 알림 발생 · 도움 요청 · \"{utterance.text}\"")
             self.publish_action(RobotAction.FALL_URGENT if verdict == "urgent" else RobotAction.FALL_HELP)

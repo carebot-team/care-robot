@@ -150,6 +150,24 @@ def test_reply_gets_one_guidance(robot, text, result, line):
     assert robot.rt.emergencies == ([] if text == "괜찮아" else [text])
 
 
+def test_second_fall_right_after_okay_is_checked_again(robot):
+    robot.detect_fall((0.1, "괜찮아"))
+    until(lambda: len(robot.rt.said) >= 2)
+    robot.detect_fall()
+    until(lambda: len(robot.rt.said) >= 3)
+    robot.rt.script.append((0.1, "도와줘"))
+    until(lambda: len(robot.rt.said) >= 4)
+    assert robot.rt.said == [ASK, talk.FALL_OK_TEXT, ASK, talk.FALL_HELP_TEXT]
+
+
+def test_same_person_is_not_asked_again_right_after_help(robot):
+    robot.detect_fall((0.1, "도와줘"))
+    until(lambda: len(robot.rt.said) >= 2)
+    robot.detect_fall()
+    time.sleep(0.5)
+    assert robot.rt.said == [ASK, talk.FALL_HELP_TEXT]
+
+
 def test_no_reply_asks_once_more_then_shows_status(robot):
     robot.node.dashboard = Dashboard()   # 대화 일시정지 중에도 안부를 묻고 듣는다
     robot.detect_fall()

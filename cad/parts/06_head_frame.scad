@@ -161,10 +161,10 @@ assert(bar_x - bar_t - 1 > arm_r, "팔 앞 끝이 화면 뒤 막대와 겹칩니
 assert(z_top - z_bot <= max_part_len_school, "머리 프레임이 학원 프린터보다 큽니다");
 
 // 조립 상태 (프레임 + 누름 막대)
-module head_frame_assembled() {
-    head_frame();
+module clamp_bars_assembled() {
     for (zr = hole_rows) translate([bar_x, 0, zr]) clamp_bar();
 }
+module head_frame_assembled() { head_frame(); clamp_bars_assembled(); }
 
 if (part == "print") head_frame_print();
 else head_frame_assembled();

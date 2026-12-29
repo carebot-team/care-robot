@@ -12,7 +12,7 @@
 | 구성 | 역할 |
 |---|---|
 | Jetson Orin Nano 8GB (JetPack 7.2.1, Ubuntu 24.04) | 중심 기기. 인식, SLAM·Nav2, 감정 엔진, 대화 기억, 서보 제어 |
-| TurtleBot3 Waffle Pi (11/25 Burger에서 변경) | 이동 베이스. 라즈베리파이는 표준 `turtlebot3_bringup`만 실행 |
+| TurtleBot3 Burger (12/29부터 기준. 11/25에 정한 Waffle Pi는 받는 시기가 미정) | 이동 베이스. 라즈베리파이는 표준 `turtlebot3_bringup`만 실행 |
 | 외부 PC | LLM 실행 (11/25 확정, Wi-Fi). STT는 Orin 로컬과 비교 중 |
 | ESP32-S3 화면, Nucleo-F411RE | MCU. 얼굴 표정·머리 터치 / 몸통 터치·기울기 감지. Orin과 USB 시리얼 |
 | STS3215 서보 ×6 | 목 2축, 양팔 각 2축 |

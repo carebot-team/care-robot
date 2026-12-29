@@ -9,6 +9,7 @@ use <parts/20_burger_foot.scad>
 show_tb = false;
 report  = false;
 
+show_burger = true;    // 버거 그리기 (tools/view_parts.scad는 끔)
 show_feet = true;      // 20 보조 받침 그리기 (안 3, 4)
 low = false;           // true면 라즈베리파이 층을 뺀 낮은 버거로 그림 (안 2, 4)
 
@@ -59,4 +60,4 @@ module burger(drop = 0) {
     color("orange") translate([bg_cx, 0, top]) cylinder(d = bg_lidar_d, h = bg_lidar_h);
     if (show_feet) translate([bg_cx, 0, 0]) for (a = [0, 180]) rotate(a) color("firebrick") burger_foot();
 }
-translate([layer_cx - bg_cx, 0, tb_top_z - (bg_top_z - (low ? bg_drop : 0))]) burger(low ? bg_drop : 0);
+if (show_burger) translate([layer_cx - bg_cx, 0, tb_top_z - (bg_top_z - (low ? bg_drop : 0))]) burger(low ? bg_drop : 0);

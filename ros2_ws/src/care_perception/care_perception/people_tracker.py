@@ -33,10 +33,11 @@ from std_msgs.msg import String
 from care_interfaces.msg import InteractionState, Person, PersonArray
 from care_interfaces.action import RegisterFace
 from care_perception.people_utils import (
-    FER_EVERY_SEC, JUDGE_PROMPT, JUDGMENT_KEEP, REGISTER_GAP_SEC, SCENE_ACTIONS,
-    CoverEnd, FaceBaseline, FaceDisplay, IdentityVote, check_registration,
+    ASKS, FER_EVERY_SEC, JUDGMENT_KEEP, REGISTER_GAP_SEC, SCENE_ACTIONS, SCENE_KEEP,
+    CoverEnd, FaceBaseline, FaceDisplay, IdentityVote, ask_prompt, check_registration,
     check_cover, clip_valence, confirm_cover, deproject, face_center_depth, face_is_in_frame, final_emotion_action,
-    JudgeRequest, id_confidence, judgments_for, parse_judge, person_without_face, stable_state,
+    JudgeRequest, OutfitMemory, gemma_context, id_confidence, is_settled, judgments_for, parse_judge,
+    person_without_face, scene_event, stable_state,
 )
 from care_perception.realsense_fall import read_image
 
@@ -110,6 +111,11 @@ class PeopleTracker(Node):
         self.vlm_future = None
         self.latest = None             # (header, people[dict], jpeg, 분석 끝난 시각, 프레임 받은 시각)
         self.judgments = deque(maxlen=JUDGMENT_KEEP)
+        self.scenes = deque(maxlen=SCENE_KEEP)     # 최근 장면 값
+        self.scene_for = None          # 그 장면 값이 누구 것인지
+        self.outfits, self.outfit_match = OutfitMemory(), 0.0
+        self.asked = {}                # 덧붙인 질문별 (다시 물을 시각, 물었을 때의 사람 수와 동작)
+        self.ask_failed = False        # 덧붙인 질문의 답을 못 읽음 → 다음에는 동작만 묻는다
         self.cover_end = CoverEnd()
         self.present_at = float("-inf")   # 사람이 있다고 마지막으로 확인한 시각 (얼굴 또는 Gemma 다수결)
         self.baseline = FaceBaseline()
@@ -125,6 +131,7 @@ class PeopleTracker(Node):
         self.publisher = self.create_publisher(PersonArray, "/perception/people", 10)
         self.face_display = self.create_publisher(String, "/perception/face_display", 1)
         self.scene_context = self.create_publisher(String, "/perception/scene_context", 1)
+        self.gemma_context = self.create_publisher(String, "/perception/gemma_context", 1)   # 새 장면 값이 올 때마다 한 번
         self.create_subscription(
             CameraInfo, self.get_parameter("info_topic").value, self.on_info, qos_profile_sensor_data
         )
@@ -317,25 +324,47 @@ class PeopleTracker(Node):
                 and now - self.talk_state_at < float(self.get_parameter("vlm_pause_max_s").value))
 
     # ---------- 동작 판단 (Gemma, 작업 스레드) ----------
-    def judge(self, jpeg, request):
+    def judge(self, jpeg, request, ask=None):
         content = [
             {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + base64.b64encode(jpeg).decode()}},
-            {"type": "text", "text": JUDGE_PROMPT},
+            {"type": "text", "text": ask_prompt(ask)},
         ]
-        body = {"messages": [{"role": "user", "content": content}], "max_tokens": 120,
+        body = {"messages": [{"role": "user", "content": content}], "max_tokens": ASKS[ask][1] if ask else 60,
                 "temperature": 0.2, "response_format": {"type": "json_object"},
                 "chat_template_kwargs": {"enable_thinking": False}}   # Gemma 생각 단계 끔 (JSON만 바로)
         started = time.monotonic()
         reply = request.post(self.get_parameter("vlm_url").value, body,
                              float(self.get_parameter("vlm_timeout_s").value))
         request.took = time.monotonic() - started
-        return parse_judge(reply["choices"][0]["message"]["content"])
+        return parse_judge(reply["choices"][0]["message"]["content"], ask)
 
     def current_stable(self, judgments):
         """지금 보낼 사람의 Gemma 판단 다수결. 꺼져 있거나 남은 판단이 부족하면 None (판단 불가)."""
         if not self.get_parameter("use_vlm").value:
             return None
         return confirm_cover(stable_state(judgments), judgments)
+
+    def recent_judgments(self, person_id, now):
+        """그 사람의 판단 중 다수결에 쓸 것 (오래된 것 → 최근 것)."""
+        return judgments_for(self.cover_end.keep(self.judgments), person_id, now,
+                             float(self.get_parameter("vlm_max_age_s").value))
+
+    def is_settled(self, person_id, now):
+        judgments = self.recent_judgments(person_id, now)
+        return is_settled(self.current_stable(judgments), judgments)
+
+    def next_ask(self, person_id, now):
+        """이번 사진에 덧붙일 질문. 동작을 확인하는 중에는 짧은 질문만 보내 확정을 늦추지 않는다(None)."""
+        if self.ask_failed or not self.is_settled(person_id, now):
+            return None
+        last = self.recent_judgments(person_id, now)[-1]
+        seen = (last["person"], last["action"])
+        for ask in ("event", "scene"):         # 동작이 바뀌었으면 간격과 상관없이 바로 묻는다
+            if self.asked.get(ask, (0.0, None))[1] != seen:
+                return ask
+        due = {ask: at for ask, (at, _) in {"outfit": (0.0, None), **self.asked}.items()
+               if at <= now and (ask != "outfit" or person_id != Person.UNKNOWN_ID)}
+        return min(due, key=due.get, default=None)
 
     # ---------- 5Hz 주기 ----------
     def tick(self):
@@ -352,15 +381,23 @@ class PeopleTracker(Node):
                 and self.latest is not None and now >= self.next_vlm_at and not self.talk_busy(now)
                 # 카메라가 멈췄을 때 같은 사진을 계속 보내면 사진 한 장이 다수결 여러 표가 된다
                 and now - self.latest[3] <= float(self.get_parameter("max_age_s").value)):
-            request = JudgeRequest()
-            self.vlm_future = self.vlm_pool.submit(self.judge, self.latest[2], request)
-            self.vlm_future.request = request
-            self.vlm_future.captured_at = self.latest[4]
             people = self.latest[1]
+            person_id = people[0]["person_id"] if len(people) == 1 else Person.UNKNOWN_ID if not people else None
+            if person_id != self.scene_for:        # 다른 사람의 장면 값과 섞지 않는다
+                self.scenes.clear()
+                self.asked.clear()
+                self.scene_for, self.outfit_match = person_id, 0.0
+            ask = self.next_ask(person_id, now)
+            if ask:                                # 답을 못 읽어도 같은 질문만 되풀이하지 않게 물은 때에 적어 둔다
+                last = self.recent_judgments(person_id, now)[-1]
+                self.asked[ask] = (now + ASKS[ask][2], (last["person"], last["action"]))
+            request = JudgeRequest()
+            self.vlm_future = self.vlm_pool.submit(self.judge, self.latest[2], request, ask)
+            self.vlm_future.request = request
+            self.vlm_future.ask = ask
+            self.vlm_future.captured_at = self.latest[4]
             self.vlm_future.face_visible = bool(people)
-            self.vlm_future.scene_person_id = (
-                people[0]["person_id"] if len(people) == 1 else Person.UNKNOWN_ID if not people else None
-            )
+            self.vlm_future.scene_person_id = person_id
         self.publish(now)
 
     def collect_face(self, now):
@@ -388,29 +425,48 @@ class PeopleTracker(Node):
         if self.vlm_future is None or not self.vlm_future.done():
             return
         future, self.vlm_future = self.vlm_future, None
+        self.ask_failed = bool(future.ask)
         self.next_vlm_at = now + float(self.get_parameter("vlm_gap_s").value)
         try:
             result = future.result()
         except Exception as error:  # Gemma 꺼짐·터널 끊김·시간 초과: action만 other로, 나머지는 계속
             if future.request.aborted:   # 대화 때문에 일부러 끊은 판단: 경고·5초 쉬기 없이 다음 판단으로
+                self.asked.pop(future.ask, None)
+                self.ask_failed = False
                 return
             if now - self.last_vlm_error >= 30:
                 self.get_logger().warning(f"Gemma 장면 판단 실패 · action=other로 보냄 · {error}")
                 self.last_vlm_error = now
             self.next_vlm_at = now + 5.0
             return
-        self.vlm_times.append(future.request.took)
+        self.vlm_times.append((future.ask, future.request.took))
         if len(self.vlm_times) >= 10:
             times, self.vlm_times = self.vlm_times, []
-            self.get_logger().info(
-                f"Gemma 장면 판단 시간 · 최근 {len(times)}번 평균 {sum(times) / len(times):.1f}초, 최대 {max(times):.1f}초")
+            text = " · ".join(
+                f"{name} {len(took)}번 평균 {sum(took) / len(took):.1f}초, 최대 {max(took):.1f}초"
+                for name, took in (("동작만", [t for ask, t in times if not ask]),
+                                   ("덧붙인 질문", [t for ask, t in times if ask])) if took)
+            self.get_logger().info(f"Gemma 장면 판단 시간 · {text}")
         if result is not None:
+            self.ask_failed = False
             result = check_cover(result, future.face_visible)
             result["scene_person_id"] = future.scene_person_id
             result["captured_at"] = future.captured_at
             self.judgments.append(result)
-            if result["action"] == "cover_face":   # 확인에 필요한 다음 판단을 쉬지 않고 바로 보낸다
+            if not self.is_settled(future.scene_person_id, now):   # 확인에 필요한 다음 판단을 쉬지 않고 바로 보낸다
                 self.next_vlm_at = now
+            if future.ask and future.scene_person_id == self.scene_for:
+                self.asked[future.ask] = (now + ASKS[future.ask][2], (result["person"], result["action"]))
+                if future.ask == "outfit":
+                    self.outfit_match = self.outfits.match(self.scene_for, result["outfit"])
+                elif future.ask == "scene":
+                    self.publish_gemma_context(result["scene"])
+
+    def publish_gemma_context(self, scene):
+        """장면 값은 새로 판단했을 때만 한 번 보낸다. 되풀이해 보내면 받는 쪽이 오래된 값을 새것으로 본다."""
+        self.scenes.append(scene)
+        context = gemma_context(self.scenes, self.scene_for, self.outfit_match)
+        self.gemma_context.publish(String(data=json.dumps(context, ensure_ascii=False)))
 
     def publish(self, now):
         if self.latest is None or now - self.latest[3] > float(self.get_parameter("max_age_s").value):
@@ -419,7 +475,7 @@ class PeopleTracker(Node):
         # 판단은 보낼 때 찍힌 사람별로 나눠 쓴다 (얼굴이 없으면 얼굴 없이 찍은 판단만)
         target = people[0]["person_id"] if people else Person.UNKNOWN_ID
         max_age = float(self.get_parameter("vlm_max_age_s").value)
-        judgments = judgments_for(self.cover_end.keep(self.judgments), target, now, max_age)
+        judgments = self.recent_judgments(target, now)
         stable = self.current_stable(judgments)
         emotion, action = final_emotion_action(stable, self.baseline.state)
         if people or (stable is not None and stable["present"]):
@@ -456,7 +512,7 @@ class PeopleTracker(Node):
             if latest_judgment["person"] == 1 and latest_judgment["scene_person_id"] == person_id:
                 # 아직 확정하지 않은 얼굴 가림은 장면 설명으로도 대화에 넘기지 않는다
                 unconfirmed = latest_judgment["action"] == "cover_face" and action != "cover_face"
-                scene = {"person_id": person_id, "event": "" if unconfirmed else latest_judgment["event"]}
+                scene = {"person_id": person_id, "event": "" if unconfirmed else scene_event(judgments)}
                 if action in SCENE_ACTIONS and latest_judgment["action"] == action:
                     scene["action"] = action
         self.scene_context.publish(String(data=json.dumps(scene, ensure_ascii=False)))

@@ -1,5 +1,6 @@
 """Feed synchronized D435 frames to the existing TensorRT estimator."""
 
+import json
 import math
 from pathlib import Path
 import site
@@ -12,6 +13,7 @@ import rclpy
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from sensor_msgs.msg import CameraInfo, Image
+from std_msgs.msg import String
 
 from care_interfaces.msg import FallEvent, InteractionState, Person, RobotAction
 from care_perception.lying_check import LyingCheck, ask_gemma
@@ -81,6 +83,8 @@ class RealSenseFall(Node):
                 lambda m: self.lying.talking(m.state == InteractionState.THINKING, time.monotonic()),
                 QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self.publisher = self.create_publisher(FallEvent, "/perception/fall", 10)
+        self.posture = self.create_publisher(String, "/perception/posture", 1)
+        self.next_posture_at = 0.0
         self.create_subscription(RobotAction, "/emotion/action", self.on_action, 10)
         self.create_subscription(
             CameraInfo, self.get_parameter("info_topic").value, self.on_info, qos_profile_sensor_data
@@ -143,8 +147,17 @@ class RealSenseFall(Node):
                 self.last_warning = now
             return
         self.handle_status(color.header, status)
+        self.publish_posture(status)
         if self.lying is not None:
             self.check_lying(color.header, status, image)
+
+    def publish_posture(self, status):
+        """상체 기울기(0도 똑바로, 90도 누움)를 5Hz로 보낸다. 한 명일 때만 누구 것인지 알 수 있다."""
+        now = time.monotonic()
+        if now < self.next_posture_at or status["people"] != 1 or status["torso_angle"] is None:
+            return
+        self.next_posture_at = now + 0.2
+        self.posture.publish(String(data=json.dumps({"torso_angle_deg": round(status["torso_angle"], 1)})))
 
     def check_lying(self, header, status, image):
         now = time.monotonic()

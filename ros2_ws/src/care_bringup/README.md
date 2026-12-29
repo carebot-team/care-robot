@@ -119,6 +119,8 @@ ros2 topic echo /navigation/result
 - 장면 판단 요청은 이 노드만 보냅니다(대화 요청은 `conversation` 노드가 같은 Gemma 서버로 보냅니다). `AI/orin/robot-start.sh`로 켜는 독립 앱(`voice_vision_chat_whisper.py` → `robot_runtime.py`)도 카메라를 직접 열기 때문에 동시에 켜지 않습니다.
 - Gemma 서버는 요청을 하나씩 처리합니다(`-np 1`). 대화 노드가 대답을 만드는 동안(`/interaction/state`가 `thinking`) 새 장면 판단을 보내지 않고, 이미 보낸 판단은 연결을 끊어 서버가 멈추게 해서 대화가 뒤로 밀리지 않게 합니다. `thinking`이 20초(`vlm_pause_max_s`)를 넘으면 다시 판단하고, `vlm_pause_on_talk:=false`로 끌 수 있습니다.
 - 끄려면 `people:=false`, Gemma 없이 시험하려면 `use_vlm:=false`를 지정합니다. 다른 서버 주소는 `vlm_url:=`로 지정하며, 대시보드의 Gemma 상태도 이 주소로 확인합니다.
+- 평소에는 동작만 짧게 묻고, 동작이 확정된 뒤에만 장면 설명, 장면 값(방, 자세, 분위기, 태도, 위험물), 옷차림 중 하나를 덧붙여 묻습니다. 새 동작이 보이면 쉬지 않고 바로 다시 물어 확인합니다. 확정에 필요한 횟수는 그대로입니다.
+- 장면 값은 `/perception/gemma_context`로 정책 노드에 보냅니다. 숫자는 최근 3번의 가운데 값이고, 쓰러짐 의심은 두 번 이어서 그렇게 봤을 때만 보냅니다. 옷차림은 일치 정도(0~1)만 보냅니다.
 - 장면 판단 10번마다 걸린 시간의 평균과 최대를 `people_tracker` 로그(`Gemma 장면 판단 시간`)에 남깁니다.
 
 ```bash

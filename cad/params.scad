@@ -115,7 +115,7 @@ tb_lidar_top = 141;   // 라이다 윗면 높이 = 와플 파이 전체 높이 [
 tb_lidar_scan_z = 132; // 레이저 높이 [확정]
 tb_mass      = 1800;  // 와플 파이 무게 g [확정]
 
-// 터틀봇3 버거 (12/29 사용자 결정: 1차 외주는 버거 기준). 좌표는 버거 base_link
+// 터틀봇3 버거 (12/29 사용자 결정: 외주는 버거 기준). 좌표는 버거 base_link
 bg_cx       = -32;    // 판·라이다 가운데 x [공식 모델]
 bg_plates   = [10, 47.5, 95, 142.5];    // 판 4장 아랫면 높이 [공식 모델]
 bg_top_z    = 151.5;  // 맨 윗판 윗면 [공식 모델: URDF 바닥 10 + 메시 141.5]
@@ -178,7 +178,7 @@ xvf_case_d  = 108.0;   // XVF3800 케이스 바깥 지름 (위·아래 같음) [
 xvf_case_h  = 17.0;    // 케이스 높이: 아랫판 바닥(고무발 뺌) → 위 케이스 윗면 [Seeed STEP 1-down/1-up]
 xvf_size    = [xvf_case_d, xvf_case_d, xvf_case_h];   // 조립 상자
 xvf_jst     = [-43.65, 13.7];  // 스피커 JST(PH 2핀, 보드 아랫면에 세움) 위치 [STEP x, z] (케이스 가운데 기준) [Seeed 보드 STEP]
-xvf_mount_h = 6;       // 18b 스페이서 높이: 케이스 바닥 → 4층 윗면 (JST 선이 바닥 구멍에서 옆으로 꺾여 나감)
+xvf_mount_h = 5.8;     // 산 케이스 바닥 → 4층 윗면: M3 너트 2(4.8) + 와셔 2(1.0) (JST 선이 바닥 구멍에서 옆으로 꺾여 나감)
 // 보드 구멍 4개 66 x 66 정사각, USB-C·3.5mm 잭은 가장자리 한 곳에 모여 있음 [도면]. 마이크 구멍은 로고가 있는 면 [위키]
 screen_size = [106.1, 67.9, 12.5]; // ESP32-S3-Touch-LCD-4.3 유리 외곽 x 높이 x 유리 앞면에서 뒷면 고정 기둥 끝까지 [공식 STEP] (왼쪽 끝 세로 커넥터만 16.9까지 나옴)
 screen_pcb_back = 8.5;            // 유리 앞면에서 PCB 뒷면까지 [공식 STEP]
@@ -203,11 +203,6 @@ sh_pitch_y   = 1.5 + 2 + sh_slot_len + 3.5 + 3 + 0.3 + sts_t / 2;
 // 2축 서보 안쪽 면 |y|: 판 귀 바깥(layer_out/2) + 1 + 05b 벽 3 + 여유. 이보다 안쪽이면 어깨가 앞뒤로 돌 때 3·4층 판에 닿음
 sh_lift_y_in = layer_out / 2 + 1 + 3 + 0.3;
 sh_lift_dz   = -20;    // 1축 축 → 2축 축 높이 차 (2축 축이 아래, 팔이 그 아래로 매달림)
-
-// 14 MPR121 받침을 08a 발 가로대에 다는 자리 (12/29). 08a를 1차로 출력하고 14는 나중에 붙이므로 두 부품이 같은 값을 쓴다
-mpr_pad_x  = -19;      // 2층 앞 끝(판 몸체) 기준 나사 x. 가로대 뒤 끝(-24)에서 5
-mpr_pad_ys = [-10, 10];
-mpr_pad    = [10, 12, 5.4]; // 자리 크기 [앞뒤, 14가 덮는 좌우, 높이]. 너트는 밑면에서 넣고 2층 판이 막아 줌
 
 // ---------- 목 (04) ----------
 neck_lift    = 21;     // 끄덕임 서보를 04 바닥에서 띄우는 높이. 0이면 고개를 오른쪽 45°로만 돌려도 앞판 아래가 좌우 서보 몸체에 닿음 (tools/check_head_sweep.py)
@@ -238,7 +233,7 @@ m_mt65 = 335;  m_lb012 = 106;  m_orin = 250;  m_hub = 110;  m_adapter = 15;  // 
 m_nucleo = 45; m_mpr121 = 5;   m_speaker = 60; m_xvf = 120;  m_screen = 70;  // 스피커·XVF·화면 [가정]
 m_d435 = 72;   m_sts = 55;     m_wires = 150;  m_power_misc = 40;           // 서보 55g [확정], 배선 [가정]
 m_head_frame = 80; m_neck_bracket = 40; m_shoulder_bracket = 40; m_arm = 30; // 출력 부품 [가정]
-m_orin_spacer = 30; m_shoulder_cradle = 20; m_spk_bracket = 20; m_mic_spacer = 4; m_hub_holder = 25; m_front_cover = 95; m_cover_anchor = 3; m_body_sheet = 85; m_sheet_clip = 4; m_head_sheet = 25; m_head_shell = 49; m_ear = 9; m_face = 8; m_battery_clip = 6; m_board_stand = 6; m_adapter_mount = 12; m_power_holder = 8; m_nucleo_tray = 15;   // 시트: PP 1mm 0.9g/cm3 x 485x153 - 구멍 [가정]
+m_orin_spacer = 30; m_shoulder_cradle = 20; m_hub_holder = 25; m_front_cover = 71; m_cover_anchor = 3; m_body_sheet = 85; m_head_sheet = 25; m_head_shell = 49; m_ear = 9; m_face = 8; m_adapter_mount = 12; m_nucleo_tray = 15;   // 시트: PP 1mm 0.9g/cm3 x 485x153 - 구멍 [가정]
 
 // 판정 기준 (계획 페이지)
 tip_min_deg       = 15;   // 넘어가는 각도 최소

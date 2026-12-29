@@ -4,8 +4,9 @@
 //   포트는 두 긴 변에 있다 (한쪽 = DC 잭·업스트림 USB·7~36V 나사 단자·PWR LED, 반대쪽 = USB1~4).
 //   그래서 긴 변을 위아래로 두면 아래 포트가 와플 파이 윗판(35mm 밑)에 막힌다 → 허브를 세로로 세워(길이 = z) 포트가 좌우(±y)로 나가게.
 //   다운스트림 USB1~4는 왼쪽(+y), 업스트림·전원은 오른쪽(−y) [정함, 반대로 달아도 됨].
-// 허브 고정: 붙이는 면을 판 뒷면에 대고, 귀 긴 홈 4곳에 M3x10 (머리는 귀 쪽), 너트는 판 앞면 기둥의 너트 칸.
-//   위 기둥은 2층 판 귀보다 위, 아래 기둥은 1층 판 아래. 귀 홈이 y로 10mm 길어 위치 오차를 받는다.
+// 허브 고정 (12/29 고침): 귀 긴 홈에 케이블 타이를 꿰어 묶는다. 위아래 한 줄씩 2개.
+//   귀 홈의 정확한 자리는 허브가 와야 알 수 있어서 판 쪽 타이 구멍을 넉넉하게 뚫었다 (홈 자리가 위아래 ±4, 좌우 ±3 달라도 묶임). 그래서 허브를 기다리지 않고 같이 주문한다.
+//   허브 무게는 아래 턱이 받친다. 위 구멍은 2층 판 귀보다 위, 아래 구멍은 1층 판 아래.
 // 판 고정 (12/28 고침): 날개를 1층 뒤 끝 판 귀(|y| 12, 24) 아랫면에 대고 아래에서 M3 (귀 기존 구멍, 판에는 구멍 안 뚫음).
 //   귀 구멍이 판 끝 선 위에 있어 날개가 판 안쪽까지 들어와야 하는데, 윗면은 배터리가 바로 붙어 있어 아랫면으로 옮김.
 //   귀는 두께가 판의 절반(4.5)이고 위쪽·아래쪽이 번갈아 있다. 위쪽 귀(왼쪽 24, 오른쪽 12)는 날개의 기둥으로 받치고 M3x14 + 너트(귀 윗면 너트 홈), 아래쪽 귀는 M3x12 + 너트.
@@ -21,8 +22,10 @@ hub_l = hub_size[0];  hub_w = hub_size[1];  hub_d = hub_size[2];
 ear_l = hub_ear[0];   ear_t = hub_ear[1];  ear_w = hub_ear[2];
 plate_t  = 3;        // 세운 판 두께
 flange_t = 4;        // 날개 두께
-boss_d   = 9;  boss_l = 4;   // 너트 기둥 (판 앞면 → 앞으로). 볼트 = 귀 2.1 + 판 3 + 기둥 4 → M3x10
-gus_ys = [0, 18];  gus_h = 10;   // 날개 보강 |y| (볼트 머리 12·24 사이)
+boss_d   = 9;        // 타이 구멍 높이 (자리 오차용)
+tie_y = [8.3, 16.3];  // 타이 구멍 |y| (귀 홈 가운데 12.3 ± 4)
+lip_t = 3;  lip_d = 8;   // 허브 아래 끝을 받치는 턱
+gus_ys = [20];  gus_h = 10;   // 날개 보강 |y| (볼트 머리 12·24 사이)
 
 x_p1 = -(plate_tab_out + 0.5);    // 판 앞면: 판 귀 끝보다 0.5 뒤
 x_p0 = x_p1 - plate_t;
@@ -33,8 +36,7 @@ z_ls = -layer_t - flange_t - boss_d / 2 - 1.05;      // 아래 귀 홈 가운데
 z_h0 = z_ls - hub_slot[1];                           // 허브 아래 끝 (귀 끝)
 z_h1 = z_h0 + ear_l;                                 // 허브 위 끝
 z_us = z_h1 - hub_slot[1];                           // 위 귀 홈 가운데 (2층 판 귀 위)
-hole_y = hub_slot[2] / 2;
-z_bot = z_h0 - 2;  z_top = z_h1 + 2;                 // 판 위아래 끝
+z_bot = z_h0 - 0.5 - lip_t;  z_top = z_h1 + 2;                 // 판 위아래 끝
 pw   = ear_w / 2 + 2;             // 판 |y| (귀 폭 기준. 몸체보다 0.5만 나와 포트를 막지 않음)
 fl_y = max(plate_tab_ys) + 6;     // 날개 |y|
 fl_x1 = 5;                        // 날개 앞 끝 (판 아랫면 안쪽으로)
@@ -55,19 +57,16 @@ module hub_holder() {
             translate([x_p0, -fl_y, -layer_t - flange_t]) cube([fl_x1 - x_p0, 2 * fl_y, flange_t]);
             for (y = plate_tab_ys, s = [-1, 1]) if (tab_up_rear(s * y)) translate([0, s * y, -layer_t - 0.01]) cylinder(d = 8, h = plate_tab_t + 0.01, $fn = 32);
             // 날개 보강 (판 앞면 → 날개 아래)
-            for (y = gus_ys, s = [-1, 1]) if (y > 0 || s > 0)
+            for (y = gus_ys, s = [-1, 1])
                 translate([0, s * y + 1.5, -layer_t - flange_t]) rotate([90, 0, 0]) linear_extrude(3)
                     polygon([[x_p1 - 0.01, 0], [fl_x1 - 1, 0], [x_p1 - 0.01, -gus_h]]);
-            // 너트 기둥 4개 (판 앞면)
-            for (z = [z_ls, z_us], s = [-1, 1]) translate([x_p1 - 0.01, s * hole_y, z]) rotate([0, 90, 0]) cylinder(d = boss_d, h = boss_l + 0.01, $fn = 32);
+            // 허브 아래 끝 받침 턱 (뒤로)
+            translate([x_p0 - lip_d, -pw, z_bot]) cube([lip_d + 0.01, 2 * pw, lip_t]);
         }
         // 날개 M3 (판 귀 구멍). 출력 때 가로 → 눈물방울
         for (y = plate_tab_ys, s = [-1, 1]) translate([-plate_tab_hole_x, s * y, -layer_t]) hull() for (dx = [-1, 1] * plate_tab_slot / 2) translate([dx, 0, 0]) teardrop_hole(m3_hole, 2 * (flange_t + plate_tab_t) + 1);
-        // 허브 귀 M3 (x 관통) + 너트 칸 (기둥 앞면에서). 출력 때 가로 → 눈물방울 지붕이 위(−y)
-        for (z = [z_ls, z_us], s = [-1, 1]) translate([0, s * hole_y, z]) {
-            translate([(x_p0 + x_p1 + boss_l) / 2, 0, 0]) rotate([0, 90, 0]) mirror([0, 1, 0]) teardrop_hole(m3_hole, plate_t + boss_l + 2);
-            translate([x_p1 + boss_l - m3_nut_h - 0.4, 0, 0]) rotate([0, 90, 0]) rotate([0, 0, 90]) cylinder(d = (m3_nut_af + c) / cos(30), h = 5, $fn = 6);
-        }
+        // 케이블 타이 구멍 (x 관통, 위아래 한 쌍씩)
+        for (z = [z_ls, z_us], s = [-1, 1]) translate([x_p0 - 1, s > 0 ? tie_y[0] : -tie_y[1], z - boss_d / 2]) cube([plate_t + 2, tie_y[1] - tie_y[0], boss_d]);
         // 무게 줄이기 창 (허브 몸체 뒤)
         for (zr = win) translate([x_p0 - 1, -win_y, zr[0]]) cube([plate_t + 2, 2 * win_y, zr[1] - zr[0]]);
     }
@@ -79,8 +78,8 @@ module hub_holder_print() {
 }
 
 assert(x_p1 < -plate_tab_out, "09 판이 판 귀에 닿습니다");
-assert(z_us - boss_d / 2 > l2_tab_top + 0.5, "09 위 너트 기둥이 2층 판 귀에 닿습니다");
-assert(z_ls + boss_d / 2 < -layer_t - flange_t - 1, "09 아래 너트 기둥이 1층 판에 닿습니다");
+assert(z_us - boss_d / 2 > l2_tab_top + 0.5, "09 위 타이 구멍이 2층 판 귀에 닿습니다");
+assert(z_ls + boss_d / 2 < -layer_t - flange_t - 1, "09 아래 타이 구멍이 1층 판에 닿습니다");
 assert(z_h0 > -(layer_gaps[0] + layer_t) + 15, "09 허브가 와플 파이 윗판에 너무 가깝습니다");
 for (zr = win) assert(zr[1] - zr[0] > 8, "09 무게 줄이기 창이 너무 작습니다");
 
@@ -92,4 +91,4 @@ if (show_dummy && part != "print") {
     color("lightsteelblue", 0.6) translate([0, -layer_out / 2, -layer_t]) cube([30, layer_out, layer_t]);
     color("lightsteelblue", 0.6) translate([0, -layer_out / 2, layer_gaps[1]]) cube([30, layer_out, layer_t]);
 }
-echo(str("09 USB 허브 거치대: ", max(fl_x1, x_p1 + boss_l) - x_p0, " x ", 2 * fl_y, " x ", z_top - z_bot, "mm, 판 귀에 M3x14 2개 + M3x12 2개 + 너트 4개, 허브 귀에 M3x10 + 너트 4개. 허브 아래 끝 1층 윗면 ", z_h0, "mm"));
+echo(str("09 USB 허브 거치대: ", fl_x1 - x_p0 + lip_d, " x ", 2 * fl_y, " x ", z_top - z_bot, "mm, 판 귀에 M3x14 2개 + M3x12 2개 + 너트 4개, 허브 귀에 케이블 타이 2개. 허브 아래 끝 1층 윗면 ", z_h0, "mm"));

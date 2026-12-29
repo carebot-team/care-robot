@@ -5,7 +5,7 @@ use <../parts/04_neck_tilt_bracket.scad>
 use <../parts/06_head_frame.scad>
 use <../parts/12_head_sheet.scad>
 use <../parts/19_head_shell.scad>
-use <../parts/18_mic_case.scad>
+use <../lib/fixing.scad>
 use <../parts/10_front_cover.scad>
 // check_head_sweep.py가 부품별 STL을 뽑을 때 쓰는 파일 (출력 안 함). 원점 = 끄덕임 축, x 앞
 g = "";

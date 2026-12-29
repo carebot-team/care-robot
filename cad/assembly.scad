@@ -12,25 +12,20 @@ use <parts/04_neck_tilt_bracket.scad>
 use <parts/05_shoulder.scad>
 use <parts/06_head_frame.scad>
 use <parts/07_arm.scad>
-use <parts/08_mic_speaker.scad>
+use <lib/fixing.scad>
 use <parts/09_hub_holder.scad>
 use <parts/10_front_cover.scad>
 use <parts/11_body_sheet.scad>
 use <parts/12_head_sheet.scad>
 use <parts/19_head_shell.scad>
-use <parts/13_battery_clip.scad>
-use <parts/14_board_stand.scad>
 use <parts/15_nucleo_tray.scad>
 use <parts/16_adapter_mount.scad>
-use <parts/17_power_holder.scad>
-use <parts/18_mic_case.scad>
 
 show_items = true;   // 장비 상자
 show_tb    = true;   // 와플 파이
 show_parts = true;
 report     = true;   // 계산 결과를 콘솔에 냄 (burger_example.scad는 끄고 따로 냄)
 show_sheet = true;   // 11 몸통 시트 (끄면 속이 보임)   // 다 그린 출력 부품은 상자 대신 실제 모양 (목, 머리 프레임)
-show_vendor = false;  // XVF3800 케이스를 Seeed 원본 모양으로 (cad/vendor/ 필요: python cad/tools/fetch_xvf_case.py). 끄면 원통
 nod = 0;             // 고개 숙임 각도 (그림만. 아래로 +). 계산은 아래 "끄덕임 범위"
 pitch = 0;           // 어깨 1축 각도 (그림만. 팔을 앞으로 +)
 abd = 0;             // 어깨 2축 각도 (그림만. 팔을 바깥으로 벌림 +)
@@ -65,10 +60,10 @@ function BX(name, pb, m, col, layer = 0, group = "", shell = false) = [name, pb[
 // 03 받침은 서보 길이 방향을 좌우(y)로 돌려 놓는다. 04 브래킷은 끄덕임 서보를 앞뒤(x)로 눕힘
 pan_box    = neck_pan_box();                         // 03 받침 (부품 좌표)
 neck_x     = xf - pan_box[1][1] / 2;                 // 좌우 축 x: 받침 앞면 = 층 앞 끝
-mic_r      = mic_case_r();                           // XVF3800 케이스 반지름 (18 아랫판)
+mic_r      = mic_case_r();                           // XVF3800 케이스 반지름
 mic_cx     = neck_x - pan_box[1][1] / 2 - gap - mic_r;  // 마이크는 목 받침 바로 뒤 (판 뒤로 조금 나옴)
 mic_x0     = mic_cx - xvf_size[0] / 2;
-// 스피커: 2층 앞 끝 바깥에 앞을 보게 세움 (08a). 몸체 높이 49.6이 층 틈 45에 안 들어감
+// 스피커: 2층 앞 끝 바깥에 앞을 보게 세움 (10 커버 안쪽에 나사). 몸체 높이 49.6이 층 틈 45에 안 들어감
 spk_front  = xf + spk_front_from_edge();
 osp        = orin_spacer_size();                 // 01 스페이서 [긴 쪽(로봇 y), 짧은 쪽(로봇 x), 바닥 두께]
 hub_o      = [xb, 0, layer_top(1)];               // 09 좌표 원점: 1층 뒤 끝 · 1층 윗면
@@ -98,31 +93,25 @@ items = concat(plates, supports, [
     B("보조배터리 MT-65", [xb + gap + mt65_size[0] / 2, 0], layer_top(1), mt65_size, m_mt65, "royalblue", 1),
     B("서보 배터리 LB-012", [xb + 2 * gap + mt65_size[0] + lb012_size[1] / 2, 0], layer_top(1),
       [lb012_size[1], lb012_size[0], lb012_size[2]], m_lb012, "purple", 1),
-    // 13 배터리 클립 (판 옆 끝에 C자로 끼움, 벨크로 끈). 상자 3개로 근사
-    for (i = [0, 1], s = [-1, 1], b0 = bclip_boxes(bclip_yin()[i]), b = [bclip_dir()[i] > 0 ? b0 : [[-b0[0][0] - b0[1][0], b0[0][1], b0[0][2]], b0[1]]])
-        BX(str("13 배터리 클립 ", i == 0 ? "MT" : "LB", s > 0 ? " L" : " R"), place(b, [bclip_x(xb)[i], 0, layer_top(1)], s), m_battery_clip / 3, "khaki", 0, "배터리클립"),
-    // 퓨즈·WAGO: 17 홀더 (1층 앞 끝, 앞 판 귀 |y| 12에 M3). 스위치는 11 시트 뒤쪽
+    // 배터리 벨크로 끈 2개 (판을 통째로 감음). 무게는 배선에 포함
+    for (b = strap_boxes()) BX("배터리 끈", [[layer_cx + b[0][0], b[0][1], layer_top(1) + b[0][2]], b[1]], 0, "dimgray", 0, "끈"),
+    // 퓨즈·WAGO: 1층 앞 끝. 판의 기존 구멍을 지나는 케이블 타이로 한꺼번에 묶음. 스위치는 11 시트 뒤쪽
     BX("WAGO 221-413 x2", place(wago_box(), [xf, 0, layer_top(1)], 1), 25, "orange", 1, "전원"),
-    BX("인라인 퓨즈 홀더", place(fuse_box(), [xf, 0, layer_top(1)], 1), m_power_misc - 25, "red", 1, "전원"),
-    BX("17 전원 분기 홀더", place(power_holder_box(), [xf, 0, layer_top(1)], 1), m_power_holder, "khaki", 1, "전원", true),
-    BX("17 홀더 날개", place(power_flange_box(), [xf, 0, layer_top(1)], 1), 0, "khaki", 0, "전원"),
+    BX("인라인 퓨즈 홀더", place(fuse_box(), [xf, 0, layer_top(1)], 1), m_power_misc - 25, "red", 0, "전원"),
     // 허브: 층에 자리가 없어 1층 뒤 끝 바깥에 세워 매닮 (09 거치대, 판 귀 M3)
     BX("USB 허브 HUB-4U", place(hub_box(), hub_o, 1), m_hub, "silver", 0, "허브"),
     BX("09 USB 허브 거치대", place(hub_holder_box(), hub_o, 1), m_hub_holder, "khaki", 0, "허브", true),
     BX("09 거치대 날개", place(hub_flange_box(), hub_o, 1), 0, "khaki", 0, "허브"),
-    // 2층: 오린(뒤), 서보 어댑터·MPR121(세움), 스피커(앞, 앞을 보게 세움)
+    // 2층: 오린(뒤), 스피커(앞, 앞을 보게 세움)
     B("오린 + 스페이서", [xb + gap + osp[1] / 2, 0], layer_top(2), [osp[1], osp[0], osp[2] + orin_h], m_orin + m_orin_spacer, "darkgreen", 2),
     B("오린 팬 위 빈 공간", [xb + gap + osp[1] / 2, 0], layer_top(2) + osp[2] + orin_h, [orin_w, orin_l, orin_fan_clear], 0, [1, 0, 0, 0.15], 2),
-    // MPR121: 14 받침의 홈 기둥에 세워 꽂음 (오린 스페이서와 08a 발 가로대 사이)
-    BX("MPR121 (세움)", place(board_boxes()[0], [xf, 0, layer_top(2)], 1), m_mpr121, "teal", 2),
-    for (b = stand_boxes()) BX("14 MPR121 세움 받침", place(b, [xf, 0, layer_top(2)], 1), m_board_stand / len(stand_boxes()), "khaki", 0, "스피커", true),
+    // MPR121: 10 앞면 커버 안쪽, 스피커 아래에 벨크로
+    BX("MPR121", place(mpr_box(cover_inner_x()), [xf, 0, layer_top(1)], 1), m_mpr121, "teal", 0),
     // 서보 어댑터: 3층 뒤 끝 바깥에 세워 담 (16 거치판, 3층 판 귀 M3). 커넥터 때문에 14에서 옮김 (이슈 #11)
     BX("서보 어댑터", place(adapter_box(), [xb, 0, layer_top(3)], 1), m_adapter, "teal", 0, "어댑터"),
     BX("16 서보 어댑터 거치판", place(adapter_mount_box(), [xb, 0, layer_top(3)], 1), m_adapter_mount, "khaki", 0, "어댑터", true),
     BX("16 거치판 날개", place(adapter_flange_box(), [xb, 0, layer_top(3)], 1), 0, "khaki", 0, "어댑터"),
     B("스피커", [spk_front - speaker_size[2] / 2, 0], spk_cz - speaker_size[1] / 2, [speaker_size[2], speaker_size[0], speaker_size[1]], m_speaker, "black", 0, "스피커"),
-    BX("08a 스피커 받침 앞", place(spk_bracket_boxes()[0], [spk_front, 0, spk_cz], 1), m_spk_bracket * 0.7, "khaki", 0, "스피커", true),
-    for (i = [1 : 3]) BX("08a 스피커 받침 발", place(spk_bracket_boxes()[i], [spk_front, 0, spk_cz], 1), m_spk_bracket * 0.1, "khaki", 2, "스피커", true),
     // 3층: Nucleo(뒤), 어깨 1축 서보 2개(눕힘, 등 맞댐)
     B("Nucleo + MPU-6050", [xb + gap + nucleo_size[1] / 2, 0], layer_top(3) + nucleo_z0(), [nucleo_size[1], nucleo_size[0], nucleo_size[2]], m_nucleo, "white", 3, "nucleo"),
     BX("15 Nucleo 받침", place(nucleo_tray_box(), [xb, 0, layer_top(3)], 1), m_nucleo_tray, "khaki", 3, "nucleo", true),   // 껍데기: 기둥 위 보드와 겹침은 정상
@@ -137,7 +126,6 @@ items = concat(plates, supports, [
     ],
     // 4층(맨 위): 마이크(뒤), 목(앞)
     B("마이크 XVF3800", [mic_cx, 0], layer_top(4) + mic_case_z0(), xvf_size, m_xvf, "dimgray", 0, "마이크"),   // 케이스가 판 뒤로 나옴 (의도)
-    for (p = mic_mount_pts()) B("18b 마이크 스페이서", [mic_cx + p[0], p[1]], layer_top(4), [10, 10, mic_case_z0()], m_mic_spacer / 4, "khaki", 0, "마이크"),
     // 목 (부품 03·04, 그림은 show_parts)
     B("03 목 좌우 받침", [neck_x, pan_box[0][0] + pan_box[1][0] / 2], neck_z0, [pan_box[1][1], pan_box[1][0], pan_box[1][2]], 25, "khaki", 4, "neck", true),   // 껍데기: 안의 서보와 겹침은 정상
     B("목 좌우 서보", [neck_x, -sts_shaft_x], neck_z0 + neck_pan_servo_z(), [sts_w, sts_l, neck_pan_top() - neck_pan_servo_z()], m_sts, "black", 0, "neck"),
@@ -157,9 +145,8 @@ items = concat(plates, supports, [
     for (b = cover_boxes()) BX("10 앞면 커버", [[xf + b[0][0], b[0][1], b[0][2]], b[1]], m_front_cover * b[2], "khaki", 0, "커버", true),
     for (b = cover_boss_boxes()) BX("10 커버 나사 기둥", [[xf + b[0][0], b[0][1], b[0][2]], b[1]], 0, "khaki", 0, "커버"),
     for (b = cover_anchor_boxes()) BX("10b 커버 받침", [[xf + b[0][0], b[0][1], b[0][2]], b[1]], m_cover_anchor, "khaki", 0, "커버"),
-    // 11 몸통 시트 (옆·뒤, 상자 근사: 옆은 어깨 홈 앞·뒤·아래) + 11b 클립 (블록만)
+    // 11 몸통 시트 (옆·뒤, 상자 근사: 옆은 어깨 홈 앞·뒤·아래)
     for (b = sheet_boxes()) BX("11 몸통 시트", b, m_body_sheet / len(sheet_boxes()), [1, 1, 1, 0.3], 0, "시트", true),
-    for (b = clip_boxes()) BX("11b 시트 클립", b, m_sheet_clip, "khaki", 0, "시트"),
     // 배선 (무게만)
     B("배선", [layer_cx, 0], layer_top(1), [1, 1, layer_bot(3) - layer_top(1)], m_wires, "red", 0, "virtual"),
 ]);
@@ -171,22 +158,18 @@ function contains(s, p) = len(s) >= len(p) && len([for (i = [0 : len(s) - len(p)
 // ---------- 그리기 ----------
 if (show_tb) dummy_waffle_pi();
 if (show_items)
-    for (it = items) if (it[5] != "virtual" && it[5] != "tb" && !(show_parts && (it[5] == "neck" || contains(it[5], "어깨") || contains(it[0], "08") || it[0] == "09 USB 허브 거치대" || it[5] == "배터리클립" || it[0] == "14 MPR121 세움 받침" || it[0] == "16 서보 어댑터 거치판" || contains(it[0], "17 ") || it[0] == "15 Nucleo 받침" || it[5] == "커버" || it[5] == "시트" || it[0] == "마이크 XVF3800" || contains(it[0], "18b") || (it[5] == "head" && (contains(it[0], "목") || it[0] == "06 머리 프레임" || it[0] == "12 머리 뒤 시트" || contains(it[0], "19") || it[0] == "화면" || it[0] == "D435")))))
+    for (it = items) if (it[5] != "virtual" && it[5] != "tb" && !(show_parts && (it[5] == "neck" || contains(it[5], "어깨") || it[0] == "09 USB 허브 거치대" || it[5] == "끈" || it[0] == "16 서보 어댑터 거치판" || it[0] == "15 Nucleo 받침" || it[5] == "커버" || it[5] == "시트" || it[0] == "마이크 XVF3800" || contains(it[0], "18b") || (it[5] == "head" && (contains(it[0], "목") || it[0] == "06 머리 프레임" || it[0] == "12 머리 뒤 시트" || contains(it[0], "19") || it[0] == "화면" || it[0] == "D435")))))
         color(it[4], it[6] ? 0.25 : undef) translate(it[1]) cube(it[2]);
 if (show_parts) {
     if (show_sheet) color("white", 0.35) sheet_3d();
-    color("khaki") for (cl = clips_list()) clip_placed(cl);
-    translate([0, 0, layer_top(1)]) color("khaki") battery_clips_assembled(xb);
-    translate([xf, 0, layer_top(2)]) color("khaki") board_stand();
+    if (show_sheet) color("silver") sheet_ties();
+    translate([layer_cx, 0, layer_top(1)]) color("dimgray") battery_straps();
+    translate([xf, 0, layer_top(1)]) color("silver") power_tie();
     translate([xb, 0, layer_top(3)]) color("khaki") nucleo_tray();
     translate([xb, 0, layer_top(3)]) color("khaki") adapter_mount();
-    translate([xf, 0, layer_top(1)]) color("khaki") power_holder();
     translate([xf, 0, 0]) { color("khaki", 0.5) front_cover(); color("khaki") cover_anchors_assembled(); }
     translate(hub_o) color("khaki") hub_holder();
-    translate([spk_front, 0, spk_cz]) color("khaki") spk_bracket();
-    translate([mic_cx, 0, layer_top(4)]) {
-        if (show_vendor) mic_case_assembled(); else mic_case_simple();
-    }
+    translate([mic_cx, 0, layer_top(4)]) mic_case_simple();
     for (s = [-1, 1]) mirror([0, s > 0 ? 0 : 1, 0]) {
         translate([shoulder_x, sh_pitch_y, shoulder_z]) {
             color("khaki") shoulder_cradle();
@@ -300,8 +283,8 @@ function fmt(v) = round(v * 10) / 10;
 // 판 고정 볼트가 실제 큰 구멍 자리에 있는지 [이름, 층 가운데 기준 [앞뒤, 좌우]]
 fixings = concat(
     [for (p = orin_spacer_fix()) ["01", p]], [for (p = neck_pan_fix()) ["03", [neck_x - layer_cx + p[0], p[1]]]],
-    [for (p = shoulder_fix()) ["05a", [shoulder_x - layer_cx + p[0], p[1]]]], [["08a", [layer_l / 2 - 9, 36]]],
-    [for (p = stand_fix()) ["14", p]], [for (p = nucleo_tray_fix()) ["15", p]],
+    [for (p = shoulder_fix()) ["05a", [shoulder_x - layer_cx + p[0], p[1]]]], [for (p = power_tie_pts()) ["전원 타이", p]],
+    [for (p = nucleo_tray_fix()) ["15", p]],
     [for (p = mic_mount_pts()) ["18", [mic_cx - layer_cx + p[0], p[1]]]]);
 function hole_off(p) = min([for (h = waffle_big_holes) norm([abs(p[0]) - h[0], abs(p[1]) - h[1]])]);
 bad_fix = [for (f = fixings) if (hole_off(f[1]) > 0.6) str(f[0], " ", f[1], " 가장 가까운 구멍까지 ", hole_off(f[1]))];

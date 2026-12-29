@@ -1,16 +1,15 @@
 #!/usr/bin/env bash
 # 모든 부품을 stl/ 폴더로 내보낸다. 사용: bash cad/export.sh  (Windows는 Git Bash)
-# 주문을 나눌 때 뺄 부품: SKIP="09 14" bash cad/export.sh (1차 주문)
+# 일부 부품을 뺄 때: SKIP="01 15" bash cad/export.sh
 # 위험 부품을 여유 두 벌로 뽑을 때: CLEARS="0.3 0.5" bash cad/export.sh
 set -euo pipefail
 cd "$(dirname "$0")"
 OPENSCAD="${OPENSCAD:-openscad}"
 command -v "$OPENSCAD" >/dev/null 2>&1 || OPENSCAD="/c/Program Files/OpenSCAD/openscad.com"
 mkdir -p stl
-for f in $(ls parts/*.scad test/*.scad | grep -v 12_head_sheet); do   # 12는 2D 전개도라 아래에서 DXF로
+for f in $(ls parts/*.scad test/*.scad | grep -vE '11_body|12_head_sheet|18_mic|21_burger_skirt'); do   # 11·12·18·21은 2D라 아래에서 DXF로
   name="$(basename "$f" .scad)"
   case " ${SKIP:-} " in *" ${name%%_*} "*) echo "== $name 건너뜀 (SKIP)"; continue;; esac
-  if [ "$name" = 18_mic_case ] && [ ! -f vendor/xvf3800_case_down.stl ]; then echo "== 18 건너뜀: python cad/tools/fetch_xvf_case.py 먼저"; continue; fi
   for c in ${CLEARS:-0.3}; do
     suffix=""; [ -n "${CLEARS:-}" ] && suffix="_c${c/./}"
     echo "== $name$suffix"
@@ -22,6 +21,9 @@ done
 "$OPENSCAD" -q -D 'part="sheet"' -o stl/11_body_sheet_flat.svg parts/11_body_sheet.scad
 "$OPENSCAD" -q -D 'part="sheet"' -o stl/21_burger_skirt_flat.dxf parts/21_burger_skirt.scad
 "$OPENSCAD" -q -D 'part="sheet"' -o stl/21_burger_skirt_flat.svg parts/21_burger_skirt.scad
+# 18 산 마이크 케이스에 구멍 뚫을 자리 본 (1:1 = 100%로 인쇄)
+"$OPENSCAD" -q -o stl/18_mic_drill_1to1.svg parts/18_mic_drill.scad
+"$OPENSCAD" -q -o stl/18_mic_drill_1to1.dxf parts/18_mic_drill.scad
 # 머리 겉면은 19 껍데기가 기본 (params의 head_cover). 12 시트를 쓰려면 06도 head_cover="sheet"로 뽑아야 구멍이 맞음
 "$OPENSCAD" -q -D 'head_cover="sheet"' -o stl/12_head_sheet_flat.dxf parts/12_head_sheet.scad
 "$OPENSCAD" -q -D 'head_cover="sheet"' -o stl/12_head_sheet_flat.svg parts/12_head_sheet.scad

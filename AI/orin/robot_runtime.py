@@ -348,6 +348,7 @@ class Listener:
     """listen() → 사람이 한 말(글자). 아무 말 없으면 ''"""
 
     CHUNK_SEC = 0.1                      # mic 모드: 0.1초씩 끊어서 소리 크기를 봄
+    new_tap = tap = None                 # 녹음 중인 소리를 함께 볼 곳 (대화 노드의 sound_watch.py가 넣음)
 
     def __init__(self, mode):
         self.mode = mode
@@ -417,12 +418,15 @@ class Listener:
         n = int(16000 * self.CHUNK_SEC)
         chunks, started, quiet, waited, total = [], False, 0.0, 0.0, 0.0
         pre = deque(maxlen=3)             # 말 시작 직전 0.3초도 같이 넣어 첫 글자 잘림 방지
+        self.tap = self.new_tap() if self.new_tap else None
         while True:
             raw = self.rec.stdout.read(n * 2 * self.channels)
             if len(raw) < n * 2 * self.channels:
                 raise RuntimeError("마이크 녹음이 끊김 (arecord 확인)")
             x = np.frombuffer(raw, dtype=np.int16)[self.channel::self.channels]
             loud = float(np.sqrt(np.mean(x.astype(np.float64) ** 2))) >= self.silence
+            if self.tap:
+                self.tap.chunk(x, loud)
             if not started:
                 pre.append(x)
                 waited += self.CHUNK_SEC

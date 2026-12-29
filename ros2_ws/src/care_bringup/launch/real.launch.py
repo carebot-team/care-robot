@@ -48,6 +48,8 @@ def generate_launch_description():
     talk["vlm_url"] = ParameterValue(LaunchConfiguration("vlm_url"), value_type=str)   # 대시보드가 같은 서버 상태를 표시하게
     talk["dashboard"] = ParameterValue(LaunchConfiguration("dashboard"), value_type=bool)
     talk["wake_word"] = ParameterValue(LaunchConfiguration("wake_word"), value_type=bool)
+    talk["sound_watch"] = ParameterValue(LaunchConfiguration("sound_watch"), value_type=bool)
+    talk["bang_rms"] = ParameterValue(LaunchConfiguration("bang_rms"), value_type=float)
     talk["proactive"] = ParameterValue(LaunchConfiguration("proactive"), value_type=bool)
     return LaunchDescription([
         DeclareLaunchArgument("start_camera", default_value="true"),
@@ -70,6 +72,8 @@ def generate_launch_description():
         DeclareLaunchArgument("dashboard", default_value="true"),
         DeclareLaunchArgument("wake_word", default_value="true"),   # "모비야"라고 불러야 대답
         DeclareLaunchArgument("proactive", default_value="true"),   # 정책 노드가 greet로 말을 걸게 할 때만 false
+        DeclareLaunchArgument("sound_watch", default_value="true"),   # 큰 소리와 말한 방향을 /audio/*로 보냄
+        DeclareLaunchArgument("bang_rms", default_value="8000.0"),
         OpaqueFunction(function=start_camera),
         # 대화 노드를 켜면 "괜찮으세요?"는 대화 노드(은경)가 말하고, 대답은 care_emotion이 판단한다
         IncludeLaunchDescription(
@@ -96,6 +100,9 @@ def generate_launch_description():
         Node(package="care_interaction", executable="conversation",
              output="screen", parameters=[talk], respawn=True, respawn_delay=2.0,
              condition=IfCondition(LaunchConfiguration("conversation"))),
+        Node(package="care_navigation", executable="sound_turn", output="screen",   # "도와줘"나 큰 소리 쪽으로 돌기
+             parameters=[{"enable_motion": ParameterValue(LaunchConfiguration("enable_motion"), value_type=bool)}],
+             condition=IfCondition(LaunchConfiguration("sound_watch"))),
         Node(package="care_perception", executable="realsense_fall",
              output="screen", parameters=[perception]),
         Node(package="care_perception", executable="people_tracker",

@@ -23,6 +23,7 @@ class WakeGate:
         self.open = not enabled      # 이번 듣기에서 호출 없이도 받는지
         self.fall_reply = False
         self.called = False          # 이번 듣기에서 "모비야"만 들었는지
+        self.help = False            # 이번 듣기에서 도움 요청이나 응급 표현을 들었는지
 
     def touch(self):
         """로봇이나 사람의 말이 끝남. 지금부터 TALK_S 동안 대화를 이어 간다."""
@@ -32,10 +33,11 @@ class WakeGate:
         """듣기 시작. 듣는 도중에 시간이 지나도 이미 시작한 말은 받도록 여기서 정한다."""
         self.fall_reply = fall_reply
         self.open = not self.enabled or fall_reply or self.clock() < self.open_until
-        self.called = False
+        self.called = self.help = False
 
     def accept(self, text, urgent=False):
         """받아쓴 말에서 대답할 말만 돌려준다. 부르지 않은 말이면 ''."""
+        self.help = bool(urgent or HELP.search(text))
         if not self.enabled:
             return text
         call = CALL.match(text)

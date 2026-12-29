@@ -5,6 +5,7 @@
 
 import threading
 import time
+import types
 
 import pytest
 
@@ -414,3 +415,14 @@ def test_help_face_is_kept_then_released(robot, other, monkeypatch):
     assert len(other.shown) == count              # 서로 되풀이해 보내지 않음
     other.show("sleepy")
     assert other.shown[-1] == ("sleepy", "hold")
+
+
+def test_direction_is_sent_only_for_words_meant_for_the_robot(robot):
+    sent = []
+    robot.node.doa_pub.publish = lambda m: sent.append(talk.json.loads(m.data))
+    robot.node.ear.heard_tap = types.SimpleNamespace(bearing=2.5)
+    robot.rt.EMERGENCY = ()
+    hear(robot, "오늘 뉴스입니다")
+    assert sent == []
+    hear(robot, "모비야, 몇 시야?", "나 좀 도와줘")
+    assert sent == [{"bearing_rad": 2.5, "kind": "voice"}, {"bearing_rad": 2.5, "kind": "help"}]

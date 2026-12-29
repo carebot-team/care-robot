@@ -122,7 +122,10 @@ care-robot/
 - 코드에는 약속 v1에 없는 `std_msgs/String` 토픽도 있다. 정식 메시지로 바꿀지는 아직 정하지 않았다(6장). 정책 노드는 `rl_training/ros2_bridge/care_policy_node.py`이다.
   - `/perception/face_display`: perception → interaction(대시보드)
   - `/perception/scene_context`: perception → interaction, 정책 노드
-  - `/perception/gemma_context`, `/audio/noise_event`, `/audio/doa`: 정책 노드가 구독한다. `main`에는 아직 이 토픽을 보내는 ROS 노드가 없다
+  - `/audio/noise_event`: interaction → navigation(`sound_turn`), 정책 노드. 짧고 큰 소리 `{"level": 0.65~1, "bearing_rad"}`
+  - `/audio/doa`: interaction → navigation(`sound_turn`), 정책 노드. 로봇에게 한 말의 방향 `{"bearing_rad", "kind": "voice"|"help"}`
+  - 두 토픽의 `bearing_rad`는 로봇 정면이 0, 왼쪽이 +이고, 방향을 모르면 넣지 않거나 보내지 않는다
+  - `/perception/gemma_context`: 정책 노드가 구독한다. 아직 이 토픽을 보내는 ROS 노드가 없다
   - `/rl/shadow_decision`: 정책 노드가 발행한다
   - Gazebo 시뮬레이터에서만 쓰는 토픽은 이 목록에 넣지 않았다
 

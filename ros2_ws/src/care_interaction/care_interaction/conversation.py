@@ -5,11 +5,13 @@
 - 말하기: robot_runtime.Speaker (Typecast 은경)
 - 호출: "모비야"라고 부르거나 로봇이 먼저 말한 뒤에만 대답 (wake_gate.py, wake_word:=false로 끔)
 - 관찰: 카메라를 직접 열지 않고 /perception/people을 구독 (장면 판단은 people_tracker만 Gemma에 요청)
+- 소리: 같은 녹음에서 큰 소리와 말한 방향을 함께 본다 (sound_watch.py, sound_watch:=false로 끔)
 - 대시보드: 기존 dashboard_server.py를 이 노드 안에서 켬 (얼굴 등록은 /perception/register_face 액션)
 
 토픽
 - 구독: /perception/people (PersonArray), /emotion/action (RobotAction: check_on, greet)
-- 발행: /interaction/state (InteractionState, 바뀔 때만, transient_local), /interaction/heard (Utterance)
+- 발행: /interaction/state (InteractionState, 바뀔 때만, transient_local), /interaction/heard (Utterance),
+  /audio/noise_event·/audio/doa (String, JSON. 큰 소리와 말한 방향)
 
 기존 robot_runtime.py와 voice_vision_chat_whisper.py는 고치지 않고 불러서 쓴다.
 """
@@ -36,6 +38,7 @@ from care_interfaces.msg import EmotionState, FallEvent, InteractionState, Perso
 from care_interfaces.action import RegisterFace
 from care_interaction.dashboard_link import DashboardLink
 from care_interaction.people_state import PeopleState, person_dict
+from care_interaction.sound_watch import SoundWatch
 from care_interaction.wake_gate import WakeGate
 from care_perception.people_utils import SCENE_ACTIONS, SCENE_EVENT_MAX_CHARS
 
@@ -62,6 +65,8 @@ class Conversation(Node):
         self.declare_parameter("people_max_age_s", 2.0)   # /perception/people이 이보다 오래 끊기면 관찰 없음으로 대화
         self.declare_parameter("proactive", True)         # 먼저 말 걸기
         self.declare_parameter("wake_word", True)         # "모비야"라고 불러야 대답 (False면 들리는 말에 모두 대답)
+        self.declare_parameter("sound_watch", True)       # 큰 소리와 말한 방향을 /audio/*로 보냄
+        self.declare_parameter("bang_rms", 8000.0)        # 이보다 큰 짧은 소리를 "쿵"으로 봄 (Orin에서 재서 정함)
         self.declare_parameter("dashboard", True)         # 기존 웹 대시보드 (포트는 robot_runtime.DASHBOARD_PORT)
         self.declare_parameter("face_dir", "")            # 얼굴 특징값 폴더 = people_tracker의 runtime_dir (비우면 runtime_dir)
         self.declare_parameter("color_topic", "/camera/camera/color/image_raw")   # 대시보드 영상
@@ -109,7 +114,12 @@ class Conversation(Node):
         self.create_subscription(EmotionState, "/emotion/state", self.on_emotion, 1)
         self.create_subscription(String, "/perception/scene_context", self.on_scene_context, 1)
 
+        self.noise_pub = self.create_publisher(String, "/audio/noise_event", 10)
+        self.doa_pub = self.create_publisher(String, "/audio/doa", 10)
         self.ear = rt.Listener(rt.LISTEN_MODE)
+        if self.get_parameter("sound_watch").value:
+            self.ear.new_tap = SoundWatch(runtime.resolve().parent / "gemma/voice", self.on_bang,
+                                          float(self.get_parameter("bang_rms").value), self.get_logger().info).tap
         self.mouth = rt.Speaker(rt.TTS_MODE)
         self.dashboard = None
         if self.get_parameter("dashboard").value and rt.DASHBOARD_ENABLED:
@@ -222,6 +232,21 @@ class Conversation(Node):
         message.text = text
         message.action_id = action_id
         self.heard_pub.publish(message)
+
+    def on_bang(self, level, bearing):
+        """짧고 큰 소리. 방향을 모르면 bearing_rad를 넣지 않는다."""
+        event = {"level": round(level, 2)}
+        if bearing is not None:
+            event["bearing_rad"] = round(bearing, 3)
+        self.noise_pub.publish(String(data=json.dumps(event)))
+
+    def publish_direction(self):
+        """방금 들은 말의 방향(왼쪽이 +). 부르지 않은 말은 내용처럼 방향도 보내지 않는다."""
+        tap = getattr(self.ear, "heard_tap", None)
+        if tap is None or tap.bearing is None:
+            return
+        kind = "help" if self.gate.help and not self.gate.fall_reply else "voice"
+        self.doa_pub.publish(String(data=json.dumps({"bearing_rad": round(tap.bearing, 3), "kind": kind})))
 
     # ---------- 대화 ----------
     def observation(self):
@@ -430,6 +455,8 @@ class Conversation(Node):
                 finally:
                     if self.dashboard and (fall_check or self.dashboard.state.conversation_enabled()):
                         self.dashboard.state.update_mic(getattr(self.ear, "unavailable", None) or "대기 중")
+                if self.gate.called or user_text:
+                    self.publish_direction()
                 if self.gate.called:
                     st = self.observation()
                     line, t_line = self.say("wake", st, "", [], line=WAKE_TEXT)

@@ -49,7 +49,7 @@ ros2 topic echo /navigation/result
 | `care_interfaces` | 팀 공용 메시지. `RobotAction`과 `NavigationResult`는 `uint32 action_id`로 짝을 맞추고, 위치의 시각과 좌표계는 `target_point.header`를 사용합니다. |
 | `care_perception` | `people_tracker`는 D435 영상에서 등록 얼굴·표정·위치를 읽고 PC의 Gemma 4 E4B로 장면(표정·동작)을 판단해 `/perception/people`(5Hz)에 보냅니다. Gazebo는 모형에 맞춰 모의 `FallEvent`를 보냅니다. Orin은 D435 컬러와 정렬된 Depth를 기존 `FallPoseProcessor`에 연결하고, 낙상 의심 상태에서 시간상 가까운 3D 하강 근거가 있으면 `confirmed`를 보냅니다. |
 | `care_emotion` | `/perception/fall`의 `confirmed`에서 걱정 표정과 `approach`를 보냅니다. 같은 번호의 `/navigation/result`가 `succeeded`면 `check_on`을 보냅니다. 실물에서는 안부 뒤 `/interaction/heard`를 보고 괜찮음이면 표정을 되돌리고, 도움 요청·무응답이면 걱정 표정을 유지하며 `[모의] 가족 알림 발생`을 남깁니다(실제 발송 없음). 대답이 없으면 한 번 더 묻고, 결과를 `fall_*` 행동으로 대화 노드에 보냅니다. |
-| `care_navigation` | TF로 사람 위치를 `map`으로 변환해 Nav2 `NavigateToPose`에 요청하고, 도착 거리를 확인합니다. 주행 속도 토픽 `/cmd_vel`은 Nav2가 보냅니다. |
+| `care_navigation` | TF로 사람 위치를 `map`으로 변환해 Nav2 `NavigateToPose`에 요청하고, 도착 거리를 확인합니다. `sound_turn`은 도움을 부르는 소리 쪽으로 제자리 회전(Nav2 `Spin`)을 요청합니다. 주행 속도 토픽 `/cmd_vel`은 Nav2가 보냅니다. |
 | `care_interaction` | `conversation`: 기존 AI 대화 앱(`robot_runtime.py` + Whisper 실행본)을 ROS에 연결한 대화 노드. `/perception/people`을 보고 먼저 말 걸기·대답하고, `check_on`이면 "괜찮으세요? 다치거나 아픈 곳이 있나요?"(Typecast)를 말하고, `fall_*` 결과에 맞는 안내를 말하며 대시보드에 낙상 상태를 표시합니다. `/interaction/state`, `/interaction/heard`를 보냅니다. `fall_check_in`: Gazebo 시험용 안부 음성과 모의 응답입니다. |
 | `care_hardware` | `/robot/expression`에 따라 Gazebo LED를 켜고 끕니다. |
 | `care_bringup` | 시뮬레이션과 실물의 실행 설정입니다. Gazebo는 기존 집 구조에서 만든 지도와 초기 위치를 사용합니다. |
@@ -139,6 +139,22 @@ bash run-real.sh python_site_packages:="$HOME/pyvenv/lib/python3.12/site-package
 ros2 topic echo /interaction/state
 ros2 topic echo /interaction/heard
 ```
+
+### 소리 난 쪽으로 돌아보기
+
+ReSpeaker는 한 프로그램만 열 수 있어서, 대화 노드가 듣는 녹음에서 소리도 함께 봅니다(`sound_watch.py`). `sound_watch:=false`로 끕니다.
+
+| 들은 것 | 보내는 토픽 | 로봇 |
+| --- | --- | --- |
+| "도와줘"나 응급 표현 | `/audio/doa` (`kind: help`) | `care_navigation`의 `sound_turn`이 그쪽으로 제자리 회전 |
+| "모비야"와 이어진 말 | `/audio/doa` (`kind: voice`) | 돌지 않음 |
+| 짧고 큰 소리("쿵") | `/audio/noise_event` | 방향을 알 때만 제자리 회전 |
+
+- **바퀴:** `enable_motion:=true`이고 Nav2가 켜져 있어야 돕니다. 기본값에서는 `주행이 꺼져 있어 돌지 않음`만 남깁니다. 정면 25도 안쪽이면 돌지 않고, 한 번 돌면 15초 쉽니다. 낙상 대응이 시작되면 멈춥니다.
+- **방향 보정(필수):** 정면과 오른쪽에서 잰 각도를 `~/.config/care-robot/env`에 `export MOBI_DOA_FRONT=…`, `export MOBI_DOA_RIGHT=…`로 넣습니다. 재는 방법과 PyUSB·USB 권한은 [마이크 설명](../../../AI/gemma/voice/README.md#말한-방향은-어떻게-알까요)에 있습니다. 보정값이 없으면 방향을 보내지 않습니다.
+- **"쿵" 기준:** `bang_rms`(기본 8000)는 실제 소리로 재지 않은 값입니다. 기준의 절반을 넘으면 로그에 세기가 나오니 Orin에서 맞춥니다. ReSpeaker는 말소리의 방향만 알려 주므로 "쿵"은 방향을 모를 때가 많을 수 있습니다.
+- 로봇이 말하는 동안과 대화를 일시정지한 동안의 소리는 듣지 못합니다.
+- 돌아보기만 하고 낙상으로 판정하지는 않습니다. 이미 누워 있는 사람은 낙상 감지가 알리지 않습니다.
 
 | 대답 해석 (`care_emotion/reply_rules.py`) | 예 |
 | --- | --- |

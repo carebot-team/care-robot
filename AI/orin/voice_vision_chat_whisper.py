@@ -285,13 +285,19 @@ def install_whisper(runtime, engine, audio_only=False, accept=None):
             self.mode = mode
             self.unavailable = "듣기 꺼짐" if mode == "off" else None   # 대시보드에 보여줄 마이크 상태
             self.ahead = None     # 받아쓰는 동안 미리 듣는 다음 녹음 (스레드, 결과)
+            self.heard_tap = None   # 방금 돌려준 말의 소리 정보 (방향)
 
         def record(self):
+            """(녹음, 그 녹음의 소리 정보). 다음 녹음과 섞이지 않게 함께 돌려준다."""
+            self.tap = None
             self._start_recorder()
             try:
-                return self._record_utterance()
+                audio = self._record_utterance()
             finally:
                 self._stop_recorder()
+                if self.tap:
+                    self.tap.end()
+            return audio, self.tap
 
         def listen_ahead(self):
             """받아쓰기를 기다리는 동안 한 말을 놓치지 않게 다음 녹음을 미리 시작한다."""
@@ -323,6 +329,7 @@ def install_whisper(runtime, engine, audio_only=False, accept=None):
         def listen(self):
             nonlocal handled_turn
             handled_turn = None
+            self.heard_tap = None
             if self.mode == "keyboard":
                 text = heard(super().listen())
                 if text and not emergency_text(text):
@@ -338,9 +345,9 @@ def install_whisper(runtime, engine, audio_only=False, accept=None):
                     ahead[0].join()
                     if "error" in ahead[1]:
                         raise ahead[1]["error"]
-                    audio = ahead[1]["audio"]
+                    audio, self.heard_tap = ahead[1]["audio"]
                 else:
-                    audio = self.record()
+                    audio, self.heard_tap = self.record()
             except RuntimeError as error:   # 마이크가 없거나 끊겨도 대화 노드는 살아 있게 함
                 if not self.unavailable:
                     print(f"[경고] {error} · 마이크 없이 계속 ({runtime.MIC_DEVICE})")

@@ -492,17 +492,34 @@ class FaceVote:
     MIN_SCORE = 0.5
     CONTEMPT_SCORE = 0.6  # 입꼬리만 올라가도 경멸로 볼 때가 있어 더 높게
     ANGER_BACKING = 0.35  # Gemma도 화남이라고 할 때만 쓰는 낮은 기준. 찡그린 얼굴은 화남과 혐오로 나뉘어 나와 더해서 본다
+    CLEAR_ANGER_SCORE = 0.6   # 대시보드에 화남이 찍히는 기준(FACE_DISPLAY_MIN_SCORE)과 같음
+    CLEAR_ANGER_S = 1.5       # 이만큼 이어지면 Gemma가 동의하지 않아도 화남으로 본다
+    AROUND_S = 0.8
+    HISTORY_S = 30.0      # Gemma 판단을 쓰는 기간(20초)보다 길게
 
     def __init__(self):
         self.samples = deque()
-        self.mean = {}    # 최근 평균 점수. 아직 모자라면 비어 있음
+        self.history = deque()   # (프레임 시각, 점수). Gemma가 본 사진과 같은 때의 점수를 찾는 데 쓴다
 
-    def backs_anger(self):
-        return self.mean.get("화남", 0.0) + self.mean.get("혐오", 0.0) >= self.ANGER_BACKING
+    def clear_anger(self):
+        """화남이 뚜렷하게 이어지는 중인지. Gemma는 화난 얼굴을 평소로 볼 때가 많아 이때는 표정 모델만 믿는다."""
+        if len(self.samples) < self.MIN_SAMPLES or self.samples[-1][0] - self.samples[0][0] < self.CLEAR_ANGER_S:
+            return False
+        since = self.samples[-1][0] - self.CLEAR_ANGER_S
+        return fmean(s.get("화남", 0.0) for at, s in self.samples if at >= since) >= self.CLEAR_ANGER_SCORE
 
-    def update(self, now, scores):
+    def scores_at(self, frame_at):
+        """그 사진을 찍은 때(앞뒤 AROUND_S)의 평균 점수. 얼굴을 두 번도 못 봤으면 비어 있음"""
+        near = [scores for at, scores in self.history if abs(at - frame_at) <= self.AROUND_S]
+        return {label: fmean(s.get(label, 0.0) for s in near) for label in near[0]} if len(near) >= 2 else {}
+
+    def update(self, now, scores, frame_at=None):
         """scores: {"화남": 0~1, ...}, 얼굴이 없으면 None. 뚜렷한 표정의 이름 또는 "" """
-        self.mean = {}
+        at = now if frame_at is None else frame_at
+        while self.history and at - self.history[0][0] > self.HISTORY_S:
+            self.history.popleft()
+        if scores:
+            self.history.append((at, scores))
         if not scores:
             self.samples.clear()
             return ""
@@ -511,7 +528,7 @@ class FaceVote:
             self.samples.popleft()
         if len(self.samples) < self.MIN_SAMPLES:
             return ""
-        self.mean = mean = {label: fmean(s.get(label, 0.0) for _, s in self.samples) for label in scores}
+        mean = {label: fmean(s.get(label, 0.0) for _, s in self.samples) for label in scores}
         label = max(mean, key=mean.get)
         return label if mean[label] >= (self.CONTEMPT_SCORE if label == "경멸" else self.MIN_SCORE) else ""
 
@@ -519,10 +536,17 @@ class FaceVote:
 FACE_LABEL = {"sad": "슬픔", "angry": "화남"}
 
 
-def quick_anger(stable, judgments, face_label):
-    """표정 모델이 화남이 뚜렷하다고 보면 Gemma의 다수결을 기다리지 않고 가장 최근 판단 한 번으로 화남을 인정한다."""
+def anger_backed(scores):
+    return scores.get("화남", 0.0) + scores.get("혐오", 0.0) >= FaceVote.ANGER_BACKING
+
+
+def quick_anger(stable, judgments, scores):
+    """같은 사진에서 표정 모델도 화남이 뚜렷하면(scores) Gemma의 다수결을 기다리지 않고 가장 최근 판단 한 번으로 인정한다.
+
+    Gemma의 답은 몇 초 늦게 온다. 답이 온 때의 표정과 비교하면 그사이 표정을 푼 사람의 화남을 놓친다.
+    """
     if (stable is not None and stable["present"] and judgments
-            and judgments[-1]["emotion"] == "angry" and face_label == "화남"):
+            and judgments[-1]["emotion"] == "angry" and scores.get("화남", 0.0) >= FaceVote.MIN_SCORE):
         return dict(stable, emotion="angry")
     return stable
 

@@ -3,10 +3,12 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import pytest
+
 from care_perception.people_utils import (
     ASKS, SCENE_KEEP, CoverEnd, FaceVote, JudgeRequest, OutfitMemory, ask_prompt, check_cover, confirm_cover, final_emotion_action, gemma_context,
     is_settled,
-    judgments_for, parse_judge, person_without_face, quick_anger, scene_event, stable_state,
+    judgments_for, parse_judge, anger_backed, person_without_face, quick_anger, scene_event, stable_state,
 )
 
 MAX_AGE = 20.0
@@ -366,21 +368,43 @@ def test_dark_emotion_needs_the_face_model_to_agree():
 def test_clear_anger_needs_only_the_latest_gemma_judgment():
     recent = [judgment("a", "none"), judgment("a", "none"), judgment("a", "none", "angry")]
     stable = {"present": True, "emotion": "neutral", "action": "none"}
-    assert quick_anger(stable, recent, "화남")["emotion"] == "angry"
-    assert quick_anger(stable, recent, "") == stable
-    assert quick_anger(stable, recent[:2], "화남") == stable
-    assert quick_anger(None, recent, "화남") is None
+    assert quick_anger(stable, recent, {"화남": 0.6})["emotion"] == "angry"
+    assert quick_anger(stable, recent, {"화남": 0.4}) == stable
+    assert quick_anger(stable, recent[:2], {"화남": 0.6}) == stable
+    assert quick_anger(None, recent, {"화남": 0.6}) is None
+
+
+def test_gemma_is_compared_with_the_face_in_its_photo():
+    """화난 얼굴 2초 뒤 무표정으로 돌아가고 6초 뒤에 Gemma 답이 와도 사진 찍은 때의 점수를 쓴다."""
+    vote = FaceVote()
+    for i in range(50):
+        at = i * 0.2
+        angry = 2.0 <= at < 4.0
+        vote.update(at + 0.1, {"화남": 0.7 if angry else 0.05, "혐오": 0.0, "평온": 0.3 if angry else 0.95}, at)
+    assert vote.scores_at(3.0)["화남"] == pytest.approx(0.7)
+    assert not anger_backed(vote.scores_at(8.0))
+    assert vote.scores_at(20.0) == {}
+
+
+def test_clear_anger_lasts_a_while_without_gemma():
+    vote, seen = FaceVote(), []
+    for i in range(40):          # 2초부터 4초 동안 화난 얼굴
+        at = i * 0.2
+        vote.update(at, {"화남": 0.75, "평온": 0.25} if 2.0 <= at < 4.0 else {"화남": 0.05, "평온": 0.95})
+        seen.append((at, vote.clear_anger()))
+    angry = [at for at, clear in seen if clear]
+    assert 3.0 <= angry[0] <= 3.6 and angry[-1] <= 4.6
+    for i in range(20):          # 약하게 찡그린 얼굴은 Gemma 동의가 필요
+        vote.update(10 + i * 0.2, {"화남": 0.45, "평온": 0.55})
+    assert not vote.clear_anger()
+    vote.update(15, None)
+    assert not vote.clear_anger()
 
 
 def test_weak_anger_is_enough_to_back_gemma():
-    vote = FaceVote()
-    scowl = {"화남": 0.25, "혐오": 0.15, "평온": 0.6}
-    assert "화남" not in {vote.update(i * 0.2, scowl) for i in range(10)} and vote.backs_anger()
-    vote.update(2.0, None)
-    assert not vote.backs_anger()
-    for i in range(10):
-        vote.update(3 + i * 0.2, {"화남": 0.1, "혐오": 0.05, "평온": 0.85})
-    assert not vote.backs_anger()
+    assert anger_backed({"화남": 0.25, "혐오": 0.15, "평온": 0.6})
+    assert not anger_backed({"화남": 0.1, "혐오": 0.05, "평온": 0.85})
+    assert not anger_backed({})
 
 
 def test_face_vote_needs_a_clear_expression_for_a_while():

@@ -1,14 +1,19 @@
-// config/servo.yaml(배선)과 config/tuning.yaml(속도, 토크, 감정)을 읽는다. ROS 없이 쓸 수 있다.
+// config/servo.yaml(배선), config/tuning.yaml(속도, 토크, 감정), config/motions.yaml(동작)을 읽는다. ROS 없이 쓸 수 있다.
 #pragma once
 
 #include "arm_servos.hpp"
+
+struct Emotion {
+    std::string motion;                     // 할 동작 이름. 없으면 none
+    std::vector<std::string> instead_of;    // 이 gesture가 함께 오면 motion으로 바꿔 한다
+};
 
 struct Settings {
     std::string port;
     std::array<JointSetting, JOINT_COUNT> joints;
     TorqueShare::Settings torque;
-    std::map<std::string, std::string> emotions;    // 표정 이름 -> 몸짓 이름
-    bool emotion_when_none = false;
+    Gestures gestures;                          // 동작 이름 -> 움직임
+    std::map<std::string, Emotion> emotions;    // 표정 이름 -> 동작
 
     Pose speeds() const;
     // 표정과 몸짓을 받아 실제로 할 몸짓을 정한다

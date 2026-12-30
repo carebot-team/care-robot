@@ -1,7 +1,7 @@
 // 목·팔 서보 6개의 움직임 계산. ROS와 서보 없이 쓸 수 있다. 각도는 모두 도(°).
 //
-// 관절 이름, 범위, 몸짓 각도와 시간은 care_hardware/care_hardware/servo_motion.py를 그대로 옮긴 것이다.
-// 한쪽을 바꾸면 다른 쪽도 고친다.
+// 관절 이름, 범위, 시선 계산은 care_hardware/care_hardware/servo_motion.py를 그대로 옮긴 것이다.
+// 한쪽을 바꾸면 다른 쪽도 고친다. 몸짓의 각도와 시간은 config/motions.yaml에 있다.
 #pragma once
 
 #include <array>
@@ -27,10 +27,11 @@ using Frames = std::vector<std::pair<double, Partial>>;         // (시각 초, 
 
 struct Gesture {
     Frames frames;
+    double torque = 60;     // 움직이는 관절의 토크 제한 (%)
     bool hold = false;      // 끝난 뒤에도 다음 몸짓이 올 때까지 마지막 자세를 유지한다
     double length() const { return frames.back().first; }
 };
-extern const std::map<std::string, Gesture> GESTURES;
+using Gestures = std::map<std::string, Gesture>;
 
 using Point = std::array<double, 3>;
 using Look = std::pair<double, double>;     // (좌우, 위아래) 오차
@@ -44,12 +45,12 @@ std::optional<Point> pick_person(const std::vector<std::pair<std::string, Point>
 // 목표 자세를 정하고, 속도 제한을 지키며 현재 자세를 목표 쪽으로 옮긴다.
 class Motion {
 public:
-    // 관절별 속도(도/초)를 받아, 그 구간을 몇 배 속도로 재생할 수 있는지(0~1) 돌려주는 함수
-    using Rate = std::function<double(const Pose&)>;
+    // 관절별 속도(도/초)와 토크 제한(%)을 받아, 그 구간을 몇 배 속도로 재생할 수 있는지(0~1) 돌려주는 함수
+    using Rate = std::function<double(const Pose&, double)>;
     // max_speed: 관절마다 최고 속도 (도/초)
-    explicit Motion(const Pose& max_speed, const Rate& rate = {});
+    Motion(const Pose& max_speed, Gestures gestures, const Rate& rate = {});
     // 속도 한도에 맞춰 구간별로 늘린 몸짓. 각도는 그대로다
-    const std::map<std::string, Gesture>& gestures() const { return gestures_; }
+    const Gestures& gestures() const { return gestures_; }
 
     // 지금 자세에서 시작한다. 첫 목표에 닿을 때까지는 START_SPEED로 천천히 간다
     void start(const Partial& pose);
@@ -62,6 +63,9 @@ public:
     // 실제 서보 각도를 받아, 계산한 자세가 실제보다 lead도 넘게 앞서가지 않게 한다
     void sync(const Partial& actual, double lead);
 
+    // 지금 하는 몸짓의 토크 제한 (%). 몸짓이 없으면 0
+    double torque() const;
+
     Pose current{};
     const std::string& gaze_mode() const { return gaze_mode_; }
 
@@ -69,7 +73,7 @@ private:
     Pose target(double now);
 
     Pose max_speed_;
-    std::map<std::string, Gesture> gestures_;
+    Gestures gestures_;
     std::string gaze_mode_ = "hold", gesture_ = "none", held_name_ = "none";
     bool starting_ = false;
     double gaze_[2] = {0, 0};       // 시선이 정한 목 방향 (몸짓 전)

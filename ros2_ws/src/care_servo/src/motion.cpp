@@ -13,28 +13,6 @@ const std::array<JointInfo, JOINT_COUNT> JOINTS = {{
     {"right_arm_roll_joint", 0, 60},
 }};
 
-// 목 관절 값은 시선 방향에 더하는 차이값이고, 팔 관절 값은 그대로 쓰는 각도다.
-const std::map<std::string, Gesture> GESTURES = {
-    {"nod", {{{0.0, {{NECK_TILT, 0}}}, {0.3, {{NECK_TILT, 15}}}, {0.6, {{NECK_TILT, 0}}},
-              {0.9, {{NECK_TILT, 15}}}, {1.2, {{NECK_TILT, 0}}}}}},
-    {"shake", {{{0.0, {{NECK_PAN, 0}}}, {0.3, {{NECK_PAN, 20}}}, {0.7, {{NECK_PAN, -20}}},
-                {1.1, {{NECK_PAN, 20}}}, {1.5, {{NECK_PAN, 0}}}}}},
-    {"wave", {{{0.0, {{R_ARM_PITCH, 0}, {R_ARM_ROLL, 0}}},
-               {0.5, {{R_ARM_PITCH, 60}, {R_ARM_ROLL, 45}}},
-               {0.8, {{R_ARM_PITCH, 60}, {R_ARM_ROLL, 20}}},
-               {1.1, {{R_ARM_PITCH, 60}, {R_ARM_ROLL, 45}}},
-               {1.4, {{R_ARM_PITCH, 60}, {R_ARM_ROLL, 20}}},
-               {1.7, {{R_ARM_PITCH, 60}, {R_ARM_ROLL, 45}}},
-               {2.2, {{R_ARM_PITCH, 0}, {R_ARM_ROLL, 0}}}}}},
-    {"flap", {{{0.0, {{L_ARM_ROLL, 0}, {R_ARM_ROLL, 0}}},
-               {0.35, {{L_ARM_ROLL, 35}, {R_ARM_ROLL, 35}}}, {0.7, {{L_ARM_ROLL, 5}, {R_ARM_ROLL, 5}}},
-               {1.05, {{L_ARM_ROLL, 35}, {R_ARM_ROLL, 35}}}, {1.4, {{L_ARM_ROLL, 5}, {R_ARM_ROLL, 5}}},
-               {1.75, {{L_ARM_ROLL, 35}, {R_ARM_ROLL, 35}}}, {2.1, {{L_ARM_ROLL, 0}, {R_ARM_ROLL, 0}}}}}},
-    {"droop", {{{0.0, {{L_ARM_PITCH, 0}, {R_ARM_PITCH, 0}, {NECK_TILT, 0}}},
-                {1.5, {{L_ARM_PITCH, -20}, {R_ARM_PITCH, -20}, {NECK_TILT, 15}}}},
-               true}},
-};
-
 static constexpr double PI = 3.14159265358979323846;
 static constexpr double SEARCH_PAN = 50.0;      // 사람 찾기: 좌우로 훑는 폭
 static constexpr double SEARCH_PERIOD = 8.0;    // 한 번 왕복하는 시간 (초)
@@ -102,11 +80,11 @@ std::optional<Point> pick_person(const std::vector<std::pair<std::string, Point>
     return best;
 }
 
-Motion::Motion(const Pose& max_speed, const Rate& rate) : max_speed_(max_speed), gestures_(GESTURES) {
+Motion::Motion(const Pose& max_speed, Gestures gestures, const Rate& rate) : max_speed_(max_speed), gestures_(std::move(gestures)) {
     for (double speed : max_speed)
         if (!(speed > 0)) throw std::invalid_argument("최고 속도는 0보다 커야 합니다");
-    for (auto& [name, gesture] : gestures_) {
-        const Frames& from = GESTURES.at(name).frames;
+    for (auto& [_, gesture] : gestures_) {
+        const Frames from = gesture.frames;
         double late = 0;            // 앞 구간들이 늘어난 시간
         for (size_t i = 1; i < from.size(); ++i) {
             const double span = from[i].first - from[i - 1].first;
@@ -116,11 +94,16 @@ Motion::Motion(const Pose& max_speed, const Rate& rate) : max_speed_(max_speed),
             double r = 1;
             for (int joint = 0; joint < JOINT_COUNT; ++joint)
                 if (speeds[joint] > max_speed[joint]) r = std::min(r, max_speed[joint] / speeds[joint]);
-            if (rate) r = std::min(r, rate(speeds));
+            if (rate) r = std::min(r, rate(speeds, gesture.torque));
             late += span / r - span;
             gesture.frames[i].first = from[i].first + late;
         }
     }
+}
+
+double Motion::torque() const {
+    const auto it = gestures_.find(gesture_);
+    return it == gestures_.end() ? 0 : it->second.torque;
 }
 
 void Motion::start(const Partial& pose) {
@@ -129,10 +112,10 @@ void Motion::start(const Partial& pose) {
 }
 
 bool Motion::set_gesture(const std::string& name, double now) {
-    const auto it = GESTURES.find(name);
-    if (it == GESTURES.end() && name != "none") return false;
+    const auto it = gestures_.find(name);
+    if (it == gestures_.end() && name != "none") return false;
     // 같은 유지 몸짓(droop)이 진행 중이거나 이미 유지 중이면 처음부터 다시 하지 않는다
-    if (it != GESTURES.end() && it->second.hold && (name == gesture_ || name == held_name_)) return true;
+    if (it != gestures_.end() && it->second.hold && (name == gesture_ || name == held_name_)) return true;
     gesture_ = name;
     gesture_start_ = now;
     held_.clear();

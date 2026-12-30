@@ -15,8 +15,7 @@ TorqueShare::TorqueShare(std::map<int, Servo> servos, const Settings& settings)
     for (auto& [joint, _] : servos_) rest_[joint] = set_.hold;
 }
 
-double TorqueShare::need(int joint, double speed) const {
-    const double max = servos_.at(joint).max;
+double TorqueShare::need(double speed, double max) const {
     return std::min(max, std::max(MOVE_MIN, std::fabs(speed) / set_.speed_per_percent));
 }
 
@@ -49,36 +48,38 @@ bool TorqueShare::fit(const Partial& low, Partial& high) const {
     return enough;
 }
 
-double TorqueShare::playback_rate(const Pose& speeds) const {
+double TorqueShare::playback_rate(const Pose& speeds, double torque) const {
     for (double rate = 1.0; rate > 0.1; rate -= 0.01) {
         Partial low, high;
         bool ok = true;
         for (auto& [joint, s] : servos_) {
             const double speed = speeds[joint] * rate;
             const bool moving = speed > STILL;
-            low[joint] = moving ? need(joint, speed) : set_.hold;
-            high[joint] = moving ? s.max : set_.hold;
-            ok = ok && speed <= s.max * set_.speed_per_percent;
+            const double max = torque > 0 ? torque : s.max;
+            low[joint] = moving ? need(speed, max) : set_.hold;
+            high[joint] = moving ? max : set_.hold;
+            ok = ok && speed <= max * set_.speed_per_percent;
         }
         if (ok && fit(low, high)) return rate;
     }
     return 0.1;
 }
 
-Partial TorqueShare::update(double now, const Pose& velocity, const Partial& lag) {
+Partial TorqueShare::update(double now, const Pose& velocity, const Partial& lag, double torque) {
     Partial low, high;
     for (auto& [joint, s] : servos_) {
+        const double max = torque > 0 ? torque : s.max;
         const bool behind = std::fabs(lag.at(joint)) > LAG;
         if (std::fabs(velocity[joint]) > STILL) {
-            low[joint] = last_[joint] = need(joint, velocity[joint]);
-            high[joint] = s.max;
+            low[joint] = last_[joint] = need(velocity[joint], max);
+            high[joint] = max;
             moved_at_[joint] = now;
             rest_[joint] = set_.hold;
         } else if (auto it = moved_at_.find(joint); behind && it != moved_at_.end() && now - it->second < SETTLE) {
             low[joint] = last_[joint];              // 아직 목표로 가는 중
-            high[joint] = s.max;
+            high[joint] = std::max(max, last_[joint]);
         } else {
-            if (behind) rest_[joint] = std::min(s.max, MOVE_MIN);   // 무게로 처졌거나 밀렸다. 다음에 움직일 때까지 더 세게 버틴다
+            if (behind) rest_[joint] = std::min(max, MOVE_MIN);   // 무게로 처졌거나 밀렸다. 다음에 움직일 때까지 더 세게 버틴다
             low[joint] = high[joint] = rest_[joint];
         }
     }

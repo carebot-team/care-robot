@@ -7,17 +7,17 @@
 
 static const char* USAGE = R"(감정별 모터 시험 (실제 서보가 바로 움직입니다)
 
-  emotion_test list                    감정과 몸짓 보기 (움직이지 않음)
+  emotion_test list                    감정과 동작 보기 (움직이지 않음)
   emotion_test happy                   감정 하나. 여러 개도 됨: emotion_test happy sad
-  emotion_test all                     몸짓이 있는 감정을 차례로 모두
-  emotion_test flap                    몸짓 이름으로도 됨: nod, shake, wave, flap, droop
+  emotion_test all                     동작이 있는 감정을 차례로 모두
+  emotion_test fear                    동작 이름으로도 됨: fear, nod, shake, wave, flap, droop
 
   --port 이름       포트 (없으면 config/servo.yaml의 port)
-  --config 폴더     servo.yaml과 tuning.yaml이 있는 폴더
+  --config 폴더     servo.yaml, tuning.yaml, motions.yaml이 있는 폴더
   --here            지금 자세를 모든 관절의 0°로 본다 (servo.yaml의 zero를 아직 안 적었을 때)
   --joint 이름 --id 번호   서보 하나를 그 관절로 삼아 시험한다. 예: --joint right_arm_roll --id 1 --here
 
-연결되지 않은 서보는 빼고 움직입니다. 속도와 토크는 config/tuning.yaml에서 바꾸고 다시 실행하면 됩니다.
+연결되지 않은 서보는 빼고 움직입니다. 동작마다 토크, 빠르기, 각도, 횟수는 config/motions.yaml에서 바꾸고 다시 실행하면 됩니다.
 종료 코드: 0 정상, 1 문제나 막힘으로 멈춤, 2 잘못된 인수, 130 사용자가 멈춤
 )";
 
@@ -62,14 +62,14 @@ static std::vector<std::pair<std::string, std::string>> choose(const Settings& s
     std::vector<std::pair<std::string, std::string>> out;
     for (auto& name : names) {
         if (name == "all") {
-            for (auto& [face, gesture] : s.emotions)
-                if (gesture != "none") out.emplace_back(face, gesture);
+            for (auto& [face, emotion] : s.emotions)
+                if (emotion.motion != "none") out.emplace_back(face, emotion.motion);
         } else if (auto it = s.emotions.find(name); it != s.emotions.end()) {
-            out.emplace_back(name, it->second);
-        } else if (GESTURES.count(name)) {
+            out.emplace_back(name, it->second.motion);
+        } else if (s.gestures.count(name)) {
             out.emplace_back(name, name);
         } else {
-            throw UsageError("모르는 감정이나 몸짓입니다: " + name);
+            throw UsageError("모르는 감정이나 동작입니다: " + name);
         }
     }
     return out;
@@ -78,7 +78,10 @@ static std::vector<std::pair<std::string, std::string>> choose(const Settings& s
 static int run(const Options& o) {
     Settings s = load_settings(o.config);
     if (o.names[0] == "list") {
-        for (auto& [face, gesture] : s.emotions) std::cout << fmt("  %-14s %s\n", face.c_str(), gesture.c_str());
+        std::cout << "감정 -> 동작\n";
+        for (auto& [face, emotion] : s.emotions) std::cout << fmt("  %-14s %s\n", face.c_str(), emotion.motion.c_str());
+        std::cout << "동작\n";
+        for (auto& [name, g] : s.gestures) std::cout << fmt("  %-14s 토크 %g%%, %.1f초%s\n", name.c_str(), g.torque, g.length(), g.hold ? ", 자세 유지" : "");
         return 0;
     }
     const auto plan = choose(s, o.names);
@@ -100,7 +103,7 @@ static int run(const Options& o) {
     }
     const Configs configs = make_configs(s.joints);
     const TorqueShare share = make_share(configs, s.torque);
-    Motion motion(s.speeds(), [&](const Pose& speeds) { return share.playback_rate(speeds); });
+    Motion motion(s.speeds(), s.gestures, [&](const Pose& speeds, double torque) { return share.playback_rate(speeds, torque); });
     ArmServos servos(port, std::cout, configs, share, s.torque.hold);
     motion.start(servos.positions());
 
@@ -111,7 +114,7 @@ static int run(const Options& o) {
         const double now = now_s();
         const auto [pose, velocity] = motion.step(now, now - last);
         last = now;
-        const Partial actual = servos.write(pose, velocity);
+        const Partial actual = servos.write(pose, velocity, motion.torque());
         motion.sync(actual, LEAD_MAX);
         for (auto& [joint, angle] : actual) {
             low[joint] = std::min(low.count(joint) ? low[joint] : angle, angle);
@@ -130,11 +133,11 @@ static int run(const Options& o) {
 
     for (auto& [name, gesture] : plan) {
         if (gesture == "none") {
-            std::cout << name << ": 정해진 몸짓이 없습니다" << std::endl;
+            std::cout << name << ": 정해진 동작이 없습니다" << std::endl;
             continue;
         }
         const double seconds = motion.gestures().at(gesture).length();
-        std::cout << fmt("%s -> %s (%.1f초)", name.c_str(), gesture.c_str(), seconds) << std::endl;
+        std::cout << fmt("%s -> %s (토크 %g%%, %.1f초)", name.c_str(), gesture.c_str(), motion.gestures().at(gesture).torque, seconds) << std::endl;
         low.clear(), high.clear(), fastest.clear(), amp.clear(), mark.clear();
         motion.set_gesture(gesture, now_s());
         for (const double end = now_s() + seconds + 1; now_s() < end;) tick();

@@ -1,0 +1,157 @@
+# 감정과 몸짓의 움직임. 저장하고 servo_node나 emotion_test를 다시 켜면 적용된다. 다시 빌드하지 않는다.
+#
+# tune: 실물을 보며 바꾸는 숫자
+#   torque: 이 동작의 토크 제한 (%, 15~80). 60이 기준이다. 느려도 되는 동작은 낮게, 빨라야 하는 동작은 높게
+#   speed:  빠르기 (%). 100이면 아래 적은 시간 그대로, 150이면 1.5배 빠르게
+#   size:   각도 (%). 100이면 아래 적은 각도 그대로, 50이면 반만 움직인다
+#   repeat: loop 줄을 되풀이하는 횟수
+#   hold:   true면 끝난 자세로 다음 표현을 기다린다. false면 0°로 돌아온다
+# 더 빠르게 하려면 speed를 올리고, 서보가 따라오지 못하면 torque도 올린다.
+# tuning.yaml의 관절별 최고 속도와 line_limit는 항상 지키고, 모자라면 그 구간만 천천히 한다.
+#
+# start1, start2 ... -> loop1, loop2 ... (repeat번) -> end1, end2 ... 순서로 움직인다. 종류마다 9줄까지.
+#   time: 그 각도까지 가는 시간 (초). 관절을 안 적으면 그 관절은 그대로 있는다
+#   neck_pan      + 왼쪽          neck_tilt  + 아래
+#   arms_pitch    + 앞으로        arms_roll  + 옆으로 벌림
+#   팔 하나만: left_arm_pitch, left_arm_roll, right_arm_pitch, right_arm_roll
+
+# ---- 표정(firmware/esp32_face)에 맞춘 동작 ----
+happy:              # 초승달 눈이 0.7초마다 통통 -> 같은 박자로 파닥
+  tune: {torque: 60, speed: 100, size: 100, repeat: 4, hold: false}
+  loop1: {time: 0.35, arms_roll: 25}
+  loop2: {time: 0.35, arms_roll: 5}
+
+excited:            # 큰 눈이 0.36초마다 통통 -> 고개 들고 빠르게 파닥
+  tune: {torque: 70, speed: 100, size: 100, repeat: 8, hold: false}
+  start1: {time: 0.3, neck_tilt: -10, arms_roll: 5}
+  loop1: {time: 0.18, arms_roll: 20}
+  loop2: {time: 0.18, arms_roll: 5}
+
+love:               # 하트가 천천히 떠오름 -> 안는 자세로 고개를 살랑
+  tune: {torque: 50, speed: 100, size: 100, repeat: 1, hold: false}
+  start1: {time: 0.8, arms_pitch: 40, arms_roll: 20}
+  start2: {time: 0.6, arms_roll: 0}
+  loop1: {time: 0.6, neck_pan: 8}
+  loop2: {time: 1.2, neck_pan: -8}
+  end1: {time: 0.6, neck_pan: 0}
+
+surprised:          # 눈이 커지고 한 번 펄쩍 -> 번쩍하고 굳음
+  tune: {torque: 70, speed: 100, size: 100, repeat: 1, hold: false}
+  start1: {time: 0.4, arms_roll: 30, neck_tilt: -10}
+  start2: {time: 0.8}
+
+sad:                # 눈이 처지고 눈물 -> 천천히 처짐
+  tune: {torque: 40, speed: 100, size: 100, repeat: 1, hold: true}
+  start1: {time: 1.8, neck_tilt: 20, arms_pitch: -15}
+
+cry:                # 빠른 눈물 -> 고개 숙이고 들썩
+  tune: {torque: 45, speed: 100, size: 100, repeat: 4, hold: true}
+  start1: {time: 1.0, neck_tilt: 20, arms_pitch: -15}
+  loop1: {time: 0.35, arms_pitch: -7}
+  loop2: {time: 0.35, arms_pitch: -15}
+
+worried:            # 눈을 모으고 떨다 쉼 -> 고개를 조금 숙이고 짧게 떨다 쉼
+  tune: {torque: 45, speed: 100, size: 100, repeat: 2, hold: true}
+  start1: {time: 0.6, neck_tilt: 8}
+  loop1: {time: 0.08, neck_pan: 3}
+  loop2: {time: 0.16, neck_pan: -3}
+  loop3: {time: 0.16, neck_pan: 3}
+  loop4: {time: 0.16, neck_pan: -3}
+  loop5: {time: 0.08, neck_pan: 0}
+  loop6: {time: 1.1}
+
+fear:               # 공포. 화면에 이 표정은 없다 -> 팔로 가리고 떪
+  tune: {torque: 70, speed: 100, size: 100, repeat: 6, hold: true}
+  start1: {time: 0.8, arms_pitch: 60}
+  start2: {time: 0.4, neck_tilt: 15}
+  loop1: {time: 0.16, neck_pan: 3}
+  loop2: {time: 0.16, neck_pan: -3}
+  end1: {time: 0.1, neck_pan: 0}
+
+angry:              # 각진 눈 -> 짧은 도리도리, 팔 뒤로
+  tune: {torque: 60, speed: 100, size: 100, repeat: 2, hold: false}
+  loop1: {time: 0.45, neck_pan: 12}
+  loop2: {time: 0.45, neck_pan: -12}
+  end1: {time: 0.25, neck_pan: 0}
+  end2: {time: 0.4, arms_pitch: -20}
+  end3: {time: 0.5}
+
+sleepy:             # 반쯤 감긴 눈, Z -> 꾸벅 졸다 퍼뜩
+  tune: {torque: 40, speed: 100, size: 100, repeat: 2, hold: false}
+  loop1: {time: 2.4, neck_tilt: 20}
+  loop2: {time: 0.4, neck_tilt: 5}
+
+wink:               # 오른쪽 눈 감음 -> 고개 오른쪽, 오른팔 까딱
+  tune: {torque: 60, speed: 100, size: 100, repeat: 1, hold: false}
+  start1: {time: 0.4, neck_pan: -12, right_arm_roll: 30}
+  start2: {time: 0.5}
+
+playful:            # 웃는 눈, 통통 -> 오른팔 흔들기
+  tune: {torque: 60, speed: 100, size: 100, repeat: 3, hold: false}
+  start1: {time: 0.6, right_arm_pitch: 45, right_arm_roll: 20}
+  loop1: {time: 0.35, right_arm_roll: 40}
+  loop2: {time: 0.35, right_arm_roll: 20}
+
+silly:              # 짝짝이 눈, 통통 -> 양팔 번갈아 파닥
+  tune: {torque: 60, speed: 100, size: 100, repeat: 2, hold: false}
+  loop1: {time: 0.35, left_arm_roll: 25, right_arm_roll: 5, neck_pan: 0}
+  loop2: {time: 0.35, left_arm_roll: 5, right_arm_roll: 25, neck_pan: 10}
+  loop3: {time: 0.35, left_arm_roll: 25, right_arm_roll: 5, neck_pan: 0}
+  loop4: {time: 0.35, left_arm_roll: 5, right_arm_roll: 25, neck_pan: -10}
+
+smirk:              # 눈이 반쯤 덮임 -> 고개를 천천히 옆으로
+  tune: {torque: 40, speed: 100, size: 100, repeat: 1, hold: false}
+  start1: {time: 1.2, neck_pan: 20}
+  start2: {time: 0.8}
+  end1: {time: 1.0, neck_pan: 0}
+
+cool:               # 눈이 반쯤 덮임 -> 턱 들고 오른팔을 천천히 들어 멈춤
+  tune: {torque: 45, speed: 100, size: 100, repeat: 1, hold: false}
+  start1: {time: 1.0, neck_tilt: -8, right_arm_pitch: 35}
+  start2: {time: 1.2}
+  end1: {time: 1.0, neck_tilt: 0, right_arm_pitch: 0}
+
+confused:           # 한쪽 눈만 작음 -> 이쪽저쪽 보고 멈춤
+  tune: {torque: 45, speed: 100, size: 100, repeat: 1, hold: false}
+  start1: {time: 0.3, neck_pan: 12}
+  start2: {time: 0.7}
+  start3: {time: 0.6, neck_pan: -12}
+  start4: {time: 0.7}
+  end1: {time: 0.3, neck_pan: 0}
+
+working_hard:       # 힘준 눈, 땀 -> 양팔을 번갈아 앞뒤로
+  tune: {torque: 50, speed: 100, size: 100, repeat: 4, hold: false}
+  start1: {time: 0.5, neck_tilt: 8, arms_pitch: 15}
+  loop1: {time: 0.4, left_arm_pitch: 30, right_arm_pitch: 15}
+  loop2: {time: 0.4, left_arm_pitch: 15, right_arm_pitch: 30}
+
+# ---- 보내는 쪽이 이름으로 부르는 기본 몸짓. 각도와 시간은 care_hardware의 servo_motion.py와 같다 ----
+nod:
+  tune: {torque: 45, speed: 100, size: 100, repeat: 2, hold: false}
+  loop1: {time: 0.3, neck_tilt: 15}
+  loop2: {time: 0.3, neck_tilt: 0}
+
+shake:
+  tune: {torque: 45, speed: 100, size: 100, repeat: 1, hold: false}
+  start1: {time: 0.3, neck_pan: 20}
+  loop1: {time: 0.4, neck_pan: -20}
+  loop2: {time: 0.4, neck_pan: 20}
+  end1: {time: 0.4, neck_pan: 0}
+
+wave:
+  tune: {torque: 60, speed: 100, size: 100, repeat: 2, hold: false}
+  start1: {time: 0.5, right_arm_pitch: 60, right_arm_roll: 45}
+  loop1: {time: 0.3, right_arm_roll: 20}
+  loop2: {time: 0.3, right_arm_roll: 45}
+  end1: {time: 0.5, right_arm_pitch: 0, right_arm_roll: 0}
+
+flap:
+  tune: {torque: 60, speed: 100, size: 100, repeat: 2, hold: false}
+  loop1: {time: 0.35, arms_roll: 35}
+  loop2: {time: 0.35, arms_roll: 5}
+  end1: {time: 0.35, arms_roll: 35}
+  end2: {time: 0.35, arms_roll: 0}
+
+droop:
+  tune: {torque: 40, speed: 100, size: 100, repeat: 1, hold: true}
+  start1: {time: 1.5, neck_tilt: 15, arms_pitch: -20}

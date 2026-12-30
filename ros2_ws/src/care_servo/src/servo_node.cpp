@@ -33,9 +33,10 @@ public:
         const TorqueShare share = make_share(configs, settings_.torque);
         refuse_second_node();
 
-        motion_.emplace(settings_.speeds(), [&](const Pose& speeds) { return share.playback_rate(speeds); });
+        motion_.emplace(settings_.speeds(), settings_.gestures,
+                        [&](const Pose& speeds, double torque) { return share.playback_rate(speeds, torque); });
         for (auto& [name, gesture] : motion_->gestures())
-            if (const double was = GESTURES.at(name).length(); gesture.length() > was + 0.01)
+            if (const double was = settings_.gestures.at(name).length(); gesture.length() > was + 0.01)
                 RCLCPP_INFO(get_logger(), "몸짓 %s: 토크·속도 한도 때문에 %.1f초 -> %.1f초로 천천히 합니다", name.c_str(), was, gesture.length());
         port_ = std::make_unique<SerialPort>(port.empty() ? settings_.port : port);
         servos_ = std::make_unique<ArmServos>(*port_, std::cerr, configs, share, settings_.torque.hold);
@@ -77,7 +78,7 @@ private:
         }
         std::string gesture = settings_.gesture_for(msg.face, msg.gesture);
         if (!motion_->set_gesture(gesture, now)) {
-            RCLCPP_WARN(get_logger(), "모르는 몸짓 '%s'는 무시합니다 (none, nod, shake, wave, flap, droop)", gesture.c_str());
+            RCLCPP_WARN(get_logger(), "모르는 몸짓 '%s'는 무시합니다 (motions.yaml에 없음)", gesture.c_str());
             gesture = "(무시)";
         }
         RCLCPP_INFO(get_logger(), "표현 받음: 표정 %s, 몸짓 %s, 시선 %s", msg.face.c_str(), gesture.c_str(), gaze.c_str());
@@ -94,7 +95,7 @@ private:
         const double now = now_s(), dt = now - last_tick_;
         last_tick_ = now;
         auto [pose, velocity] = motion_->step(now, dt);
-        const Partial& actual = servos_->write(pose, velocity);
+        const Partial& actual = servos_->write(pose, velocity, motion_->torque());
         motion_->sync(actual, LEAD_MAX);
         for (auto& [joint, angle] : actual) pose[joint] = angle;    // 계산값 대신 읽은 각도를 알린다
 

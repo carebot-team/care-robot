@@ -75,10 +75,10 @@ void ArmServos::set_joint(int joint, double angle) {
     goal_step_[joint] = step;
 }
 
-void ArmServos::share_torque(const Pose& targets, const Pose& velocity) {
+void ArmServos::share_torque(const Pose& targets, const Pose& velocity, double torque) {
     Partial lag;
     for (auto& [joint, angle] : positions_) lag[joint] = targets[joint] - angle;
-    const Partial limits = share_.update(now_s(), velocity, lag);
+    const Partial limits = share_.update(now_s(), velocity, lag, torque);
     // 줄일 것을 먼저 줄여서, 쓰는 도중에도 합이 한도를 넘지 않게 한다. 조금 올리는 것은 통신을 아끼려고 미룬다
     for (bool lower : {true, false})
         for (auto& [joint, percent] : limits) {
@@ -88,8 +88,8 @@ void ArmServos::share_torque(const Pose& targets, const Pose& velocity) {
         }
 }
 
-const Partial& ArmServos::write(const Pose& targets, const Pose& velocity) {
-    share_torque(targets, velocity);
+const Partial& ArmServos::write(const Pose& targets, const Pose& velocity, double torque) {
+    share_torque(targets, velocity, torque);
     for (auto& [joint, c] : configs_) {
         const State s = read_state(bus_, c.id);
         check_state(bus_, c.id, s);

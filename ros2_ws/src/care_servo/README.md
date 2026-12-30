@@ -8,7 +8,8 @@
 
 | 설정 파일 | 내용 |
 |---|---|
-| `config/tuning.yaml` | 로봇을 만들면서 바꾸는 숫자: 관절마다 속도와 토크, 한 줄 토크 합, 감정별 몸짓 |
+| `config/motions.yaml` | 동작마다 토크, 빠르기, 각도, 횟수. 실물을 보며 가장 자주 바꾸는 파일 |
+| `config/tuning.yaml` | 관절마다 최고 속도, 한 줄 토크 합, 감정마다 할 동작 |
 | `config/servo.yaml` | 배선과 조립 값: 포트, 서보 번호, 0° 보정값, 방향, 어느 줄에 달렸는지 |
 
 **저장하고 프로그램을 다시 켜면 적용된다. 다시 빌드하지 않는다.** 빌드한 소스 폴더의 `config`를 읽는다.
@@ -71,16 +72,44 @@ P=/dev/serial/by-id/<어댑터 이름>   # 화면 보드도 ttyACM*라서 번호
 
 **명령을 치면 바로 움직인다.** 관절마다 움직인 범위, 최고 속도, 서보 내부 전류를 찍는다. 연결되지 않은 서보는 빼고 한다.
 
-| 감정 (`face`) | 몸짓 |
-|---|---|
-| happy, excited, love, surprised | flap |
-| sad, cry, worried | droop |
-| wink, playful | wave |
-| confused | nod |
-| neutral, sleepy, working_hard | none |
-| angry, silly, smirk, cool | none (저장소에 정해진 몸짓이 없음) |
+## 동작 조절하기 (`config/motions.yaml`)
 
-`care_emotion`의 `touch_rules.py`와 `rl_training`의 `safety_shield.py`에서 골랐다. 같은 감정도 상황에 따라 다른 몸짓을 보내므로(예: 머리를 쓰다듬으면 happy와 nod) 대표 하나만 적었다.
+```yaml
+happy:
+  tune: {torque: 60, speed: 100, size: 100, repeat: 4, hold: false}
+  loop1: {time: 0.35, arms_roll: 25}
+  loop2: {time: 0.35, arms_roll: 5}
+```
+
+| 바꾸고 싶은 것 | 숫자 |
+|---|---|
+| 더 빠르게, 느리게 | `speed` (%). 빠르게 했는데 따라오지 못하면 `torque`도 올린다 |
+| 더 크게, 작게 | `size` (%) |
+| 횟수 | `repeat` |
+| 힘 | `torque` (%, 80까지). 60이 기준이고 느린 동작은 40~50, 빠른 동작은 70 |
+
+| 감정 (`face`) | 동작 | 토크 |
+|---|---|---|
+| happy | 양팔 파닥 4번 | 60 |
+| excited | 고개 들고 빠르게 파닥 8번 | 70 |
+| love | 앞으로 모아 안고 고개 살랑 | 50 |
+| surprised | 양팔 번쩍, 고개 뒤로, 멈춤 | 70 |
+| sad | 고개와 팔을 천천히 떨굼 | 40 |
+| cry | 고개 숙이고 들썩 4번 | 45 |
+| worried | 고개 조금 숙이고 짧게 떨기 | 45 |
+| angry | 짧은 도리도리, 팔 뒤로 | 60 |
+| sleepy | 꾸벅 졸다 퍼뜩 | 40 |
+| wink | 고개 오른쪽, 오른팔 까딱 | 60 |
+| playful | 오른팔 흔들기 3번 | 60 |
+| silly | 양팔 번갈아 파닥 | 60 |
+| smirk | 고개를 천천히 옆으로 | 40 |
+| cool | 턱 들고 오른팔을 천천히 들어 멈춤 | 45 |
+| confused | 이쪽저쪽 보고 멈춤 | 45 |
+| working_hard | 양팔 번갈아 앞뒤로 | 50 |
+| neutral | 움직이지 않음 | |
+| (공포) `fear` | 양팔로 가리고 떨기 | 70 |
+
+공포는 `Expression.face`에 없다. `emotion_test fear`로 보거나 `gesture`에 `fear`를 보내면 움직인다. 지금 저장소에서 `fear`를 보내는 곳은 없다.
 
 ## servo_node 켜기
 
@@ -94,16 +123,20 @@ ros2 topic pub --once --qos-durability transient_local /robot/expression care_in
   "{face: happy, gesture: flap, gaze: hold}"
 ```
 
-보내는 쪽(`care_emotion` 등)이 정한 `gesture`를 따른다. `gesture`가 비어 있으면 위 표에서 `face`에 맞는 몸짓을 한다.
-`none`은 움직이지 말라는 뜻으로 본다. `none`일 때도 표대로 움직이게 하려면 `emotion_when_none`을 `true`로 바꾼다.
+`face`와 `gesture`를 함께 보고 동작을 정한다 (`tuning.yaml`의 `emotions`).
+
+- 감정에 맞는 기본 몸짓이 오면 그 감정의 동작으로 바꾼다. 예: happy와 flap이면 happy 동작
+- 다른 몸짓이 오면 온 그대로 한다. 예: happy와 nod면 nod
+- `gesture`가 비어 있으면 그 감정의 동작을 한다.
+- `none`이면 움직이지 않는다. sleepy, working_hard, angry, silly, smirk, cool만 예외로 움직인다. 보내는 쪽에 맞는 몸짓이 없어 늘 `none`으로 오기 때문이다.
 
 켜면 처음 자세까지는 30도/초로 천천히 간다.
 
 `care_hardware`의 `servo_node`(Python, 가짜 서보)와는 **하나만 켠다.** 이미 켜져 있으면 이 노드는 시작하지 않는다. Python 쪽을 나중에 켜는 것은 막지 못한다.
 세 프로그램은 포트를 혼자 쓰게 잠그므로 동시에 서보를 움직일 수 없다.
 
-몸짓 각도와 관절 범위는 `care_hardware/care_hardware/servo_motion.py`를 옮긴 것이다. 한쪽을 바꾸면 `src/motion.cpp`도 같이 바꾼다.
-다른 점은 하나다. 토크나 속도가 모자라는 구간은 각도를 지키고 천천히 한다.
+관절 범위와 시선 계산은 `care_hardware/care_hardware/servo_motion.py`를 옮긴 것이다. 한쪽을 바꾸면 `src/motion.cpp`도 같이 바꾼다.
+nod, shake, wave, flap, droop의 각도와 시간도 그 파일과 같게 두었다. 다른 점은 하나다. 토크나 속도가 모자라는 구간은 각도를 지키고 천천히 한다.
 
 ## 배선과 토크
 
@@ -114,14 +147,14 @@ ros2 topic pub --once --qos-durability transient_local /robot/expression care_in
 
 순서를 바꿔도 서보 번호는 그대로라 코드는 같다. 어깨가 앞이면 어깨와 목 사이 선에는 목 전류만 흐른다. 어댑터에서 첫 서보까지의 선에는 여전히 네 개의 전류가 모두 흐른다.
 
-움직이는 관절에는 `torque`만큼, 멈춘 관절에는 5%만 준다. 한 줄의 합이 `line_limit`를 넘으면 움직이는 관절끼리 나눠 쓴다. 그래서 몇 대가 함께 막혀도 줄 전류는 아래를 넘지 않는다.
+움직이는 관절에는 동작의 `torque`만큼, 멈춘 관절에는 5%만 준다. 한 줄의 합이 `line_limit`를 넘으면 움직이는 관절끼리 나눠 쓴다. 네 개가 달린 H5에서는 쉬는 세 개가 15%를 쓰므로, 75면 한 관절이 60%까지 쓴다. 토크를 70으로 적은 동작도 H5에서는 60%까지다. 그래서 몇 대가 함께 막혀도 줄 전류는 아래를 넘지 않는다.
 
 | `line_limit` | 줄이 막혔을 때 전류 (2.7A × 합 × 1.15로 계산, 미실측) | wave 시간 (원래 2.2초) |
 |---|---|---|
 | 60 | 1.9A | 2.7초 |
 | 75 (지금) | 2.3A. 26AWG 기준으로 잡은 2A를 넘는다 | 2.4초 |
 
-shake는 목을 70도/초로 정해서 1.5초가 1.8초로 늘어난다. nod, flap, droop은 원래 시간 그대로다.
+shake는 목을 70도/초로 정해서 1.5초가 1.8초로 늘어난다. 나머지 동작은 두 값 모두 적은 시간 그대로다. 부하 없이 잰 속도로 계산한 것이라, 머리와 팔을 달면 더 느릴 수 있다.
 쳐다보기와 몸짓이 겹치면 토크를 더 나누므로 이보다 느리거나 각도가 줄 수 있다.
 
 ## 멈추기

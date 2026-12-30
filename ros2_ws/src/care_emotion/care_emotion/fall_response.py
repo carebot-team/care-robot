@@ -46,6 +46,7 @@ class FallResponse(Node):
         self.person_id = ""
         self.blocked_person = ""
         self.blocked_until = 0
+        self.blocked_sure = True         # 방금 끝낸 낙상이 확실한 낙상이었는지
         self.phase_deadline = None
         self.retried = False
         self.sure = True                 # 무응답이면 가족에게 알릴 낙상인지
@@ -84,15 +85,17 @@ class FallResponse(Node):
             return
 
         now = self.get_clock().now()
+        sure = not 0 < event.confidence < ALERT_CONFIDENCE   # 신뢰도를 안 보낸 낙상(0)은 알림 쪽으로
         if (
             event.person_id == self.blocked_person
             and now.nanoseconds < self.blocked_until
+            and (self.blocked_sure or not sure)   # 확실하지 않은 낙상을 끝낸 직후라도 확실한 낙상은 바로 받는다
         ):
             return
 
         self.action_id = (uuid.uuid4().int & 0xFFFFFFFF) or 1
         self.person_id = event.person_id
-        self.sure = not 0 < event.confidence < ALERT_CONFIDENCE   # 신뢰도를 안 보낸 낙상(0)은 알림 쪽으로
+        self.sure = sure
         self.alert = self.publish_expression("worried", Expression.GAZE_FOLLOW)
 
         point = event.position
@@ -210,6 +213,7 @@ class FallResponse(Node):
 
     def finish(self, keep_alert=False):
         self.blocked_person = self.person_id
+        self.blocked_sure = self.sure
         self.blocked_until = self.get_clock().now().nanoseconds + 15_000_000_000
         self.phase = "idle"
         self.phase_deadline = None

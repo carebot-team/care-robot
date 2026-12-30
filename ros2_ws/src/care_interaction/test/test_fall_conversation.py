@@ -457,6 +457,15 @@ def test_touching_the_head_ends_only_an_unsure_fall(robot, confidence, ended):
         assert robot.response.alert is None
 
 
+@pytest.mark.parametrize("confidence, taken", [(0.5, False), (1.0, True)])
+def test_only_a_sure_fall_is_taken_right_after_a_touch(robot, confidence, taken):
+    robot.detect_fall(confidence=0.5)
+    until(lambda: robot.response.phase != "idle")
+    robot.response.on_touch(Touch(part=Touch.HEAD, gesture=Touch.TAP))
+    robot.response.on_fall(FallEvent(level=FallEvent.CONFIRMED, person_id="user_001", confidence=confidence))
+    assert (robot.response.phase != "idle") == taken
+
+
 def test_help_is_alerted_even_when_unsure(robot, monkeypatch):
     logs = []
     logger = types.SimpleNamespace(info=logs.append, warning=logs.append)

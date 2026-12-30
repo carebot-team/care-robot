@@ -1866,6 +1866,20 @@ def idea_request(user_text, food, refusing):
     return "\n".join(lines + [f"질문: {user_text}"])
 
 
+# "이름이 뭐야?", "넌 누구야?" (AI/gemma/dialogue/prompts.py의 system_for와 같은 말). "내 아들 이름이 뭐게?"는 아니다
+WHO_ARE_YOU = re.compile(r"(?:모비야)?(?:너|넌|너는|네|니|너의|당신|당신은|당신의|로봇|로봇의)?"
+                         r"(?:이름(?:이|은|을|만)?(?:뭐.*|알려.*|말해.*)|누구(?:야|니|세요|예요|신가요|냐|인가요)?|자기소개.*|뭐라고불러.*)")
+ROLES = ["편하게 이야기를 나눌 수 있는 말벗", "날씨와 시간 알려 주기", "심심할 때 할 거리 권하기"]   # 실제로 되는 것만
+
+
+def identity_request(user_text):
+    """12/28 시험 때처럼 소개하게 하는 말. 이름을 묻는 말이 아니면 None"""
+    if not WHO_ARE_YOU.fullmatch(re.sub(r"[^가-힣a-zA-Z0-9]", "", user_text or "")):
+        return None
+    return ("이름과 함께 본인을 소개하세요. 첫 문장에 모비라는 이름과 케어 로봇이라는 역할을 함께 넣고, 두 번째 문장에서는 다음 도움 한 가지만 소개하세요. "
+            f"{in_turn(ROLES)}. 친근한 존댓말 두 문장으로 답하세요.\n질문: {user_text}")
+
+
 def idea_stems(line):
     """권한 말의 첫 문장에서 무엇을 권했는지 비교할 낱말"""
     first = re.split(r"(?<=[?.!])\s", line)[0]
@@ -2131,8 +2145,11 @@ def slm_line(kind, st, user_text, history, fallback):
     telling = short and choosing              # 이유까지 붙여 하나를 권함
     if telling:
         current = idea_request(user_text, food, refusing)
+    introducing = identity_request(user_text) if short and kind == "reply" and not telling else None
+    if introducing:
+        current = introducing
     fitted = fit_history(len(messages[0]["content"]) + len(current), history[-HISTORY_TURNS * 2:])
-    if kind == "reply" and not telling:
+    if kind == "reply" and not telling and not introducing:
         before = said_before(user_text, history, sum(m["role"] == "assistant" for m in fitted))
         if before:
             current = f"{before}\n{current}"

@@ -60,6 +60,15 @@ class NaturalIdea(unittest.TestCase):
         self.assertTrue(system.startswith(rr.SLM_SYSTEM_SHORT))
         self.assertIn(rr.SLM_EMERGENCY_GUIDANCE, system)
 
+    def test_introduces_itself_differently(self):
+        asked = set()
+        for said in ("이름이 뭐야?", "너 이름이 뭐야?", "모비야 넌 누구야?"):
+            self.assertEqual(self.reply(said, "저는 케어 로봇 모비예요. 편하게 말동무가 되어 드릴게요!"), "저는 케어 로봇 모비예요. 편하게 말동무가 되어 드릴게요!")
+            asked.add(self.asked[0][-1]["content"].split("소개하세요. ")[2].split(".")[0])
+        self.assertEqual(asked, set(rr.ROLES))
+        for said in ("내 아들 이름이 뭐게?", "누구 왔어?", "이 꽃 이름이 뭐야?"):
+            self.assertIsNone(rr.identity_request(said), said)
+
     def test_feelings_are_not_weather(self):
         for said in ("손을 움직이면 머리도 맑아져요.", "마음이 따뜻해져요.", "속이 시원하시겠어요."):
             self.assertEqual(rr.drop_weather_talk(said), said)

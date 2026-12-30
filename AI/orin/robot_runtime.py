@@ -16,7 +16,6 @@ import argparse
 import csv
 import json
 import os
-import random
 import re
 import subprocess
 import sys
@@ -1702,30 +1701,21 @@ def vague_answer(user_text):
 # 심심하다거나 뭘 할지 물으면 Gemma가 자유롭게 권하고, 대답이 다 걸러졌을 때만 IDEAS를 돌아가며 쓴다 (12/30 "심심해" → "조용히 계시네요", "오늘 뭐 할까?" → "잘 모르겠어요")
 BORED = re.compile(r"[심힘]심(?:해|하|한|허)|지루|무료해|(?:뭐|뭘|무얼|무엇을) ?(?:할까|하지(?! ?마)|하면 좋|하고 놀)|할 ?(?:일|게|거)(?:이|가|도)? ?없|놀아 ?줘|놀자")
 BORED_HINT = ("[참고] 심심하시거나 할 일을 찾으시는 거야. 어르신이 직접 하실 수 있는 것이나 너와 말로 할 수 있는 것을 "
-              "자유롭게 하나 골라 '우리 ~ 해 볼까요?'처럼 신나게 권해. 앞에서 권한 것과 다른 것으로 해. 뭘 하고 싶은지 되묻지 마. "
+              "자유롭게 하나 골라 (활동적인 것도 좋아) '우리 ~ 해 볼까요?'처럼 신나게 권해. 앞에서 권한 것과 다른 것으로 해. 뭘 하고 싶은지 되묻지 마. "
               "이야기나 노래를 들려주겠다는 말은 빼.")
 IDEAS = ["앉아서 어깨를 천천히 돌려 보시는 건", "박자에 맞춰 손뼉을 쳐 보시는 건", "좋아하시는 노래를 한 곡 불러 보시는 건",
          "집 안을 천천히 한 바퀴 걸어 보시는 건", "종이에 그림을 그려 보시는 건", "가족분께 안부 전화를 해 보시는 건",
          "어릴 적 이야기를 저한테 들려주시는 건"]
 _idea_count = 0
-# 자유롭게 고르라고만 하면 늘 차와 옛날이야기만 권해서(12/30) 종류를 돌아가며 알려 주고, 무엇을 권할지는 Gemma가 정한다
-# 활동적인 것을 넣되 다른 것도 골고루 (12/30 가빈). 몸을 쓰는 것은 넘어지지 않게 앉아서 하거나 천천히 하는 것으로 적는다
-IDEA_KINDS = [
-    "앉아서 하는 가벼운 체조", "박수나 손뼉으로 하는 놀이", "집 안을 천천히 걷는 것", "좋아하는 노래에 맞춰 몸을 흔드는 것",      # 몸
-    "종이접기나 그림처럼 손으로 하는 것", "화분이나 서랍처럼 집 안에서 하는 작은 일",                                            # 손
-    "끝말잇기나 수수께끼처럼 모비와 말로 하는 놀이", "모비에게 무언가를 가르쳐 주는 것", "서로 좋아하는 것을 맞히는 놀이",          # 모비와
-    "가족이나 친구에게 연락하는 것", "사진첩을 보며 추억을 떠올리는 것", "좋아하는 음악이나 텔레비전을 즐기는 것",                  # 사람과 쉼
-    "맛있는 간식을 챙겨 드시는 것", "내일이나 주말에 할 일을 정해 보는 것",
-]
+# 권할 것의 목록은 주지 않는다. 주면 그 안에서만 고른다 (12/30 가빈). 대신 온도를 높이고 최근에 권한 말을 알려 주며 다른 것을 고르게 한다
 IDEA_TEMPERATURE = 0.8
-_idea_kinds = []
+_suggested = deque(maxlen=5)
 
 
-def next_kind():
-    """권할 종류 하나. 한 바퀴를 다 돌 때까지 겹치지 않는다"""
-    if not _idea_kinds:
-        _idea_kinds.extend(random.sample(IDEA_KINDS, len(IDEA_KINDS)))
-    return _idea_kinds.pop()
+def other_than():
+    """최근에 권한 말과 겹치지 않게 하는 [참고] 줄. 아직 없으면 None"""
+    return f"[참고] 이미 권한 말: {' / '.join(_suggested)} 이것들과 전혀 다른 종류로 골라." if _suggested else None
+
 
 
 def next_idea():
@@ -1899,8 +1889,8 @@ def slm_line(kind, st, user_text, history, fallback):
     refusing = kind == "reply" and not bored and is_refusal(user_text)
     if refusing:
         lines.append(REFUSE_HINT)
-    if bored or refusing:
-        lines.append(f"[참고] 이번에는 '{next_kind()}' 중에서 골라.")
+    if (bored or refusing) and other_than():
+        lines.append(other_than())
     if refused_now():
         lines.append(f"[참고] 어르신이 거절한 것: {', '.join(refused_now())}. 이건 다시 권하지 말고 다른 종류로 제안해.")
     robot_hint = robot_emotion_hint(st)
@@ -1937,8 +1927,10 @@ def slm_line(kind, st, user_text, history, fallback):
         line = ""
         if RETRY_HINT not in messages[-1]["content"]:
             messages[-1]["content"] += "\n" + RETRY_HINT
-    if (bored or refusing) and (not line or HANJA.search(line)):
-        return f"{'에이, 그럼 ' if refusing else ''}{next_idea()} 어떠세요?"
+    if bored or refusing:
+        if not line or HANJA.search(line):
+            line = f"{'에이, 그럼 ' if refusing else ''}{next_idea()} 어떠세요?"
+        _suggested.append(line)
     if not line or HANJA.search(line):
         return fallback_for(kind, user_text, fallback)
     return line

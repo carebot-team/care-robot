@@ -12,6 +12,8 @@ import robot_runtime as rr  # noqa: E402
 class BoredReply(unittest.TestCase):
     def setUp(self):
         rr._refused.clear()
+        rr._suggested.clear()
+        rr._last_refusal_t = 0.0
         for change in (patch.object(rr, "USE_MEMORY", False), patch.object(rr, "USE_WEATHER", False), patch("builtins.print")):
             change.start()
             self.addCleanup(change.stop)
@@ -53,14 +55,13 @@ class BoredReply(unittest.TestCase):
         for said in ("다른 거 먹을래", "저녁 메뉴 추천해줘", "안녕"):
             self.assertFalse(rr.wants_idea(said), said)
 
-    def test_kinds_do_not_repeat_until_all_are_used(self):
-        rr._idea_kinds.clear()
-        for _ in rr.IDEA_KINDS:
-            self.reply("심심해", "화분에 물을 주시는 건 어떠세요?")
-            self.kinds = getattr(self, "kinds", []) + [k for k in rr.IDEA_KINDS if k in self.asked[0]]
-        self.assertEqual(sorted(self.kinds), sorted(rr.IDEA_KINDS))
+    def test_recent_suggestions_are_told_to_gemma(self):
+        self.reply("심심해", "우리 손뼉 쳐 볼까요?")
+        self.assertNotIn("이미 권한 말", self.asked[0])
+        self.reply("싫어", "우리 끝말잇기 해 볼까요?")
+        self.assertIn("우리 손뼉 쳐 볼까요?", self.asked[0])
         self.reply("안녕", "안녕하세요!")
-        self.assertFalse(any(k in self.asked[0] for k in rr.IDEA_KINDS))
+        self.assertNotIn("이미 권한 말", self.asked[0])
 
     def test_first_refusal_is_received_warmly(self):
         rr._last_refusal_t = 0.0

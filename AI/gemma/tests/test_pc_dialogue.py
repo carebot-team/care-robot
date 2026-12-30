@@ -116,10 +116,13 @@ class PcDialogue(unittest.TestCase):
             self.assertNotIn("이미 권한 것", self.asked[0][-1]["content"])
             self.assertEqual(self.asked[0][-2]["content"], idea)
         self.assertFalse(rr.accepts_idea("좋아", [{"role": "assistant", "content": "날씨가 좋네요."}]))
-        for said in ("좋아하는 노래 있어?", "그거 말고", "그래서 뭐?", "기분이 좋아"):
+        for said in ("좋아하는 노래 있어?", "그래서 뭐?", "기분이 좋아", "종이가 없어", "나중에", "좋은데 손이 아파"):
             self.assertIsNone(rr.ACCEPT.fullmatch(said), said)
-        for said in ("응", "좋아요", "그래 해보자", "그거 하자", "그럴까?", "응 좋아", "그걸로 먹을래"):
-            self.assertEqual(bool(rr.ACCEPT.fullmatch(said)), said != "응", said)
+        for said in ("응", "좋아요", "그래 해보자", "그거 하자", "그럴까?", "응 좋아", "그걸로 먹을래", "해볼게", "재밌겠다", "종이접기 하자"):
+            self.assertTrue(rr.ACCEPT.fullmatch(said), said)
+        rr._suggested.append("종이접기 어떠세요?")
+        for said in ("다른 거 하자", "그만하자", "나중에 할래"):
+            self.assertFalse(rr.accepts_idea(said, [{"role": "assistant", "content": "종이접기 어떠세요?"}]), said)
 
     def test_stories_are_not_just_repeated(self):
         for said in ("나 오늘 시장 다녀왔어", "손주가 상 받았대", "오늘 좀 외롭네", "나 방금 밥 먹었어"):
@@ -131,6 +134,12 @@ class PcDialogue(unittest.TestCase):
             self.assertFalse(self.asked and rr.LISTEN in self.asked[0][-1]["content"], said)
         self.reply("영감이 보고 싶네", "많이 그리우시죠.")
         self.assertIn(rr.MISSING, self.asked[0][-1]["content"])
+        self.reply("영화 보고 싶네", "어떤 영화 좋아하세요?")
+        self.assertNotIn(rr.MISSING, self.asked[0][-1]["content"])
+        self.reply("저녁은 먹었어", "잘하셨어요. 든든하시겠어요.")
+        self.assertNotIn(rr.ATE, self.asked[0][-1]["content"])
+        self.reply("심심하지는 않아", "다행이에요. 즐거우셨나 봐요.")
+        self.assertNotIn("되묻지 말고", self.asked[0][-1]["content"])
         self.reply("밥은 먹었어?", "저는 로봇이라 밥은 안 먹어요.")
         self.assertIn(rr.ATE, self.asked[0][-1]["content"])
 

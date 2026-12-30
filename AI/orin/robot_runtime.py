@@ -2104,9 +2104,9 @@ def drop_unseen(line):
 def idea_topic(user_text):
     """(할 거리를 찾으심, 권한 것을 거절하심, 음식 이야기 중)"""
     global _talking_food
-    bored = wants_idea(user_text)
+    bored = wants_idea(user_text) and not re.search(r"심심하지(?:는|도)? ?않|안 ?심심", user_text)
     refusing = not bored and is_refusal(user_text)
-    asked_food = "약" not in user_text and any(w in user_text for w in MENU_ASK)
+    asked_food = "약" not in user_text and any(w in user_text for w in MENU_ASK) and not re.search(r"입맛이? ?(?:좋|돌|살)|배고프지(?:는|도)? ?않|안 ?배고", user_text)
     # "싫어"나 "다른 거"는 앞 주제를 잇고, "심심해"나 다른 말은 새 주제다
     _talking_food = asked_food or (_talking_food and (refusing or bored and not BORED.search(user_text)))
     return bored, refusing, _talking_food
@@ -2122,25 +2122,29 @@ DANGER_TALK = re.compile(r"아프|아파|아픈|통증|숨|호흡|어지|쓰러|
 LISTEN_NOTE = True           # 들려주신 이야기를 따라 말하기만 하지 않게 함. talk_check가 켠 것과 끈 것을 비교한다
 LISTEN = "[참고] 이야기를 들려준 것입니다. 들은 말을 그대로 되풀이하지 말고, 마음을 알아주거나 그 이야기를 자연스럽게 이어 가세요. 두 문장 이내로 말하세요."
 MISSING = "[참고] 그리운 마음을 말한 것입니다. 세상을 떠난 분일 수도 있으니 어디 있는지 묻지 마세요."
-MISSING_SAY = re.compile(r"보고 ?싶(?:네|다|어|구|은데)|그립|그리워|그리운")
+MISSING_SAY = re.compile("(?:" + PEOPLE + r")[^.?!]{0,6}(?:보고 ?싶|그립|그리워|그리운|생각나|생각이 나)")
 TOGETHER = " 모비는 말로만 함께할 수 있으니 무엇을 해 주겠다고 하지 마세요."
 DISLIKED = " 방금 권한 것이 싫다는 뜻이니 '에이, 그럼'처럼 가볍게 받아주고 전혀 다른 것을 권하세요."
-ACCEPT = re.compile(r"\W*(?:(?:응|네|예|그래|어|오|와|아|모비야|그럼|진짜|아주|나|나도)\W*)*(?:좋아|좋지|좋네|좋다|좋겠다|그래|그러자|그럴까|그러지 ?뭐|(?:그거|그걸로|그것|이거)?(?:를|로)? ?(?:한번 ?)?(?:하자|할래|할게|해 ?보자|해 ?볼까|해 ?볼래|먹자|먹을래|먹을게|먹어야겠다))요?"
-                    r"(?:\W*(?:그거|그걸로|그렇게)?(?:로)? ?(?:한번 ?)?(?:하자|할래|할게|해 ?보자|해 ?볼까|해 ?볼래|먹자|먹을래|먹을게|먹어야겠다)요?)?\W*")
-ASK_ATE = re.compile(r"\W*(?:모비야?\W*)?(?:너는?|넌|너도|모비는|모비도)? ?(?:밥|아침|점심|저녁)(?:은|을|도)? ?(?:먹었어|먹었니|먹었냐|드셨어)요?\W*")
+_DO = r"(?:하자|할래|할게|그럴게|해 ?보자|해 ?볼까|해 ?볼래|해 ?볼게|먹자|먹을래|먹을게|먹어야겠다)"
+ACCEPT = re.compile(r"\W*(?:(?:응|네|예|그래|어|오|와|아|모비야|그럼|진짜|아주|나|나도|좋아|그것도)\W*)*"
+                    r"(?:응|네|예|그래|좋아|좋지|좋네|좋다|좋겠다|재밌겠다|재미있겠다|맛있겠다|좋은 생각이(?:야|네)|그러자|그럴까|그러지 ?뭐|(?:[가-힣]{2,8} ?)?(?:한번 ?)?" + _DO + r")요?\W*")
+# 물음표도 "너"도 없는 "저녁은 먹었어"는 본인이 드셨다는 말이다
+ASK_ATE = re.compile(r"(?=.*(?:\?|니\W*$|냐\W*$|너|넌|모비[는도]))\W*(?:모비야?\W*)?(?:너는?|넌|너도|모비는|모비도)? ?(?:밥|아침|점심|저녁)(?:은|을|도)? ?(?:먹었어|먹었니|먹었냐|드셨어)요?\W*")
 ATE = "[참고] 모비가 밥을 먹었는지 묻는 말입니다. 모비는 로봇이라 밥을 먹지 않는다고 먼저 대답하세요."
 SMALL_TALK = re.compile(r"안녕|잘 ?자|고마|고맙|감사|사랑|반가|괜찮|아니|그게|이걸|그걸|그냥|줘|주세요|알려|말해|[.…]{2,}\s*$")
 
 
 def is_story(text):
     """질문이나 부탁이 아니라 있었던 일이나 기분을 들려주는 말인지"""
-    return len(re.findall(r"[가-힣]", text)) >= 5 and not QUESTION.search(text) and not SMALL_TALK.search(text)
+    return len(re.findall(r"[가-힣]", text)) >= 4 and not QUESTION.search(text) and not SMALL_TALK.search(text)
 
 
 def accepts_idea(text, history):
     """모비가 방금 권한 것을 하시겠다는 말인지"""
     last = next((m["content"] for m in reversed(history) if m["role"] == "assistant"), None)
-    return bool(last and _suggested and _suggested[-1] == last and ACCEPT.fullmatch(text))
+    return bool(last and _suggested and _suggested[-1] == last and ACCEPT.fullmatch(text)
+                and not is_refusal(text) and not WANT_OTHER.search(text)
+                and not re.search(r"나중|이따|다음에|내일|그만", text))
 
 
 _pc = None

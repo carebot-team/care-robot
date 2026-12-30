@@ -47,6 +47,7 @@ from care_perception.people_utils import SCENE_ACTIONS, SCENE_EVENT_MAX_CHARS
 
 EMOTION_MAX_AGE_S = 3.0
 FALL_RESULTS = (RobotAction.FALL_OK, RobotAction.FALL_HELP, RobotAction.FALL_URGENT, RobotAction.FALL_NO_RESPONSE)
+GREET_AGAIN_S = 3600.0   # 아는 분은 마지막으로 본 지 이만큼 지나야 다시 인사 (화장실에 다녀오신 정도로는 하지 않게)
 GREET_KNOW_S = 3.0       # 인사하기 전에 누구인지 알아볼 때까지 기다리는 시간 (켜자마자 아는 분께 처음 뵌 것처럼 인사하지 않게)
 FALL_OK_TEXT = "다행이에요. 불편한 곳이 생기면 바로 말씀해 주세요."
 FALL_HELP_TEXT = "가까운 분에게 도움을 요청해 주세요."
@@ -355,6 +356,7 @@ class Conversation(Node):
     def run(self):
         rt = self.rt
         memory = TalkMemory()
+        last_seen, last_greeted = {}, {}        # 아는 분마다 마지막으로 본 시각, 인사한 시각
         last_opener = last_talk = last_trend_opener = 0.0
         last_by_key = {}
         fall_check, fall_check_at = None, 0.0   # 대답을 기다리는 낙상 안부 (CHECK_ON)
@@ -379,6 +381,14 @@ class Conversation(Node):
             now = time.time()
             return (now - last_by_key.get(reason, 0.0) >= rt.SAME_OPENER_GAP
                     and now - last_opener > rt.PROACTIVE_COOLDOWN and now - last_talk > rt.QUIET_AFTER_TALK)
+
+        def came_back_soon(st, times):
+            user_id = rt.current_user_id(st)
+            return user_id is not None and time.time() - times.get(user_id, float("-inf")) < GREET_AGAIN_S
+
+        def greeted(st):
+            if rt.current_user_id(st):
+                last_greeted[rt.current_user_id(st)] = time.time()
 
         def answer(user_text):
             st = self.observation()
@@ -430,6 +440,9 @@ class Conversation(Node):
                     action = None
                 if action is not None:
                     st = self.wait_to_know() if action.type == RobotAction.GREET else self.observation()
+                    if action.type == RobotAction.GREET and came_back_soon(st, last_greeted):
+                        self.get_logger().info("인사 요청 건너뜀 · 1시간 안에 인사한 분")
+                        continue
                     key, history = session(st)
                     if action.type == RobotAction.CHECK_ON:
                         self.show_fall_status("")
@@ -442,6 +455,7 @@ class Conversation(Node):
                         self.get_logger().info(f"낙상 안부 · {line}")
                     else:
                         line, t_line = self.say("opener", st, "", history, opener="appear")
+                        greeted(st)
                         last_by_key["appear"] = time.time()
                     history.append({"role": "assistant", "content": line})
                     memory.keep(key, history)
@@ -471,10 +485,15 @@ class Conversation(Node):
                         with self.people.lock:
                             self.people.pending = self.people.pending or pending   # 급한 요청부터 하고 인사한다
                         continue
+                    elif came_back_soon(st_now, last_seen):
+                        self.get_logger().info("인사하지 않음 · 잠깐 자리를 비웠던 분")
+                        pending = None
                     else:
                         pending = ("appear", st_now)
                 if pending and opener_ok(pending[0]):
                     reason, st = pending
+                    if reason == "appear":
+                        greeted(st)
                     last_by_key[reason] = now
                     if st and st_now and st_now.get("face"):
                         st = dict(st, face=st_now["face"])
@@ -484,6 +503,9 @@ class Conversation(Node):
                     memory.keep(key, history)
                     write("먼저말걸기", st, "", line, t_line)
                     last_opener = time.time()
+
+                if st_now and st_now["present"] and rt.current_user_id(st_now):
+                    last_seen[rt.current_user_id(st_now)] = time.time()
 
                 # 2) 듣기 (대시보드에서 대화를 멈췄으면 쉬기 — 기존과 같음. 낙상 대답은 멈춤 중에도 듣는다)
                 if not fall_check and self.dashboard and not self.dashboard.state.conversation_enabled():

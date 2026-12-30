@@ -312,7 +312,7 @@ python cad/tools/export_blender.py                    # cad/stl/mobi_burger.blen
 - 옆 4곳은 풀었다 다시 묶는 타이를 씁니다. 풀면 뒤쪽 장이 빠져 라즈베리파이와 OpenCR에 손이 닿습니다.
 - 옆 창은 랜선·전원선 자리이자 통풍구입니다. 라즈베리파이 단자 방향과 서포트 자리는 공식 모델 값이라, 시트를 자르기 전에 실물에서 확인합니다.
 
-**10 앞면 커버** (`parts/10_front_cover.scad`, 140 × 162 × 30mm, 약 70g)
+**10 앞면 커버** (`parts/10_front_cover.scad`, 140 × 167 × 30mm, 약 70g)
 
 ![10 앞면 커버 안쪽](img/10_front_cover.png)
 

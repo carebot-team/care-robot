@@ -1,4 +1,4 @@
-// 움직이는 관절에 토크를 몰아주고, 한 줄에 달린 서보의 토크 제한 합은 항상 line 이하로 지킨다.
+// 움직이는 관절에 정한 토크를 주고, 한 줄에 달린 서보의 토크 제한 합은 항상 line 이하로 지킨다.
 // 여러 서보가 동시에 막혀도 그 줄의 전류가 한도를 넘지 않게 하려는 것이다. ROS와 서보 없이 쓸 수 있다.
 #pragma once
 
@@ -7,12 +7,13 @@
 class TorqueShare {
 public:
     struct Servo {
-        double max;         // 이 관절에 줄 수 있는 최대 (%)
+        double max;         // 움직일 때 주는 제한 (%)
         std::string line;   // 어댑터 커넥터 이름
     };
     struct Settings {
         double hold = 5;                    // 가만히 있을 때의 제한 (%)
         double line = 60;                   // 한 줄의 합 (%)
+        double total = 150;                 // 모든 줄의 합 (%)
         double speed_per_percent = 2.4;     // 토크 제한 1%로 낼 수 있는 속도 (도/초)
     };
     TorqueShare(std::map<int, Servo> servos, const Settings& settings);
@@ -24,11 +25,11 @@ public:
 
 private:
     double need(int joint, double speed) const;
-    // 줄마다 line, 모든 줄을 합쳐 TOTAL_MAX를 넘으면 hold를 넘는 몫을 같은 비율로 줄인다. 줄였으면 true
-    bool fit(Partial& limits) const;
+    // low는 속도에 필요한 만큼, high는 주고 싶은 만큼. 한도 안에서 high까지 준다. low도 못 주면 줄이고 false
+    bool fit(const Partial& low, Partial& high) const;
 
     std::map<int, Servo> servos_;
     Settings set_;
-    Partial last_, moved_at_;       // 마지막으로 움직일 때 준 제한과 그 시각
+    Partial last_, moved_at_;       // 마지막으로 움직일 때 필요했던 제한과 그 시각
     Partial rest_;                  // 관절마다 가만히 있을 때의 제한. 처지면 올린다
 };

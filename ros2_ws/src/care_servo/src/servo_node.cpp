@@ -2,7 +2,7 @@
 //
 // 토픽과 움직임은 care_hardware의 servo_node(Python, 가짜 서보)와 같다. 둘 중 하나만 켠다.
 // 막힘, 통신 끊김, 과열, 전압 이상이면 토크를 끄고 종료 코드 1로 끝난다. 스스로 다시 시작하지 않는다.
-#include "arm_servos.hpp"
+#include "settings.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -22,42 +22,24 @@ class ServoNode : public rclcpp::Node {
 public:
     ServoNode() : Node("servo_node") {
         const double rate = declare_parameter("rate_hz", 30.0);
-        const auto speeds = declare_parameter("max_speeds_deg", std::vector<double>{70, 70, 105, 105, 105, 105});
         log_every_ = declare_parameter("log_every_s", 1.0);
-        const auto port = declare_parameter("port", "/dev/mobi_servo");
-        using Ints = std::vector<int64_t>;
-        using Doubles = std::vector<double>;
-        const auto ids = declare_parameter("servo_ids", Ints{1, 2, 3, 4, 5, 6});
-        const auto zero = declare_parameter("servo_zero_deg", Doubles(6, -1.0));
-        const auto signs = declare_parameter("servo_signs", Ints(6, 1));
-        const auto limits = declare_parameter("torque_limits", Doubles{40, 40, 60, 60, 60, 60});
-        TorqueShare::Settings torque;
-        torque.hold = declare_parameter("hold_limit", torque.hold);
-        torque.line = declare_parameter("line_limit", torque.line);
-        torque.speed_per_percent = declare_parameter("speed_per_percent", torque.speed_per_percent);
-        const auto lines = declare_parameter("servo_lines", std::vector<std::string>{"H5", "H5", "H5", "H5", "H3", "H3"});
-
+        const auto folder = declare_parameter("config_dir", default_config_folder());
+        const auto port = declare_parameter("port", "");        // 비우면 servo.yaml의 port
         if (!(rate > 0)) throw ServoError(fmt("rate_hz는 0보다 커야 합니다 (받은 값 %g)", rate));
-        if (speeds.size() != JOINT_COUNT)
-            throw ServoError(fmt("max_speeds_deg는 %d개여야 합니다 (받은 개수 %zu)", int(JOINT_COUNT), speeds.size()));
-        Pose max_speed{};
-        for (int joint = 0; joint < JOINT_COUNT; ++joint) {
-            if (!(speeds[joint] > 0 && speeds[joint] <= SPEED_MAX))
-                throw ServoError(fmt("%s: max_speeds_deg는 0보다 크고 %g 이하여야 합니다 (받은 값 %g)",
-                                     JOINTS[joint].name, SPEED_MAX, speeds[joint]));
-            max_speed[joint] = speeds[joint];
-        }
-        const Configs configs = make_configs(ids, zero, signs, limits, lines);
-        const TorqueShare share = make_share(configs, torque);
+
+        settings_ = load_settings(folder);
+        RCLCPP_INFO(get_logger(), "설정: %s", folder.c_str());
+        const Configs configs = make_configs(settings_.joints);
+        const TorqueShare share = make_share(configs, settings_.torque);
         refuse_second_node();
 
-        motion_.emplace(max_speed, [&](const Pose& speeds) { return share.playback_rate(speeds); });
+        motion_.emplace(settings_.speeds(), [&](const Pose& speeds) { return share.playback_rate(speeds); });
         for (auto& [name, gesture] : motion_->gestures())
             if (const double was = GESTURES.at(name).length(); gesture.length() > was + 0.01)
                 RCLCPP_INFO(get_logger(), "몸짓 %s: 토크·속도 한도 때문에 %.1f초 -> %.1f초로 천천히 합니다", name.c_str(), was, gesture.length());
-        port_ = std::make_unique<SerialPort>(port);
-        servos_ = std::make_unique<ArmServos>(*port_, std::cerr, configs, share, torque.hold);
-        for (auto& [joint, angle] : servos_->positions()) motion_->current[joint] = angle;  // 지금 자세에서 출발한다
+        port_ = std::make_unique<SerialPort>(port.empty() ? settings_.port : port);
+        servos_ = std::make_unique<ArmServos>(*port_, std::cerr, configs, share, settings_.torque.hold);
+        motion_->start(servos_->positions());
 
         // care_emotion이 transient_local로 보내므로 늦게 켜져도 마지막 명령을 받는다
         expression_sub_ = create_subscription<Expression>(
@@ -93,7 +75,7 @@ private:
             RCLCPP_WARN(get_logger(), "모르는 시선 '%s'는 무시합니다 (follow, search, hold)", gaze.c_str());
             gaze = "(무시, " + motion_->gaze_mode() + " 유지)";
         }
-        std::string gesture = msg.gesture.empty() ? "none" : msg.gesture;
+        std::string gesture = settings_.gesture_for(msg.face, msg.gesture);
         if (!motion_->set_gesture(gesture, now)) {
             RCLCPP_WARN(get_logger(), "모르는 몸짓 '%s'는 무시합니다 (none, nod, shake, wave, flap, droop)", gesture.c_str());
             gesture = "(무시)";
@@ -135,6 +117,7 @@ private:
         was_moving_ = moving;
     }
 
+    Settings settings_;
     std::optional<Motion> motion_;
     std::unique_ptr<SerialPort> port_;
     std::unique_ptr<ArmServos> servos_;     // port_보다 먼저 사라지며 토크를 끈다

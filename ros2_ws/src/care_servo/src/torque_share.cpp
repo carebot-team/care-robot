@@ -20,60 +20,69 @@ double TorqueShare::need(int joint, double speed) const {
     return std::min(max, std::max(MOVE_MIN, std::fabs(speed) / set_.speed_per_percent));
 }
 
-bool TorqueShare::fit(Partial& limits) const {
+bool TorqueShare::fit(const Partial& low, Partial& high) const {
     std::map<std::string, std::vector<int>> groups;
     for (auto& [joint, s] : servos_) groups[s.line].push_back(joint);
-    bool cut = false;
-    auto shrink = [&](const std::vector<int>& joints, double budget) {
-        double base = 0, extra = 0;
+    bool enough = true;
+    auto share = [&](const std::vector<int>& joints, double budget) {
+        double base = 0, need = 0, want = 0;        // 버티는 몫, 필요한 만큼, 주고 싶은 만큼의 합
         for (int j : joints) {
-            base += std::min(limits[j], set_.hold);
-            extra += std::max(0.0, limits[j] - set_.hold);
+            base += std::min(high[j], set_.hold);
+            need += std::min(high[j], low.at(j));
+            want += high[j];
         }
-        if (base + extra <= budget + 1e-9) return;
-        cut = true;
-        const double keep = std::max(0.0, budget - base) / extra;
-        for (int j : joints) limits[j] = std::min(limits[j], set_.hold) + std::max(0.0, limits[j] - set_.hold) * keep;
+        if (want <= budget + 1e-9) return;
+        const bool fits = need <= budget + 1e-9;
+        enough = enough && fits;
+        for (int j : joints) {
+            const double lo = std::min(high[j], low.at(j)), hold = std::min(high[j], set_.hold);
+            high[j] = fits ? lo + (high[j] - lo) * (budget - need) / (want - need)
+                           : hold + (lo - hold) * std::max(0.0, budget - base) / (need - base);
+        }
     };
     std::vector<int> all;
     for (auto& [_, joints] : groups) {
-        shrink(joints, set_.line);
+        share(joints, set_.line);
         all.insert(all.end(), joints.begin(), joints.end());
     }
-    shrink(all, TOTAL_MAX);
-    return cut;
+    share(all, set_.total);
+    return enough;
 }
 
 double TorqueShare::playback_rate(const Pose& speeds) const {
     for (double rate = 1.0; rate > 0.1; rate -= 0.01) {
-        Partial limits;
+        Partial low, high;
         bool ok = true;
         for (auto& [joint, s] : servos_) {
             const double speed = speeds[joint] * rate;
-            limits[joint] = speed > STILL ? need(joint, speed) : set_.hold;
+            const bool moving = speed > STILL;
+            low[joint] = moving ? need(joint, speed) : set_.hold;
+            high[joint] = moving ? s.max : set_.hold;
             ok = ok && speed <= s.max * set_.speed_per_percent;
         }
-        if (ok && !fit(limits)) return rate;
+        if (ok && fit(low, high)) return rate;
     }
     return 0.1;
 }
 
 Partial TorqueShare::update(double now, const Pose& velocity, const Partial& lag) {
-    Partial limits;
+    Partial low, high;
     for (auto& [joint, s] : servos_) {
         const bool behind = std::fabs(lag.at(joint)) > LAG;
         if (std::fabs(velocity[joint]) > STILL) {
-            limits[joint] = last_[joint] = need(joint, velocity[joint]);
+            low[joint] = last_[joint] = need(joint, velocity[joint]);
+            high[joint] = s.max;
             moved_at_[joint] = now;
             rest_[joint] = set_.hold;
         } else if (auto it = moved_at_.find(joint); behind && it != moved_at_.end() && now - it->second < SETTLE) {
-            limits[joint] = last_[joint];           // 아직 목표로 가는 중
+            low[joint] = last_[joint];              // 아직 목표로 가는 중
+            high[joint] = s.max;
         } else {
             if (behind) rest_[joint] = std::min(s.max, MOVE_MIN);   // 무게로 처졌거나 밀렸다. 다음에 움직일 때까지 더 세게 버틴다
-            limits[joint] = rest_[joint];
+            low[joint] = high[joint] = rest_[joint];
         }
     }
-    fit(limits);
-    for (auto& [_, percent] : limits) percent = std::floor(percent * 10 + 1e-6) / 10;     // 서보는 0.1% 단위. 합이 넘지 않게 내린다
-    return limits;
+    fit(low, high);
+    for (auto& [_, percent] : high) percent = std::floor(percent * 10 + 1e-6) / 10;     // 서보는 0.1% 단위. 합이 넘지 않게 내린다
+    return high;
 }

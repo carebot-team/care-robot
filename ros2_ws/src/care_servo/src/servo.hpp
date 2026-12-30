@@ -21,11 +21,12 @@
 
 // ---------- 안전 값 ----------
 constexpr double LIMIT_DEFAULT = 15;  // 기본 토크 제한 (%)
-constexpr double LIMIT_MAX = 60;      // 한 서보에 허용하는 최대 (%)
+constexpr double LIMIT_MAX = 80;      // 한 서보에 허용하는 최대 (%)
 constexpr double SAVE_MAX = 40;       // 전원 켤 때의 제한으로 저장할 수 있는 최대 (%)
-// 한 줄에 달린 서보의 합 (%). 막힘 전류를 2.7A x 비율 x 1.15로 보면 60%가 1.9A다 (26AWG 2A). [계산값, 미실측]
-constexpr double SUM_MAX = 60;
-constexpr double TOTAL_MAX = 150;     // 모든 줄의 합 (%). 같은 식으로 4.7A (어댑터 5A)
+constexpr double SUM_MAX = 80;        // servo_test에서 함께 움직이는 서보의 합 (%)
+// 막힘 전류를 2.7A x 비율 x 1.15로 보면 80%가 2.5A, 100%가 3.1A, 160%가 5.0A다. [계산값, 미실측]
+constexpr double LINE_MAX = 100;      // tuning.yaml의 line_limit에 적을 수 있는 최대 (%)
+constexpr double TOTAL_MAX = 160;     // tuning.yaml의 total_limit에 적을 수 있는 최대 (%)
 constexpr double HOLD_LIMIT = 10;     // 막힌 뒤 버티는 힘 (%)
 constexpr double JAM_TIME = 0.3;      // 이 시간(초) 동안
 constexpr double JAM_ERROR = 5.0;     // 목표와 이만큼(도) 넘게 차이 나는데

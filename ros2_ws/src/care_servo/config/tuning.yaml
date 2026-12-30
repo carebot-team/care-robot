@@ -1,0 +1,48 @@
+# 로봇을 만들면서 바꾸는 숫자. 저장하고 servo_node나 emotion_test를 다시 켜면 적용된다. 다시 빌드하지 않는다.
+
+joints:
+  # speed: 최고 속도 (도/초, 120까지)   torque: 움직일 때의 토크 제한 (%, 80까지)
+  # 크게 휘두르는 관절일수록 빠르고 세게 한다
+  left_arm_pitch:  {speed: 120, torque: 70}     # 어깨 앞뒤
+  left_arm_roll:   {speed: 105, torque: 60}     # 어깨 옆으로 벌림
+  right_arm_pitch: {speed: 120, torque: 70}
+  right_arm_roll:  {speed: 105, torque: 60}
+  neck_pan:        {speed: 70, torque: 40}      # 도리도리
+  neck_tilt:       {speed: 60, torque: 40}      # 끄덕끄덕
+
+# 멈춰 있는 관절의 토크 제한 (%). 처지거나 밀리면 15%로 올려 버틴다
+hold_limit: 5
+
+# 한 줄에 달린 서보의 토크 제한 합 (%, 100까지). 넘으면 움직이는 관절끼리 나눠 쓰고, 모자라는 구간은 천천히 한다.
+# 그 줄이 막혔을 때 전류 [계산값, 미실측] = 2.7A x 합 x 1.15:  60%면 1.9A, 75%면 2.3A, 100%면 3.1A
+# 26AWG 기준 2A를 지키려면 60 이하로 둔다
+line_limit: 75
+# 모든 줄의 합 (%, 160까지). 150%면 같은 식으로 4.7A (어댑터 5A)
+total_limit: 150
+
+# 토크 제한 1%로 낼 수 있는 속도 (도/초). 서보 1대를 부하 없이 재니 12%에서 32도/초였고, 거기서 10% 낮게 잡았다
+speed_per_percent: 2.4
+
+# 감정(/robot/expression의 face) -> 몸짓. emotion_test와, 보내는 쪽이 gesture를 비워 보냈을 때 쓴다.
+# 몸짓은 none, nod, shake, wave, flap, droop. 값은 touch_rules.py와 safety_shield.py에서 가장 가까운 것을 골랐다
+emotions:
+  neutral: none
+  happy: flap           # 몸통 쓰다듬기
+  excited: flap
+  love: flap            # 계속 쓰다듬기
+  wink: wave
+  playful: wave
+  sad: droop
+  cry: droop
+  worried: droop        # 기울어짐
+  surprised: flap       # 들어 올림
+  confused: nod         # 갸웃
+  sleepy: none
+  working_hard: none
+  # 아래 4개는 저장소에 몸짓이 정해져 있지 않다
+  angry: none
+  silly: none
+  smirk: none
+  cool: none
+# true면 gesture가 none으로 와도 위 표의 몸짓을 한다. false면 none은 움직이지 말라는 뜻으로 본다
+emotion_when_none: false

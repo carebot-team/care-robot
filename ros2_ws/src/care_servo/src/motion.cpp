@@ -43,6 +43,8 @@ static constexpr double FOLLOW_GAIN = 0.5;      // 쳐다보기: 한 번에 오�
 static constexpr double FOLLOW_DEADBAND = 2.0;  // 이보다 작은 오차는 무시 (도)
 static constexpr double MAX_DT = 0.1;           // 한 번에 계산하는 시간 상한 (초)
 
+static constexpr double START_SPEED = 30.0;     // 켤 때 처음 자세를 잡는 속도 (도/초)
+
 static double degrees(double rad) { return rad * 180.0 / PI; }
 static double limit(int joint, double value) { return std::clamp(value, JOINTS[joint].low, JOINTS[joint].high); }
 static double get(const Partial& p, int joint, double fallback = 0) {
@@ -121,6 +123,11 @@ Motion::Motion(const Pose& max_speed, const Rate& rate) : max_speed_(max_speed),
     }
 }
 
+void Motion::start(const Partial& pose) {
+    for (auto& [joint, angle] : pose) current[joint] = angle;
+    starting_ = true;
+}
+
 bool Motion::set_gesture(const std::string& name, double now) {
     const auto it = GESTURES.find(name);
     if (it == GESTURES.end() && name != "none") return false;
@@ -182,12 +189,15 @@ std::pair<Pose, Pose> Motion::step(double now, double dt) {
     dt = std::clamp(dt, 0.0, MAX_DT);
     const Pose goal = target(now);
     Pose velocity{};
+    double left = 0;
     for (int joint = 0; joint < JOINT_COUNT; ++joint) {
-        const double most = max_speed_[joint] * dt;
+        const double most = (starting_ ? std::min(START_SPEED, max_speed_[joint]) : max_speed_[joint]) * dt;
         const double delta = std::clamp(goal[joint] - current[joint], -most, most);
         current[joint] += delta;
         velocity[joint] = dt > 0 ? delta / dt : 0;
+        left = std::max(left, std::fabs(goal[joint] - current[joint]));
     }
+    if (left < 0.5) starting_ = false;
     return {current, velocity};
 }
 

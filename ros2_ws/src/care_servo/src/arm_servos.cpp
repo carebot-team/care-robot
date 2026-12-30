@@ -5,50 +5,45 @@
 
 static constexpr double START_MARGIN = 5.0;     // 시작할 때 관절 범위를 이만큼(도) 넘게 벗어나 있으면 0° 보정이 틀린 것으로 본다
 
-Configs make_configs(const std::vector<int64_t>& ids, const std::vector<double>& zero_deg,
-                     const std::vector<int64_t>& signs, const std::vector<double>& limits,
-                     const std::vector<std::string>& lines) {
-    for (auto& [name, size] : {std::pair{"servo_ids", ids.size()}, {"servo_zero_deg", zero_deg.size()},
-                               {"servo_signs", signs.size()}, {"torque_limits", limits.size()},
-                               {"servo_lines", lines.size()}})
-        if (size != JOINT_COUNT)
-            throw ServoError(fmt("%s는 %d개여야 합니다 (받은 개수 %zu)", name, int(JOINT_COUNT), size));
+Configs make_configs(const std::array<JointSetting, JOINT_COUNT>& joints) {
     Configs configs;
     for (int joint = 0; joint < JOINT_COUNT; ++joint) {
-        if (ids[joint] == 0) continue;
+        const JointSetting& j = joints[joint];
+        if (j.id == 0) continue;
         const char* name = JOINTS[joint].name;
-        if (ids[joint] < 1 || ids[joint] > 253)
-            throw ServoError(fmt("%s: 서보 ID %lld는 1~253 밖입니다", name, static_cast<long long>(ids[joint])));
+        if (j.id < 1 || j.id > 253) throw ServoError(fmt("%s: 서보 ID %d는 1~253 밖입니다", name, j.id));
         for (auto& [_, other] : configs)
-            if (other.id == ids[joint]) throw ServoError(fmt("servo_ids에 같은 번호가 있습니다: %d", other.id));
-        if (signs[joint] != 1 && signs[joint] != -1) throw ServoError(fmt("%s: servo_signs는 1이나 -1만 됩니다", name));
-        if (!(limits[joint] > 0 && limits[joint] <= LIMIT_MAX))
-            throw ServoError(fmt("%s: 토크 제한은 %g%%까지만 됩니다 (받은 값 %g)", name, LIMIT_MAX, limits[joint]));
-        if (!(zero_deg[joint] >= 0 && zero_deg[joint] < 360))
-            throw ServoError(fmt("%s: 0° 보정값이 없습니다. 관절을 0° 자세로 두고 서보 각도를 읽어 servo_zero_deg에 적으세요", name));
-        const ServoConfig c{int(ids[joint]), zero_deg[joint], int(signs[joint]), limits[joint], lines[joint]};
+            if (other.id == j.id) throw ServoError(fmt("같은 서보 ID를 두 번 적었습니다: %d", j.id));
+        if (j.sign != 1 && j.sign != -1) throw ServoError(fmt("%s: sign은 1이나 -1만 됩니다", name));
+        if (!(j.torque > 0 && j.torque <= LIMIT_MAX))
+            throw ServoError(fmt("%s: torque는 %g%%까지만 됩니다 (받은 값 %g)", name, LIMIT_MAX, j.torque));
+        if (!(j.zero_deg >= 0 && j.zero_deg < 360))
+            throw ServoError(fmt("%s: 0° 보정값이 없습니다. 관절을 0° 자세로 두고 서보 각도를 읽어 servo.yaml의 zero에 적으세요", name));
+        const ServoConfig c{j.id, j.zero_deg, j.sign, j.torque, j.line};
         for (double angle : {JOINTS[joint].low, JOINTS[joint].high})
             if (c.to_servo(angle) < 0 || c.to_servo(angle) > 4095 * STEP)
                 throw ServoError(fmt("%s: %+g°가 서보의 0~360도를 넘습니다 (0° 보정값 %g). 혼을 돌려 끼우세요",
                                      name, angle, c.zero_deg));
         configs.emplace(joint, c);
     }
-    if (configs.empty()) throw ServoError("연결한 서보가 없습니다. servo_ids를 정하세요");
+    if (configs.empty()) throw ServoError("연결한 서보가 없습니다. servo.yaml의 id와 전원을 확인하세요");
     return configs;
 }
 
 TorqueShare make_share(const Configs& configs, const TorqueShare::Settings& settings) {
-    const auto [hold, line, speed_per_percent] = settings;
+    const auto [hold, line, total, speed_per_percent] = settings;
     if (!(hold > 0 && hold <= HOLD_LIMIT))
         throw ServoError(fmt("hold_limit는 0보다 크고 %g%% 이하여야 합니다 (받은 값 %g)", HOLD_LIMIT, hold));
-    if (!(line >= SUM_MAX / 2 && line <= TOTAL_MAX))
-        throw ServoError(fmt("line_limit는 %g~%g%%여야 합니다 (받은 값 %g)", SUM_MAX / 2, TOTAL_MAX, line));
+    if (!(line >= 30 && line <= LINE_MAX))
+        throw ServoError(fmt("line_limit는 30~%g%%여야 합니다 (받은 값 %g)", LINE_MAX, line));
+    if (!(total >= 60 && total <= TOTAL_MAX))
+        throw ServoError(fmt("total_limit는 60~%g%%여야 합니다 (받은 값 %g)", TOTAL_MAX, total));
     if (!(speed_per_percent > 0 && std::isfinite(speed_per_percent)))
         throw ServoError(fmt("speed_per_percent는 0보다 커야 합니다 (받은 값 %g)", speed_per_percent));
     std::map<int, TorqueShare::Servo> servos;
     for (auto& [joint, c] : configs) {
         if (c.limit < hold)
-            throw ServoError(fmt("%s: 토크 제한 %g%%가 hold_limit %g%%보다 낮습니다", JOINTS[joint].name, c.limit, hold));
+            throw ServoError(fmt("%s: torque %g%%가 hold_limit %g%%보다 낮습니다", JOINTS[joint].name, c.limit, hold));
         servos[joint] = {c.limit, c.line};
     }
     return TorqueShare(servos, settings);
@@ -62,7 +57,7 @@ ArmServos::ArmServos(Transport& port, std::ostream& out, Configs configs, Torque
         const double angle = c.to_joint(inspect(bus_, c.id));
         const JointInfo& info = JOINTS[joint];
         if (angle < info.low - START_MARGIN || angle > info.high + START_MARGIN)
-            throw ServoError(fmt("%s(ID %d): 지금 %+.0f°로 범위(%+g~%+g°) 밖입니다. 0° 보정값과 방향(servo_signs)을 확인하세요",
+            throw ServoError(fmt("%s(ID %d): 지금 %+.0f°로 범위(%+g~%+g°) 밖입니다. servo.yaml의 zero와 sign을 확인하세요",
                                  info.name, c.id, angle, info.low, info.high));
         positions_[joint] = angle;
         ids.push_back(c.id);
@@ -99,6 +94,7 @@ const Partial& ArmServos::write(const Pose& targets, const Pose& velocity) {
         const State s = read_state(bus_, c.id);
         check_state(bus_, c.id, s);
         const double actual = positions_[joint] = c.to_joint(s.deg);
+        amps_[joint] = s.amp;
         if (!std::isfinite(targets[joint])) throw ServoError(fmt("%s: 목표 각도가 숫자가 아닙니다", JOINTS[joint].name));
         const double goal = std::clamp(targets[joint], actual - LEAD_MAX, actual + LEAD_MAX);
         set_joint(joint, goal);

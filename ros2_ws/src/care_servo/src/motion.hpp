@@ -51,6 +51,9 @@ public:
     // 속도 한도에 맞춰 구간별로 늘린 몸짓. 각도는 그대로다
     const std::map<std::string, Gesture>& gestures() const { return gestures_; }
 
+    // 지금 자세에서 시작한다. 첫 목표에 닿을 때까지는 START_SPEED로 천천히 간다
+    void start(const Partial& pose);
+    bool starting() const { return starting_; }
     bool set_gesture(const std::string& name, double now);      // 모르는 이름이면 false
     bool set_gaze(const std::string& mode, double now);         // follow, search, hold
     void see(const std::optional<Look>& error);
@@ -68,6 +71,7 @@ private:
     Pose max_speed_;
     std::map<std::string, Gesture> gestures_;
     std::string gaze_mode_ = "hold", gesture_ = "none", held_name_ = "none";
+    bool starting_ = false;
     double gaze_[2] = {0, 0};       // 시선이 정한 목 방향 (몸짓 전)
     double gesture_start_ = 0, search_start_ = 0;
     Partial held_, pose_;           // hold 몸짓이 남긴 자세, 지금 몸짓이 정한 자세 (목은 차이값)

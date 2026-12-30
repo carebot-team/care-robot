@@ -1880,6 +1880,37 @@ def identity_request(user_text):
             f"{in_turn(ROLES)}. 친근한 존댓말 두 문장으로 답하세요.\n질문: {user_text}")
 
 
+# "뭘 물어봐야 하지?"처럼 할 말이 안 떠오르실 때 모비가 먼저 말을 건다 (12/28 시험의 AI/gemma/dialogue/guide.py opening)
+WHAT_TO_SAY = re.compile(r"(?:뭘|뭐|무엇을|무슨 ?(?:질문|말|이야기|얘기)(?:을|를)?|어떤 ?(?:질문|말|이야기|얘기)(?:을|를)?) ?(?:물어 ?(?:봐|볼|보)|질문 ?(?:해|할|하)|말 ?(?:해야|할까|하지)|해야 ?할)[가-힣 ]*|"
+                         r"(?:물어 ?볼|할) ?(?:말|게|것|거|이야기|얘기)(?:이|가|도)? ?(?:없|안 ?떠|생각이? ?안)[가-힣 ]*|"
+                         r"(?:질문|할 ?말|무슨 ?말|대화)[가-힣 ]*(?:모르겠|안 ?떠올|막막)[가-힣 ]*")
+STARTS = ["질문이 바로 안 떠올라도 괜찮아요.", "그럼 제가 먼저 여쭤볼게요.", "꼭 질문으로 시작할 필요는 없어요.", "가볍게 이야기부터 나눠 봐요.", "생각나는 대로 편하게 말씀해 주세요."]
+THEMES = {"기분 전환": "기분 전환하고 싶을 때 뭘 하세요?", "처음 해볼 취미": "요즘 새로 해 보고 싶은 게 있으세요?", "좋아하는 음악": "평소 어떤 음악을 좋아하세요?",
+          "즐거웠던 기억": "문득 떠오르는 좋은 기억이 있으세요?", "쉬는 시간": "쉬실 때 주로 뭘 하세요?", "산책": "어떤 길을 걷는 걸 좋아하세요?",
+          "어릴 적 추억": "어릴 때는 무슨 놀이를 좋아하셨어요?", "좋아하는 계절": "어느 계절에 가장 기분이 좋으세요?", "하루 일과": "오늘 하루는 어떠셨어요?"}
+_themes_left = []
+
+
+def starter_answer(user_text):
+    """할 말이 안 떠오르신다는 말이면 주제 하나로 Gemma가 만든 질문. 아니면 None"""
+    text = re.sub(r"^(?:모비야|음+|어+|흠+|아+|근데|그런데|나|내가|너한테|너에게)[\s,.…]+", "", (user_text or "").strip()).strip(" .?!…~,")
+    if not WHAT_TO_SAY.fullmatch(text):
+        return None
+    if not _themes_left:                      # 한 바퀴를 다 돌 때까지 같은 주제를 꺼내지 않는다
+        _themes_left.extend(random.sample(list(THEMES), len(THEMES)))
+    theme = _themes_left.pop()
+    question = THEMES[theme]
+    try:
+        made = slm_chat_fit([{"role": "user", "content": (
+            f"대화 상대가 무슨 말을 할지 고민하고 있어요. 상대에게 {theme}에 관해 직접 건넬 부담 없는 질문 하나만 짧은 존댓말로 쓰세요. "
+            "따옴표, 설명, 인사 없이 물음표로 끝내세요.")}], 0.5).strip(" \n“”\"")
+        if re.fullmatch(r"[^.!?“”\"\n]{6,60}(?:요|까요)\?", made) and not cannot_do(made) and not HANJA.search(made):
+            question = made
+    except Exception as error:                # 서버 오류면 준비한 질문
+        print(f"  [sLM 오류] {error}")
+    return f"{random.choice(STARTS)} {question}"
+
+
 def idea_stems(line):
     """권한 말의 첫 문장에서 무엇을 권했는지 비교할 낱말"""
     first = re.split(r"(?<=[?.!])\s", line)[0]
@@ -2072,6 +2103,7 @@ def slm_line(kind, st, user_text, history, fallback):
                   or again_answer(user_text, history)
                   or wrong_answer(user_text, history)
                   or ability_answer(user_text)
+                  or starter_answer(user_text)
                   or cannot_answer(user_text)                               # 못 하는 일은 못 한다고 바로 말하기
                   or refusal_answer(user_text, history)                     # 세게·연속 거절이면 더 권하지 않기
                   or vague_answer(user_text))

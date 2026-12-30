@@ -69,6 +69,15 @@ class NaturalIdea(unittest.TestCase):
         for said in ("내 아들 이름이 뭐게?", "누구 왔어?", "이 꽃 이름이 뭐야?"):
             self.assertIsNone(rr.identity_request(said), said)
 
+    def test_starts_the_talk_when_nothing_comes_to_mind(self):
+        rr._themes_left.clear()
+        for said in ("뭘 물어봐야 하지?", "뭘 물어봐야하지", "음... 뭐 물어보지?", "무슨 말을 해야 할지 모르겠어", "할 말이 없네", "질문이 안 떠올라", "모비야, 너한테 뭘 물어봐야 할까?"):
+            line = self.reply(said, "어릴 때 살던 동네는 어떤 곳이었어요?")
+            self.assertTrue(line.endswith("어릴 때 살던 동네는 어떤 곳이었어요?"), (said, line))
+        self.assertIn(self.reply("뭘 물어봐야 하지?", "질문 하나 드릴게요: 산책 좋아하세요").split(". ", 1)[-1].split("요. ")[-1], rr.THEMES.values())
+        for said in ("뭐 먹을까?", "오늘 뭐 할까?", "의사 선생님한테 뭘 물어봐야 하지?", "할 일이 없네", "내가 뭐 물어봤지?", "물어볼 게 있어"):
+            self.assertIsNone(rr.starter_answer(said), said)
+
     def test_feelings_are_not_weather(self):
         for said in ("손을 움직이면 머리도 맑아져요.", "마음이 따뜻해져요.", "속이 시원하시겠어요."):
             self.assertEqual(rr.drop_weather_talk(said), said)

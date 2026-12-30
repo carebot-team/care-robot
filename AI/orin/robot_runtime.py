@@ -1451,6 +1451,21 @@ def drop_weather_talk(line):
 # 로봇이 진짜 할 수 있는 말("들어 드릴게요", "옆에 있을게요", "알려 드릴게요")은 건드리지 않음
 PROMISE_BODY = re.compile(r"(찾아|챙겨|가져다|갖다|고쳐|꺼내|켜|보여) ?(드릴게요|드릴까요|드릴 테니|볼게요|볼까요)|"
                           r"같이 (봐|살펴) ?(드릴게요|드릴까요)|같이 챙겨")
+# 지금 모비에게 없는 기능: 집안일, 몸 부축, 기기 조작, 주문·예약, 연락, 예약 알림 (12/30 검토하며 넣음)
+WILL = r" ?(?:드릴게요|드릴까요|드릴 ?테니|드리겠습니다|드릴 수 있|드려도 될까요|줄게요|줄까요)"
+PROMISE_CANNOT = re.compile(
+    r"(?:닦아|치워|정리해|청소해|빨아|개어|널어|씻겨|빗겨|덮어|주물러|안마해|마사지해|안아|업어|잡아|부축해|일으켜|데려다|모셔다|"
+    r"옮겨|틀어|꺼|열어|닫아|올려|내려|줄여|높여|낮춰|주문해|배달해|시켜|예약해|결제해|깨워|맞춰|(?<![가-힣])사)" + WILL + "|"
+    r"(?:119|구급차|의사|간호사|병원|택시|보호자|가족|아드님|따님|아들|딸|자녀)[^.?!]{0,12}"
+    r"(?:불러|전화해|연락해|연락드려|알려|전해)" + WILL + "|"
+    r"(?:전화|문자|연락)(?:를|을)? ?(?:걸어|해|보내|넣어)" + WILL + "|"
+    r"(?:이따|나중에|시간(?:이|에)? ?(?:되면|맞춰)|\d+시에)[^.?!]{0,12}(?:알려|말씀해|말해)" + WILL)
+
+
+def cannot_do(sentence):
+    return bool(PROMISE_BODY.search(sentence) or PROMISE_CANNOT.search(sentence))
+
+
 PROMISE_HELP = re.compile(r"제가 (옆에서 |같이 )?(도와|해) ?드릴(게요|까요| 테니)")    # 물건·기계 이야기일 때만 지움
 # 어르신께 위험하거나 되돌리기 어려운 기기 조작 안내 → 그 문장만 지움 (11/18 v4: "뒤쪽 연결선을 한번 빼 보세요")
 RISKY_FIX = re.compile(r"(연결선|전선|선을|케이블|콘센트|플러그|전원선).{0,6}(빼|뽑|분리)")
@@ -1482,7 +1497,7 @@ def drop_unwanted(line, user_text, scene=""):
     tea_ok = "차" in (user_text or "") or bool(re.search(r"cup|mug|tea", scene or "", re.I))
     sentences = [s.strip() for s in re.findall(r"[^.!?]+[.!?]?", line) if s.strip()]
     kept = [s for s in sentences
-            if not PROMISE_BODY.search(s)
+            if not cannot_do(s)
             and not RISKY_FIX.search(s)
             and not (FEAR_SAY.search(user_text or "") and FEAR_ODD.search(s))
             and not (thing and PROMISE_HELP.search(s))

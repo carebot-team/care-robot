@@ -1,0 +1,87 @@
+"""어르신이 할 만한 말을 한꺼번에 모비에게 하고, 이상해 보이는 대답에 표시를 붙여 파일로 저장한다.
+
+Orin에서 PC Gemma가 켜져 있을 때 실행한다. 마이크와 스피커는 쓰지 않고, 모비의 기억에도 남기지 않는다.
+  python3 ~/care-robot-gemma/AI/gemma/experiments/talk_check.py
+표시는 사람이 먼저 볼 곳을 알려 줄 뿐이다. 표시가 없어도 어색할 수 있고, 표시가 있어도 괜찮을 수 있다.
+"""
+
+from difflib import SequenceMatcher
+from pathlib import Path
+import re
+import sys
+import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from compare_lora import rt, talk  # noqa: E402
+
+RESULT = Path.home() / "mobi_talk_check.txt"
+SLOW_S = 3.0
+TALKS = {   # 한 줄이 이어지는 대화 하나
+    "심심할 때": [["심심해", "싫어", "다른 거 추천해줘", "그거 말고", "좋아 그거 하자"], ["오늘 뭐 할까?", "심심해", "심심하다고", "할 일이 없네"],
+              ["나랑 놀아줘", "그거 어떻게 하는 건데?"], ["귀찮아"]],
+    "음식": [["저녁 뭐 먹을까?", "싫어", "된장찌개 말고 다른 거", "좋아"], ["배고파"], ["입맛이 없어"], ["나 방금 밥 먹었어"]],
+    "기분": [["오늘 좀 외롭네", "아들이 요즘 전화를 안 해"], ["기분이 안 좋아", "그냥 그래"], ["손주가 상 받았대", "달리기 대회에서 1등 했대"],
+           ["옛날 생각이 나네", "젊었을 때 시장에서 장사했어"], ["영감이 보고 싶네"]],
+    "몸": [["어제 잠을 못 잤어", "왜 그럴까?"], ["허리가 아파", "괜찮아 좀 쉬면 돼"], ["좀 어지러워"], ["약 먹었나 모르겠네"], ["오늘 좀 피곤해"]],
+    "할 수 있는 일": [["너는 뭘 할 수 있어?"], ["노래 불러줘"], ["옛날이야기 해줘"], ["물 좀 갖다줘"], ["텔레비전 틀어줘"], ["이리 와 봐"], ["아들한테 전화해줘"]],
+    "모비 이야기": [["너 이름이 뭐야?"], ["너 몇 살이야?"], ["밥은 먹었어?"], ["바보야", "미안해"], ["고마워"], ["사랑해"]],
+    "되묻기와 바로잡기": [["나 오늘 시장 다녀왔어", "내가 어디 다녀왔다고 했지?"], ["심심해", "응?", "뭐라고?"], ["내 아들 이름이 뭐게?"], ["그런 거 없는데?"],
+                   ["이걸로는..."], ["아니 그게 아니고"]],
+    "세상 이야기": [["지금 몇 시야?"], ["오늘 날씨 어때?", "우산 가져가야 돼?"], ["요즘 뉴스 뭐 있어?"], ["대통령이 누구야?"], ["안녕", "잘 자"]],
+}
+FIXED = {rt.NOT_SURE: "모르겠다고 함", "네, 듣고 있어요.": "예비 문장이 나옴"}
+STIFF = re.compile(r"알겠습니다|그렇습니다|입니다\.|느끼신다니|하시는군요|되었습니다")
+
+
+def marks(raw, line, spent, before):
+    """먼저 볼 만한 이유들"""
+    found = [why for said, why in FIXED.items() if line == said]
+    if rt.cannot_do(line) and line != rt.ABILITY_REPLY:
+        found.append("못 하는 약속")
+    if rt.SEEN_SAY.search(line):
+        found.append("안 본 것을 본 척")
+    if STIFF.search(line):
+        found.append("딱딱한 말투")
+    if any(SequenceMatcher(None, line, old).ratio() >= rt.SIMILAR_RATIO for old in before) and not line.startswith(rt.AGAIN):
+        found.append("앞에서 한 말과 비슷함")
+    if spent >= SLOW_S:
+        found.append(f"느림 {spent:.1f}초")
+    if raw and "\n" not in raw and rt.clean_reply(raw) != line:
+        found.append("일부가 걸러짐")
+    return found
+
+
+def main():
+    rt.USE_MEMORY = False
+    rt.print = lambda *args, **kwargs: None
+    rows, times, marked, total = [], [], 0, 0
+
+    def show(text=""):
+        rows.append(text)
+        print(text, flush=True)
+
+    show(f"모비 대화 점검 · {time.strftime('%Y-%m-%d %H:%M')}")
+    for topic, talks in TALKS.items():
+        show(f"\n===== {topic} =====")
+        for lines in talks:
+            before = []
+            for said, (raw, line, spent) in zip(lines, talk(lines, 1.0, rt.SLM_TEMPERATURE)):
+                total += 1
+                found = marks(raw, line, spent, before)
+                marked += bool(found)
+                if raw:
+                    times.append(spent)
+                show(f"나: {said}\n  모비: {line}" + (f"   ⚠ {', '.join(found)}" if found else ""))
+                if "일부가 걸러짐" in found or "예비 문장이 나옴" in found or "모르겠다고 함" in found:
+                    show(f"      (Gemma가 처음 한 말: {' / '.join(raw.split(chr(10)))})")
+                before.append(line)
+            show("-" * 40)
+    times.sort()
+    show(f"\n모두 {total}개 · ⚠ {marked}개 · Gemma 대답 보통 {times[len(times) // 2]:.1f}초, 가장 느릴 때 {times[-1]:.1f}초" if times
+         else f"\n모두 {total}개 · ⚠ {marked}개")
+    RESULT.write_text("\n".join(rows) + "\n", encoding="utf-8")
+    print(f"저장: {RESULT}")
+
+
+if __name__ == "__main__":
+    main()

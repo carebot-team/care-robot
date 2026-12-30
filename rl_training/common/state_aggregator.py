@@ -385,6 +385,12 @@ class StateAggregator:
             self.mic.sudden_loud_sound and 0.0 <= (now_sec - self.mic.loud_sound_stamp) <= self.LOUD_SOUND_DECAY_SEC
         )
 
+    def expire_loud_sound(self, now_sec: float) -> None:
+        """Drop the bang's level once its window ends, so it does not stay in obs[49]."""
+        if self.mic.sudden_loud_sound and now_sec - self.mic.loud_sound_stamp > self.LOUD_SOUND_DECAY_SEC:
+            self.mic.sudden_loud_sound = False
+            self.mic.ambient_noise_level = 0.0
+
     def record_name_call(
         self,
         now_sec: float,
@@ -456,6 +462,7 @@ class StateAggregator:
             pkt.name_call_stamp = self.mic.name_call_stamp
             pkt.caller_hint_id = self.mic.caller_hint_id
         # Preserve active loud-sound metadata when callers reconstruct MicInteractionPacket without it
+        self.expire_loud_sound(pkt.stamp)
         if pkt.loud_sound_stamp < -50.0 and self.mic.sudden_loud_sound:
             pkt.sudden_loud_sound = self.mic.sudden_loud_sound
             pkt.sound_bearing_rad = self.mic.sound_bearing_rad

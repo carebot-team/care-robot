@@ -191,7 +191,9 @@ class PolicyRuntimeAdapter:
     """Framework-agnostic 10 Hz inference + Shadow Mode + RLPD transition logger."""
 
     FALL_SUSPECT_DECAY_SEC = 10.0
-    FALL_CONFIRMED_DECAY_SEC = 60.0
+    # Last-resort limit. fall_response.py can take 112 s (approach 60 + check-on 20 + speaking 20 + reply 12),
+    # so keep this >= that; matches touch_emotion.py fall_pause_s.
+    FALL_CONFIRMED_DECAY_SEC = 120.0
 
     def __init__(
         self,
@@ -479,14 +481,16 @@ class PolicyRuntimeAdapter:
     def ingest_fall_event(
         self, now_sec: float, level: str, confidence: float, person_id: str, xyz: tuple[float, float, float]
     ) -> None:
+        self._expire_stale_fall(now_sec)
         cam = self.aggregator.camera
-        cam.stamp = now_sec
         if level in ("", "none"):
             cam.fall_level = ""
             cam.fall_prob = 0.0
             cam.fall_hold_sec = 0.0
             self._fall_event_stamp = -1000.0
             return
+        if level == "suspect" and cam.fall_level == "confirmed":
+            return  # a weaker event must not end the yield to fall_response.py
         if level in ("suspect", "confirmed"):
             cam.person_detected = True
             self._fall_event_stamp = now_sec
@@ -498,6 +502,7 @@ class PolicyRuntimeAdapter:
             cam.person_id = person_id
         if len(xyz) == 3 and all(math.isfinite(float(v)) for v in xyz):
             cam.position_xyz = (float(xyz[0]), float(xyz[1]), float(xyz[2]))
+            cam.stamp = now_sec  # only a new position is fresh for can_publish_approach()
 
     def ingest_touch(self, now_sec: float, part: str, gesture: str) -> None:
         if part == "head":
@@ -550,6 +555,7 @@ class PolicyRuntimeAdapter:
         if state == "speaking":
             self._last_chat_time_sec = now_sec
         since_min = max(0.0, (now_sec - self._last_chat_time_sec) / 60.0)
+        self.aggregator.expire_loud_sound(now_sec)
         prev = self.aggregator.mic
         self.aggregator.update_mic(
             MicInteractionPacket(
@@ -586,6 +592,7 @@ class PolicyRuntimeAdapter:
     ) -> None:
         self._last_chat_time_sec = now_sec
         sentiment, social_kind = classify_social_feedback(text)
+        self.aggregator.expire_loud_sound(now_sec)
         prev = self.aggregator.mic
         self.aggregator.update_mic(
             MicInteractionPacket(
@@ -759,6 +766,7 @@ class PolicyRuntimeAdapter:
         """Run one 10 Hz whiteboard snapshot -> ONNX inference -> SafetyShield cycle."""
         self._tick_count += 1
         self._expire_stale_fall(now_sec)
+        self.aggregator.expire_loud_sound(now_sec)
         # Keep since_last_chat_min & caution dynamics fresh continuously
         self.aggregator.mic.since_last_chat_min = max(0.0, (now_sec - self._last_chat_time_sec) / 60.0)
         self._update_caution_dynamics(now_sec)
@@ -1048,7 +1056,12 @@ class CarePolicyNode(Node):  # pragma: no cover - requires ROS 2 Jazzy + care_in
         )
         self.pub_shadow.publish(shadow)
 
-        if self.adapter.shadow_mode or cmd.yielded_to_fall_response:
+        if cmd.yielded_to_fall_response:
+            # fall_response.py changes the face and action meanwhile, so publish both again after the yield
+            self._last_expr_key = None
+            self._last_action_type = ""
+            return
+        if self.adapter.shadow_mode:
             return
 
         # 0) Optional Nav2 /speed_limit modulation (percentage of max speed for cautious/eager style)

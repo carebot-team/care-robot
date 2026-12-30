@@ -803,24 +803,24 @@ def test_care_policy_ros_interop_guards_and_fall_recovery(tmp_path: Path) -> Non
     cmd_during = adapter.step(now_sec=12.0)
     assert cmd_during.yielded_to_fall_response is True
 
-    # After confirmed TTL (60s), subsequent person frames and steps resume normal policy publishing
+    # After confirmed TTL (120s), subsequent person frames and steps resume normal policy publishing
     adapter.ingest_person_array(
-        now_sec=72.0,
+        now_sec=132.0,
         frame_id="camera_color_optical_frame",
         people=[{"person_id": "elder_01", "id_confidence": 0.95, "x": 0.1, "y": 0.0, "z": 1.6, "face_emotion": "happy", "valence": 0.6, "action": "none"}],
     )
-    cmd_after = adapter.step(now_sec=72.1)
+    cmd_after = adapter.step(now_sec=132.1)
     assert adapter.aggregator.camera.fall_level == ""
     assert cmd_after.yielded_to_fall_response is False
 
     # Suspect fall expires after FALL_SUSPECT_DECAY_SEC (10s), and explicit "none" clears immediately
-    adapter.ingest_fall_event(now_sec=80.0, level="suspect", confidence=0.5, person_id="elder_01", xyz=(0.0, 0.2, 1.5))
+    adapter.ingest_fall_event(now_sec=140.0, level="suspect", confidence=0.5, person_id="elder_01", xyz=(0.0, 0.2, 1.5))
     assert adapter.aggregator.camera.fall_level == "suspect"
-    adapter.step(now_sec=91.0)
+    adapter.step(now_sec=151.0)
     assert adapter.aggregator.camera.fall_level == ""
 
-    adapter.ingest_fall_event(now_sec=95.0, level="confirmed", confidence=1.0, person_id="elder_01", xyz=(0.0, 0.2, 1.5))
-    adapter.ingest_fall_event(now_sec=96.0, level="none", confidence=0.0, person_id="elder_01", xyz=(0.0, 0.0, 0.0))
+    adapter.ingest_fall_event(now_sec=155.0, level="confirmed", confidence=1.0, person_id="elder_01", xyz=(0.0, 0.2, 1.5))
+    adapter.ingest_fall_event(now_sec=156.0, level="none", confidence=0.0, person_id="elder_01", xyz=(0.0, 0.0, 0.0))
     assert adapter.aggregator.camera.fall_level == ""
 
     # 5) RobotAction.APPROACH target_point guard

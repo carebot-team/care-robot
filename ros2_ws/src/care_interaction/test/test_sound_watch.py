@@ -175,4 +175,7 @@ def test_similar_sounds_are_reported_once_in_a_while():
     for at, rms in ((100.0, 20000), (110.0, 21000), (120.0, 28000), (125.0, 20000), (151.0, 20000)):
         now[0] = at
         watch.bang(rms, None)
-    assert events == [100.0, 120.0, 151.0]       # 비슷한 소리는 넘어가고, 훨씬 큰 소리와 30초 뒤 소리는 알린다
+    for at in (160.0, 170.0):
+        now[0] = at
+        watch.bang(27000, None)
+    assert events == [100.0, 120.0, 151.0, 160.0, 170.0]       # 비슷한 소리는 넘어가고, 훨씬 큰 소리, 30초 뒤 소리, 아주 큰 소리는 알린다

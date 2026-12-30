@@ -21,6 +21,7 @@ BANG_FRAMES = 20        # 이보다(0.4초) 길면 말이나 TV로 보고 무시
 BANG_GAP_FRAMES = 250   # 한 번 알린 뒤 5초 동안은 다시 알리지 않음
 USED_TO_S = 30.0        # 한 번 알린 뒤 이 동안은 비슷한 소리에 익숙해진 것으로 봄
 USED_TO_RATIO = 1.3     # 이만큼 더 크면 익숙해졌어도 알림
+HUGE_RATIO = 1.7        # 기준의 이만큼을 넘는 아주 큰 소리는 언제나 알림 (마이크 최댓값 때문에 위 비율로는 못 넘을 수 있음)
 
 
 def robot_bearing(degrees, env):
@@ -143,7 +144,8 @@ class SoundWatch:
             self.log(f"조금 큰 소리 · 세기 {rms:.0f} (기준 {self.bang_rms:.0f}보다 작아 넘어감)")
             return
         now = self.clock()
-        if now - self.heard_at < USED_TO_S and rms < self.heard_rms * USED_TO_RATIO:
+        louder = rms >= min(self.heard_rms * USED_TO_RATIO, self.bang_rms * HUGE_RATIO)
+        if now - self.heard_at < USED_TO_S and not louder:
             self.log(f"큰 소리 · 세기 {rms:.0f} · 방금 비슷한 소리가 나서 넘어감")
             return
         self.heard_at, self.heard_rms = now, rms

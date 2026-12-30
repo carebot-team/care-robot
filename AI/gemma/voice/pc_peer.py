@@ -18,6 +18,7 @@ RATE = 16000
 BLOCK = RATE // 20  # 50 ms
 FLOOR = 0.000035  # orin_peer와 같은 최소 음량 기준
 clock = time.monotonic
+KINDS = {"input": ("마이크", "MOBI_PC_MIC"), "output": ("스피커", "MOBI_PC_SPEAKER")}
 
 # 읽을 문장은 명령줄이 아니라 환경 변수(base64)로 넘겨, 따옴표나 명령으로 해석되지 않게 한다
 WINDOWS_TTS = "; ".join(
@@ -43,10 +44,20 @@ def send(**kw):
 
 def pick(kind, wanted):
     """Device index and name. wanted: None (Windows default), a number or part of the name."""
-    if not wanted:
-        info = sd.query_devices(kind=kind)
-        return info["index"], info["name"]
     devices = [d for d in sd.query_devices() if d[f"max_{kind}_channels"] > 0]
+    if not wanted:
+        # 기본 장치가 없으면 PortAudio가 -1을 준다. 엉뚱한 장치로 녹음하지 않게 대신 고르지 않는다
+        default = sd.default.device[kind]
+        for d in devices:
+            if d["index"] == default:
+                return d["index"], d["name"]
+        label, variable = KINDS[kind]
+        names = "\n".join(f"  {d['index']}: {d['name']}" for d in devices) or "  (없음)"
+        raise RuntimeError(
+            f"기본 {label}가 지정되지 않았습니다. 감지된 {label} 후보:\n{names}\n"
+            f"장치를 연결하고 Windows 소리 설정에서 기본 장치로 정하거나, "
+            f"{variable}에 번호나 이름 일부를 넣으세요."
+        )
     for d in devices:
         if wanted == str(d["index"]) or (
             not wanted.isdigit() and wanted.casefold() in d["name"].casefold()
@@ -54,6 +65,19 @@ def pick(kind, wanted):
             return d["index"], d["name"]
     names = "\n".join(f"  {d['index']}: {d['name']}" for d in devices)
     raise RuntimeError(f"No {kind} device matches {wanted!r}. Available:\n{names}")
+
+
+def pick_both():
+    """Microphone and speaker. Reports every missing device at once."""
+    found, problems = [], []
+    for kind, (_, variable) in KINDS.items():
+        try:
+            found.append(pick(kind, os.getenv(variable)))
+        except RuntimeError as e:
+            problems.append(str(e))
+    if problems:
+        raise RuntimeError("\n".join(problems))
+    return found
 
 
 def use_typecast():
@@ -191,11 +215,10 @@ def serve(mic, speaker, threshold):
 
 def main(mode):
     try:
-        mic, mic_name = pick("input", os.getenv("MOBI_PC_MIC"))
-        speaker, speaker_name = pick("output", os.getenv("MOBI_PC_SPEAKER"))
+        (mic, mic_name), (speaker, speaker_name) = pick_both()
         threshold = room_level(mic)
     except (RuntimeError, ValueError, sd.PortAudioError) as e:
-        raise SystemExit(f"PC audio device check failed: {e}") from None
+        raise SystemExit(f"PC 오디오 장치 점검 실패\n{e}") from None
     if mode == "check":
         print(f"마이크: {mic_name}", file=sys.stderr)
         print(f"스피커: {speaker_name}", file=sys.stderr)

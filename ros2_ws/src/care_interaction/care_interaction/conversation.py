@@ -3,12 +3,15 @@
 - 듣기: voice_vision_chat_whisper.py의 Whisper 듣기 (MIC_DEVICE 등 설정은 robot_runtime.py 그대로)
 - 대사: robot_runtime.make_line (PC Gemma, 기억·약·응급·날씨·시간 대답 포함)
 - 말하기: robot_runtime.Speaker (Typecast 은경)
+- 호출: "모비야"라고 부르거나 로봇이 먼저 말한 뒤에만 대답 (wake_gate.py, wake_word:=false로 끔)
 - 관찰: 카메라를 직접 열지 않고 /perception/people을 구독 (장면 판단은 people_tracker만 Gemma에 요청)
+- 소리: 같은 녹음에서 큰 소리와 말한 방향을 함께 본다 (sound_watch.py, sound_watch:=false로 끔)
 - 대시보드: 기존 dashboard_server.py를 이 노드 안에서 켬 (얼굴 등록은 /perception/register_face 액션)
 
 토픽
 - 구독: /perception/people (PersonArray), /emotion/action (RobotAction: check_on, greet)
-- 발행: /interaction/state (InteractionState, 바뀔 때만, transient_local), /interaction/heard (Utterance)
+- 발행: /interaction/state (InteractionState, 바뀔 때만, transient_local), /interaction/heard (Utterance),
+  /audio/noise_event·/audio/doa (String, JSON. 큰 소리와 말한 방향)
 
 기존 robot_runtime.py와 voice_vision_chat_whisper.py는 고치지 않고 불러서 쓴다.
 """
@@ -31,14 +34,25 @@ from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from sensor_msgs.msg import Image
 from std_msgs.msg import String
 
-from care_interfaces.msg import EmotionState, InteractionState, Person, PersonArray, RobotAction, Utterance
+from care_interfaces.msg import EmotionState, FallEvent, InteractionState, Person, PersonArray, RobotAction, Utterance
 from care_interfaces.action import RegisterFace
 from care_interaction.dashboard_link import DashboardLink
 from care_interaction.people_state import PeopleState, person_dict
+from care_interaction.sound_watch import SoundWatch
+from care_interaction.wake_gate import WakeGate
 from care_perception.people_utils import SCENE_ACTIONS, SCENE_EVENT_MAX_CHARS
 
 
 EMOTION_MAX_AGE_S = 3.0
+FALL_RESULTS = (RobotAction.FALL_OK, RobotAction.FALL_HELP, RobotAction.FALL_URGENT, RobotAction.FALL_NO_RESPONSE)
+FALL_OK_TEXT = "다행이에요. 불편한 곳이 생기면 바로 말씀해 주세요."
+FALL_HELP_TEXT = "가까운 분에게 도움을 요청해 주세요."
+FALL_NO_RESPONSE_STATUS = "응답 없음 · 사람 확인 필요"
+WAKE_TEXT = "네, 말씀하세요."
+FALL_RESULT_WAIT_S = 1.0    # 낙상 대답을 보낸 뒤 care_emotion의 판정을 기다리는 시간
+FALL_CHECK_MAX_S = 60.0     # 안부를 물은 뒤 이 시간 동안 판정이 없으면(감정 노드 멈춤 등) 일반 대화로 돌아감
+FALL_ALERT_S = 120.0        # 도움 필요·무응답 뒤 먼저 말 걸지 않는 시간 (care_emotion이 걱정 표정을 지키는 시간과 같음)
+GREET_MAX_AGE_S = 10.0      # 듣거나 말하느라 이보다 늦어진 인사 요청은 버림
 
 
 class Conversation(Node):
@@ -47,9 +61,12 @@ class Conversation(Node):
         self.declare_parameter("runtime_dir", str(Path.home() / "brain"))   # robot_runtime.py가 있는 폴더
         self.declare_parameter("python_site_packages", "")
         self.declare_parameter("whisper_model", "small")
-        self.declare_parameter("check_on_text", "괜찮으세요?")
+        self.declare_parameter("check_on_text", "괜찮으세요? 다치거나 아픈 곳이 있나요?")
         self.declare_parameter("people_max_age_s", 2.0)   # /perception/people이 이보다 오래 끊기면 관찰 없음으로 대화
         self.declare_parameter("proactive", True)         # 먼저 말 걸기
+        self.declare_parameter("wake_word", True)         # "모비야"라고 불러야 대답 (False면 들리는 말에 모두 대답)
+        self.declare_parameter("sound_watch", True)       # 큰 소리와 말한 방향을 /audio/*로 보냄
+        self.declare_parameter("bang_rms", 8000.0)        # 이보다 큰 짧은 소리를 "쿵"으로 봄 (Orin에서 재서 정함)
         self.declare_parameter("dashboard", True)         # 기존 웹 대시보드 (포트는 robot_runtime.DASHBOARD_PORT)
         self.declare_parameter("face_dir", "")            # 얼굴 특징값 폴더 = people_tracker의 runtime_dir (비우면 runtime_dir)
         self.declare_parameter("color_topic", "/camera/camera/color/image_raw")   # 대시보드 영상
@@ -67,7 +84,10 @@ class Conversation(Node):
         whisper = importlib.import_module("voice_vision_chat_whisper")
         model = self.get_parameter("whisper_model").value
         self.get_logger().info(f"Whisper {model} 모델 로딩 중...")
-        whisper.install_whisper(self.rt, whisper.WhisperEngine(model))
+        self.gate = WakeGate(self.get_parameter("wake_word").value)
+        # 부르지 않은 말은 내용을 로그에 남기지 않는다
+        engine = whisper.WhisperEngine(model, log_transcript="time" if self.gate.enabled else True)
+        whisper.install_whisper(self.rt, engine, accept=self.gate.accept)
 
         rt = self.rt
         rt.memory_store.DB_FILE = str(runtime / rt.MEMORY_DB)
@@ -76,6 +96,9 @@ class Conversation(Node):
         self.log_path = runtime / rt.LOG_FILE
         self.people = PeopleState(rt.opener_key, rt.trend_summary, Person.UNKNOWN_ID)
         self.actions = queue.Queue()
+        self.greet_at = 0.0           # 마지막 GREET를 받은 시각
+        self.fall_until = 0.0         # 낙상 때문에 이때까지 먼저 말 걸지 않음
+        self.check_ids = set()        # 대답을 기다리는 안부(CHECK_ON)의 action_id
         self.state_value = None
         self.person_id = Person.UNKNOWN_ID
         self.robot_emotion = None
@@ -87,10 +110,16 @@ class Conversation(Node):
         self.heard_pub = self.create_publisher(Utterance, "/interaction/heard", 10)
         self.create_subscription(PersonArray, "/perception/people", self.on_people, 10)
         self.create_subscription(RobotAction, "/emotion/action", self.on_action, 10)
+        self.create_subscription(FallEvent, "/perception/fall", self.on_fall, 10)
         self.create_subscription(EmotionState, "/emotion/state", self.on_emotion, 1)
         self.create_subscription(String, "/perception/scene_context", self.on_scene_context, 1)
 
+        self.noise_pub = self.create_publisher(String, "/audio/noise_event", 10)
+        self.doa_pub = self.create_publisher(String, "/audio/doa", 10)
         self.ear = rt.Listener(rt.LISTEN_MODE)
+        if self.get_parameter("sound_watch").value:
+            self.ear.new_tap = SoundWatch(runtime.resolve().parent / "gemma/voice", self.on_bang,
+                                          float(self.get_parameter("bang_rms").value), self.get_logger().info).tap
         self.mouth = rt.Speaker(rt.TTS_MODE)
         self.dashboard = None
         if self.get_parameter("dashboard").value and rt.DASHBOARD_ENABLED:
@@ -109,7 +138,8 @@ class Conversation(Node):
         self.loop_error = None
         self.loop = threading.Thread(target=self.run_worker, daemon=True)
         self.loop.start()
-        self.get_logger().info(f"대화 준비 완료 · 듣기={rt.LISTEN_MODE}, 말하기={rt.TTS_MODE}, 대사={rt.REPLY_MODE}")
+        self.get_logger().info(f"대화 준비 완료 · 듣기={rt.LISTEN_MODE}, 말하기={rt.TTS_MODE}, 대사={rt.REPLY_MODE}, "
+                               f"호출어={'모비야' if self.gate.enabled else '없음'}")
 
     # ---------- ROS 입력 ----------
     def on_people(self, message):
@@ -125,9 +155,31 @@ class Conversation(Node):
             except Exception as error:
                 self.get_logger().warning(f"관찰 기록 오류 · {error}")
 
+    def on_fall(self, event):
+        if event.level == FallEvent.CONFIRMED:   # 다가가는 동안(안부를 묻기 전)에도 먼저 말 걸지 않게
+            self.fall_until = max(self.fall_until, time.monotonic() + FALL_CHECK_MAX_S)
+
     def on_action(self, action):
-        if action.type in (RobotAction.CHECK_ON, RobotAction.GREET):
+        if action.type == RobotAction.GREET:
+            self.greet_at = time.monotonic()
+        elif action.type == RobotAction.CHECK_ON:
+            self.check_ids.add(action.action_id)
+        if action.type in (RobotAction.CHECK_ON, RobotAction.GREET) or action.type in FALL_RESULTS:
             self.actions.put(action)
+
+    def next_action(self, wait_s=0.0):
+        """다음 감정 노드 요청. wait_s 안에 낙상 결과가 오면, 같은 낙상을 다시 묻는 요청보다 먼저 돌려준다."""
+        deadline = time.monotonic() + wait_s
+        check_on = None
+        while True:
+            try:
+                action = self.actions.get(timeout=max(deadline - time.monotonic(), 0.001))
+            except queue.Empty:
+                return check_on
+            if action.type == RobotAction.CHECK_ON:
+                check_on = action
+            elif check_on is None or (action.type in FALL_RESULTS and action.action_id in self.check_ids):
+                return action
 
     def on_emotion(self, message):
         self.robot_emotion = (time.monotonic(), message)
@@ -159,24 +211,42 @@ class Conversation(Node):
             goal, feedback_callback=lambda message: on_feedback(message.feedback))
 
     # ---------- ROS 출력 ----------
-    def publish_state(self, state, person_id=None):
+    def publish_state(self, state, person_id=None, action_id=0):
         if person_id is not None:
             self.person_id = person_id or Person.UNKNOWN_ID
-        if state == self.state_value:
+        state_key = (state, action_id)
+        if state_key == self.state_value:
             return
         message = InteractionState()
         message.header.stamp = self.get_clock().now().to_msg()
         message.state = state
         message.person_id = self.person_id
+        message.action_id = action_id
         self.state_pub.publish(message)
-        self.state_value = state
+        self.state_value = state_key
 
-    def publish_heard(self, text):
+    def publish_heard(self, text, action_id=0):
         message = Utterance()
         message.header.stamp = self.get_clock().now().to_msg()
         message.person_id = self.person_id
         message.text = text
+        message.action_id = action_id
         self.heard_pub.publish(message)
+
+    def on_bang(self, level, bearing):
+        """짧고 큰 소리. 방향을 모르면 bearing_rad를 넣지 않는다."""
+        event = {"level": round(level, 2)}
+        if bearing is not None:
+            event["bearing_rad"] = round(bearing, 3)
+        self.noise_pub.publish(String(data=json.dumps(event)))
+
+    def publish_direction(self):
+        """방금 들은 말의 방향(왼쪽이 +). 부르지 않은 말은 내용처럼 방향도 보내지 않는다."""
+        tap = getattr(self.ear, "heard_tap", None)
+        if tap is None or tap.bearing is None:
+            return
+        kind = "help" if self.gate.help and not self.gate.fall_reply else "voice"
+        self.doa_pub.publish(String(data=json.dumps({"bearing_rad": round(tap.bearing, 3), "kind": kind})))
 
     # ---------- 대화 ----------
     def observation(self):
@@ -205,22 +275,39 @@ class Conversation(Node):
             return st
         return dict(st, action=action or st["action"], event=event, qwen_scene=bool(event))
 
-    def say(self, kind, st, user_text, history, opener=None, line=None, person_id=None):
+    def say(self, kind, st, user_text, history, opener=None, line=None, person_id=None, action_id=0):
         rt = self.rt
         if person_id is None:
             person_id = rt.current_user_id(st)
-        self.publish_state(InteractionState.THINKING, person_id)
+        self.publish_state(InteractionState.THINKING, person_id, action_id)
         t0 = time.time()
         if line is None:
             # 이미지 대신 b"": REPLY_MODE="slm"(Gemma 대화)은 사진을 쓰지 않는다. None이면 고정 문장으로 바뀐다
             prompt_state = self.with_scene_context(st, person_id)
             prompt_state = self.with_robot_emotion(prompt_state, person_id)
             line = rt.make_line(kind, prompt_state, user_text, b"", history, opener=opener)
-        self.publish_state(InteractionState.SPEAKING)
+        self.publish_state(InteractionState.SPEAKING, action_id=action_id)
+        getattr(self.ear, "discard", lambda: None)()   # 미리 듣던 녹음에 로봇 목소리가 섞이지 않게 함
         self.mouth.say(line)
+        self.gate.touch()
         if self.dashboard:
             self.dashboard.state.update_dialogue(ai_text=line)
         return line, time.time() - t0
+
+    def show_fall_status(self, status):
+        if self.dashboard:
+            self.dashboard.state.update_fall_status(status)
+
+    def fall_line(self, result, user_text):
+        """낙상 안부 결과에 맞는 안내.
+
+        응급 표현은 기존 코드로 emergency_alerts.csv에 남기되, 그 대답("알림 보내 드릴게요")은 쓰지 않는다.
+        실제로 알림을 보내는 기능이 없어서, 도움을 기다리기만 하면 위험하다.
+        """
+        if result == RobotAction.FALL_OK:
+            return FALL_OK_TEXT
+        self.rt.emergency_answer(user_text)
+        return self.rt.FALL_HELP_REPLY if result == RobotAction.FALL_URGENT else FALL_HELP_TEXT
 
     def run_worker(self):
         try:
@@ -233,6 +320,8 @@ class Conversation(Node):
         histories = {}
         last_opener = last_talk = last_trend_opener = 0.0
         last_by_key = {}
+        fall_check, fall_check_at = None, 0.0   # 대답을 기다리는 낙상 안부 (CHECK_ON)
+        fall_reply = ""                         # 방금 들은, 아직 판정을 못 받은 낙상 대답
         new_log = not self.log_path.exists()
         log = open(self.log_path, "a", newline="", encoding="utf-8-sig")
         writer = csv.writer(log)
@@ -249,23 +338,71 @@ class Conversation(Node):
             key = rt.current_user_id(st) or "__unidentified__"
             return key, histories.setdefault(key, [])
 
+        def opener_ok(reason):
+            """먼저 말 걸어도 되는지. 스스로 말 걸 때와 GREET 요청이 같은 간격 규칙을 쓴다."""
+            now = time.time()
+            return (now - last_by_key.get(reason, 0.0) >= rt.SAME_OPENER_GAP
+                    and now - last_opener > rt.PROACTIVE_COOLDOWN and now - last_talk > rt.QUIET_AFTER_TALK)
+
+        def answer(user_text):
+            st = self.observation()
+            key, history = session(st)
+            line, t_line = self.say("reply", st, user_text, history)
+            history += [{"role": "user", "content": f"[어르신의 말] {user_text}"},
+                        {"role": "assistant", "content": line}]
+            histories[key] = history[-rt.HISTORY_TURNS * 2:]
+            write("대답", st, user_text, line, t_line)
+
         try:
             while not self.stop_event.is_set():
-                # 0) 감정 노드 요청: 낙상 안부(check_on)는 무엇보다 먼저
-                try:
-                    action = self.actions.get_nowait()
-                except queue.Empty:
+                # 0) 감정 노드 요청: 낙상 안부(check_on)와 그 결과는 무엇보다 먼저
+                heard, fall_reply = fall_reply, ""
+                action = self.next_action(FALL_RESULT_WAIT_S if heard else 0.0)
+                if fall_check and action is None and time.monotonic() - fall_check_at > FALL_CHECK_MAX_S:
+                    self.get_logger().warning("낙상 안부 결과가 오지 않아 일반 대화로 돌아감")
+                    self.show_fall_status(FALL_NO_RESPONSE_STATUS)
+                    fall_check = None
+                    self.check_ids.clear()
+                if action is not None and action.type in FALL_RESULTS:
+                    if fall_check is not None and action.action_id not in self.check_ids:
+                        continue   # 이전 낙상의 결과
+                    fall_check = None
+                    self.check_ids.clear()
+                    self.fall_until = (0.0 if action.type == RobotAction.FALL_OK
+                                       else time.monotonic() + FALL_ALERT_S)
+                    if action.type == RobotAction.FALL_NO_RESPONSE:
+                        self.show_fall_status(FALL_NO_RESPONSE_STATUS)
+                        if heard:   # 무응답 처리 직후에 받아쓴 말도 버리지 않고 대답
+                            answer(heard)
+                            last_talk = time.time()
+                        continue
+                    self.show_fall_status("" if action.type == RobotAction.FALL_OK else "도움 필요")
+                    st = self.observation()
+                    line, t_line = self.say("fall_result", st, "", [], line=self.fall_line(action.type, heard),
+                                            person_id=action.target_person_id)
+                    write("낙상응답", st, heard, line, t_line)
+                    last_talk = time.time()
+                    continue
+                fall_quiet = fall_check is not None or time.monotonic() < self.fall_until
+                if action is not None and action.type == RobotAction.GREET and (
+                        fall_quiet or time.monotonic() - self.greet_at > GREET_MAX_AGE_S or not opener_ok("appear")):
+                    self.get_logger().info("인사 요청 건너뜀 · 낙상 대응 중이거나 방금 말했거나 늦은 요청")
                     action = None
                 if action is not None:
                     st = self.observation()
                     key, history = session(st)
                     if action.type == RobotAction.CHECK_ON:
+                        self.show_fall_status("")
                         line, t_line = self.say("check_on", st, "", history,
                                                 line=self.get_parameter("check_on_text").value,
-                                                person_id=action.target_person_id)
+                                                person_id=action.target_person_id, action_id=action.action_id)
+                        fall_check, fall_check_at = action, time.monotonic()
+                        self.check_ids.add(action.action_id)
+                        fall_quiet = True
                         self.get_logger().info(f"낙상 안부 · {line}")
                     else:
                         line, t_line = self.say("opener", st, "", history, opener="appear")
+                        last_by_key["appear"] = time.time()
                     history.append({"role": "assistant", "content": line})
                     histories[key] = history[-rt.HISTORY_TURNS * 2:]
                     write("낙상안부" if action.type == RobotAction.CHECK_ON else "인사", st, "", line, t_line)
@@ -273,20 +410,20 @@ class Conversation(Node):
 
                 # 1) 먼저 말 걸기 (기존 main()과 같은 규칙)
                 pending = self.people.take_pending() if self.get_parameter("proactive").value else None
+                if fall_quiet:   # 낙상 대응 중에는 먼저 말 걸지 않음
+                    pending = None
                 st_now = self.observation()
                 if pending and pending[0] in ("sad", "angry") and rt.vlm_dark_doubtful(st_now):
                     pending = None
                 now = time.time()
-                if (self.get_parameter("proactive").value and rt.USE_TREND and not pending
+                if (self.get_parameter("proactive").value and rt.USE_TREND and not pending and not fall_quiet
                         and now - last_trend_opener > rt.TREND_OPENER_GAP
                         and now - last_opener > rt.PROACTIVE_COOLDOWN and now - last_talk > rt.QUIET_AFTER_TALK):
                     if st_now and st_now.get("trend") and st_now["trend"][0] == "down":
                         pending, last_trend_opener = ("trend_down", st_now), now
                     elif rt.face_mood(st_now) and rt.face_mood(st_now)[0] == "down":
                         pending, last_trend_opener = ("trend_down", st_now), now
-                if pending and now - last_by_key.get(pending[0], 0.0) < rt.SAME_OPENER_GAP:
-                    pending = None
-                if pending and now - last_opener > rt.PROACTIVE_COOLDOWN and now - last_talk > rt.QUIET_AFTER_TALK:
+                if pending and opener_ok(pending[0]):
                     reason, st = pending
                     last_by_key[reason] = now
                     if st and st_now and st_now.get("face"):
@@ -298,34 +435,49 @@ class Conversation(Node):
                     write("먼저말걸기", st, "", line, t_line)
                     last_opener = time.time()
 
-                # 2) 듣기 (대시보드에서 대화를 멈췄으면 쉬기 — 기존과 같음)
-                if self.dashboard and not self.dashboard.state.conversation_enabled():
+                # 2) 듣기 (대시보드에서 대화를 멈췄으면 쉬기 — 기존과 같음. 낙상 대답은 멈춤 중에도 듣는다)
+                if not fall_check and self.dashboard and not self.dashboard.state.conversation_enabled():
                     self.dashboard.state.update_mic("대화 일시정지")
+                    getattr(self.ear, "discard", lambda: None)()   # 멈추기 전후에 한 말이 다시 켤 때 처리되지 않게 함
                     self.publish_state(InteractionState.IDLE)
                     time.sleep(0.2)
                     continue
-                self.publish_state(InteractionState.LISTENING, rt.current_user_id(self.observation()))
+                action_id = fall_check.action_id if fall_check else 0
+                listen_to = fall_check.target_person_id if fall_check else rt.current_user_id(self.observation())
+                self.gate.begin(fall_reply=bool(fall_check))
+                self.publish_state(InteractionState.LISTENING if self.gate.open else InteractionState.IDLE,
+                                   listen_to, action_id)
                 if self.dashboard:
-                    self.dashboard.state.update_mic(getattr(self.ear, "unavailable", None) or "듣는 중")
+                    self.dashboard.state.update_mic(getattr(self.ear, "unavailable", None)
+                                                    or ("듣는 중" if self.gate.open else "'모비야' 기다리는 중"))
                 try:
                     user_text = self.ear.listen()
                 finally:
-                    if self.dashboard and self.dashboard.state.conversation_enabled():
+                    if self.dashboard and (fall_check or self.dashboard.state.conversation_enabled()):
                         self.dashboard.state.update_mic(getattr(self.ear, "unavailable", None) or "대기 중")
+                if self.gate.called or user_text:
+                    self.publish_direction()
+                if self.gate.called:
+                    st = self.observation()
+                    line, t_line = self.say("wake", st, "", [], line=WAKE_TEXT)
+                    write("호출", st, "", line, t_line)
+                    last_talk = time.time()
+                    continue
                 if not user_text:
                     continue
-                self.publish_heard(user_text)
+                if self.gate.enabled:
+                    self.get_logger().info(f"들은 말 · {user_text}")
+                # 기다리는 동안 다른 노드의 CHECK_ON이 와도 낙상 노드가 대답을 받게, 기다리는 번호마다 보낸다
+                for reply_id in (sorted(self.check_ids | {action_id}) if fall_check else [action_id]):
+                    self.publish_heard(user_text, reply_id)
                 if self.dashboard:
                     self.dashboard.state.update_dialogue(user_text=user_text)
 
-                # 3) 대답
-                st = self.observation()
-                key, history = session(st)
-                line, t_line = self.say("reply", st, user_text, history)
-                history += [{"role": "user", "content": f"[어르신의 말] {user_text}"},
-                            {"role": "assistant", "content": line}]
-                histories[key] = history[-rt.HISTORY_TURNS * 2:]
-                write("대답", st, user_text, line, t_line)
+                # 3) 대답 (낙상 대답은 care_emotion의 판정을 받아 0)에서 안내)
+                if fall_check:
+                    fall_reply = user_text
+                    continue
+                answer(user_text)
                 last_talk = time.time()
         finally:
             self.publish_state(InteractionState.IDLE)

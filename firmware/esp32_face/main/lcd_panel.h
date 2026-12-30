@@ -5,7 +5,7 @@
 #include "esp_err.h"
 #include "esp_lcd_types.h"
 
-/* I2C, IO 확장 칩, RGB 패널을 차례로 켠다. 백라이트는 꺼진 채로 돌아온다.
+/* RGB 패널을 켠다. board_init() 다음에 부른다. 백라이트는 꺼진 채로 돌아온다.
  * 바운스 버퍼를 채우는 인터럽트가 이 함수를 부른 코어에서 돈다. */
 esp_err_t lcd_panel_init(esp_lcd_panel_handle_t *panel);
 

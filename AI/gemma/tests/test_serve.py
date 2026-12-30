@@ -8,6 +8,7 @@ import unittest
 from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from gemma.inference import serve, server
@@ -43,6 +44,32 @@ def free_port():
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         return sock.getsockname()[1]
+
+
+class Vision(unittest.TestCase):
+    """사진 인코더는 GPU 메모리가 넉넉할 때만 GPU에 올린다."""
+
+    def place(self, free, choice="auto"):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in (server.MODEL, server.MMPROJ, "Q.gguf"):
+                with open(Path(tmp) / name, "wb") as f:
+                    f.truncate(1024 * 2**20)   # 1GB씩 (실제로 자리를 차지하지 않는 빈 파일)
+            smi = {"side_effect": OSError} if free is None else {"return_value": SimpleNamespace(stdout=f"{free}\n")}
+            with patch.dict(os.environ, MOBI_VISION=choice), patch.object(server.subprocess, "run", **smi):
+                return server.vision_on_gpu(Path(tmp))
+
+    def test_needs_weights_and_spare(self):
+        self.assertTrue(self.place(3 * 1024 + server.VISION_SPARE_MB))
+        self.assertFalse(self.place(3 * 1024 + server.VISION_SPARE_MB - 1))
+
+    def test_no_nvidia_smi_stays_on_cpu(self):
+        self.assertFalse(self.place(None))
+
+    def test_user_choice_wins(self):
+        self.assertTrue(self.place(0, "gpu"))
+        self.assertFalse(self.place(99999, "cpu"))
+        with self.assertRaises(ValueError):
+            self.place(0, "fast")
 
 
 class Probe(unittest.TestCase):

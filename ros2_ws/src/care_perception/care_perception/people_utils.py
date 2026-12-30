@@ -50,14 +50,39 @@ EMOTIONS = ["happy", "sad", "angry", "surprised", "neutral", "unknown"]
 ACTIONS = ["smile", "cover_face", "hug", "clap", "none", "other"]
 SCENE_ACTIONS = ("wave", "sleepy", "head_down")
 SCENE_EVENT_MAX_CHARS = 240
+# 답이 길수록 느리고, 그동안 새 동작을 확인하지 못한다. 평소에는 동작만 짧게 묻고(JUDGE_PROMPT)
+# 나머지는 한 번에 하나씩 덧붙여 묻는다(ASKS)
 JUDGE_PROMPT = "\n".join([
     "사진을 보고 JSON으로만 답해. 다른 말은 쓰지 마.",
     "- person: 사진 속 사람 수 (숫자)",
     f"- emotion: {', '.join(EMOTIONS)} 중 하나",
     f"- action: {', '.join((*ACTIONS, *SCENE_ACTIONS))} 중 하나",
     "  wave는 손을 흔드는 모습, sleepy는 졸려 보이는 모습, head_down은 고개를 숙인 모습.",
-    "- event: one sentence describing what is visible in the photo (English)",
 ])
+ROOMS = ("living", "kitchen", "bedroom", "bathroom", "entrance", "unknown")
+FALLS = ("none", "resting_lying", "suspected_fall")
+POSTURES = ("standing", "sitting", "lying", "unknown")
+OUTFIT_KEYS = ("top_color", "top_type", "bottom_color")
+SCENE_KEEP = 3           # 장면 값은 최근 이 개수의 가운데 값(숫자)·다수결(낱말)로 보냄
+# 이름: (덧붙이는 질문, 답의 최대 토큰, 다시 묻는 간격(초))
+ASKS = {
+    "event": (["- event: one sentence describing what is visible in the photo (English)"], 120, 5.0),
+    "scene": ([
+        f"- room: {', '.join(ROOMS)} 중 하나. 확실하지 않으면 unknown",
+        f"- posture: {', '.join(POSTURES)} 중 하나",
+        f"- fall: {', '.join(FALLS)} 중 하나",
+        "  resting_lying은 침대·소파·이불에서 쉬는 모습, suspected_fall은 맨바닥에 쓰러진 모습. 누워 있지 않으면 none.",
+        "- to_robot: 카메라 쪽 사람의 태도. 1(부르거나 손짓함), 0(관심 없음), -1(밀어내거나 싫어함) 사이 숫자",
+        "- tone: 장면 분위기. 1(밝고 편안함), 0(평범함), -1(다투거나 위급함) 사이 숫자",
+        "- rapport: 사람이 둘 이상일 때 서로의 사이. 1(친함), 0(모름, 한 명), -1(다툼) 사이 숫자",
+        "- hazard: 바닥의 물기, 걸려 넘어질 물건, 불 같은 위험. 0(없음)부터 1(매우 위험) 사이 숫자",
+    ], 160, 5.0),
+    "outfit": (["- top_color, top_type, bottom_color: 옷 색과 종류를 영어 한 단어로. 안 보이면 unknown"], 100, 60.0),
+}
+
+
+def ask_prompt(ask=None):
+    return "\n".join([JUDGE_PROMPT, *(ASKS[ask][0] if ask else ())])
 
 
 def clip_valence(value):
@@ -103,8 +128,8 @@ def deproject(u, v, depth_m, fx, fy, cx, cy):
     return ((u - cx) * depth_m / fx, (v - cy) * depth_m / fy, depth_m)
 
 
-def parse_judge(text):
-    """장면 판단 JSON에서 사람 수, 표정, 동작 및 장면 설명을 읽는다."""
+def parse_judge(text, ask=None):
+    """장면 판단 JSON에서 사람 수, 표정, 동작 및 장면 설명을 읽는다. 덧붙여 물은 값(ASKS)은 그 이름으로 담는다."""
     try:
         data = json.loads(text)
     except (TypeError, json.JSONDecodeError):
@@ -123,11 +148,111 @@ def parse_judge(text):
     event = " ".join(event.split())[:SCENE_EVENT_MAX_CHARS] if isinstance(event, str) else ""
     if person == 0:
         emotion, action = "unknown", "none"
-    return {
+    result = {
         "person": person,
         "emotion": emotion if emotion in EMOTIONS else "unknown",
         "action": action if action in ACTIONS or action in SCENE_ACTIONS else "other",
         "event": event,
+    }
+    if ask == "scene":
+        result["scene"] = {"action": result["action"], **parse_scene(data, person)}
+    elif ask == "outfit":
+        result["outfit"] = {key: str(data.get(key) or "unknown").strip().lower()[:20]
+                            for key in OUTFIT_KEYS} if person == 1 else {}
+    return result
+
+
+def parse_scene(data, person):
+    """장면 값. 빠지거나 잘못된 값은 "모름"(0, unknown, none)으로 둔다."""
+    def number(key, low):
+        value = data.get(key)
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            return 0.0
+        return max(low, min(1.0, float(value)))
+
+    def word(key, allowed, default):
+        value = str(data.get(key, default)).strip().lower()
+        return value if value in allowed else default
+
+    return {
+        "room": word("room", ROOMS, "unknown"),
+        "hazard": number("hazard", 0.0),
+        "posture": word("posture", POSTURES, "unknown") if person == 1 else "unknown",
+        "fall": word("fall", FALLS, "none") if person else "none",
+        "to_robot": number("to_robot", -1.0) if person == 1 else 0.0,   # 여럿이면 누구의 태도인지 알 수 없음
+        "tone": number("tone", -1.0) if person else 0.0,
+        "rapport": number("rapport", -1.0) if person > 1 else 0.0,
+    }
+
+
+def is_settled(stable, judgments):
+    """가장 최근 판단이 확정된 동작과 같은지. 다르거나 아직 확정 전이면 다음 판단을 쉬지 않고 바로 보낸다."""
+    return stable is not None and bool(judgments) and stable["action"] == judgments[-1]["action"]
+
+
+def scene_event(judgments):
+    """가장 최근 장면 설명. 그 뒤에 사람 수나 동작이 바뀌었으면 지난 이야기이므로 쓰지 않는다."""
+    now = judgments[-1]
+    for j in reversed(judgments):
+        if (j["person"], j["action"]) != (now["person"], now["action"]):
+            return ""
+        if j["event"]:
+            return j["event"]
+    return ""
+
+
+class OutfitMemory:
+    """등록된 사람의 오늘 옷차림. 셋 중 몇 개가 같은지로 일치 정도를 낸다.
+
+    옷차림 낱말 자체는 정책 노드에 보내지 않는다. 받는 쪽 비교는 윗옷 색이 다른 두 사람도 31%를 같은 사람으로
+    봐서(2026-12-29 계산), 손님이 어르신으로 바뀔 수 있다.
+    """
+
+    def __init__(self):
+        self.seen = {}
+
+    def match(self, person_id, outfit):
+        """얼굴로 알아본 사람의 옷을 기억하고 전에 본 옷과의 일치 정도(0~1)를 돌려준다. 모르는 사람은 0."""
+        if person_id == "unknown" or not outfit or "unknown" in outfit.values():
+            return 0.0
+        before = self.seen.get(person_id, outfit)
+        self.seen[person_id] = dict(outfit)
+        return sum(before[key] == outfit[key] for key in OUTFIT_KEYS) / len(OUTFIT_KEYS)
+
+
+def gemma_context(scenes, person_id, outfit_match=0.0):
+    """장면 값(오래된 것 → 최근 것) → /perception/gemma_context 내용 (rl_training/README.md 7장 gemma_scene_v2).
+
+    동작은 넣지 않는다. 다수결을 거친 동작은 /perception/people과 /perception/scene_context가 보낸다.
+    """
+    recent = list(scenes)[-SCENE_KEEP:]
+    last = recent[-1]
+
+    same = [d for d in recent if d["action"] == last["action"]]   # 태도와 분위기는 동작이 바뀌면 새로 센다
+
+    def middle(key, among=recent):
+        return round(float(median(d[key] for d in among)), 3)
+
+    def common(key, default):
+        value, count = Counter(d[key] for d in recent).most_common(1)[0]
+        return value if count > len(recent) // 2 else default
+
+    # 사진 한 장으로 낙상이라 하지 않는다. 두 번 이어서 그렇게 봤을 때만 "의심"으로 보낸다
+    # none의 confidence는 0으로 보낸다. 받는 쪽이 상태와 상관없이 이 숫자를 낙상 정도로 읽는다
+    fall = last["fall"]
+    if fall == "suspected_fall" and not (len(recent) > 1 and recent[-2]["fall"] == fall):
+        fall = "none"
+    return {
+        "schema_version": "gemma_scene_v2",
+        "person_id": person_id,
+        "room_type": common("room", "unknown"),
+        "posture": last["posture"],
+        "fall_assessment": {"state": fall, "confidence": 0.55 if fall == "suspected_fall" else 0.0 if fall == "none" else 1.0},
+        "owner_visitor_rapport": middle("rapport"),
+        "person_intent_to_robot": middle("to_robot", same),
+        "vlm_appearance_match": round(outfit_match, 3),
+        "scene_social_tone": middle("tone", same),
+        "visual_hazard_score": middle("hazard"),
     }
 
 
@@ -217,17 +342,18 @@ def judgments_for(judgments, person_id, now, max_age):
 
 
 class CoverEnd:
-    """얼굴이 다시 보이면 그 전에 찍은 cover_face 판단을 다수결에서 뺀다.
+    """얼굴이 다시 보이면 그 전에 찍은 cover_face와 "사람 없음" 판단을 다수결에서 뺀다.
 
     저장 개수(JUDGMENT_KEEP)를 늘리면 끝난 얼굴 가림이 더 오래 남는다. 얼굴이 계속 보이는 것은
     가림이 끝났다는 확실한 근거이고 Gemma 판단보다 빨리(5Hz) 알 수 있다.
+    빈 방을 찍은 "사람 없음"도 남겨 두면, 들어온 사람이 곧 얼굴을 가렸을 때 나간 것으로 본다.
     다른 동작은 얼굴이 보인다고 틀린 판단이 되지 않으므로 그대로 둔다.
     """
 
     def __init__(self):
         self.since = None                 # 얼굴이 계속 보이기 시작한 시각 (안 보이면 None)
         self.frame_at = float("-inf")
-        self.ended_at = float("-inf")     # 이 시각 전에 찍은 cover_face는 쓰지 않음
+        self.ended_at = float("-inf")     # 이 시각 전에 찍은 cover_face와 "사람 없음"은 쓰지 않음
 
     def update(self, frame_at, face_present):
         if frame_at - self.frame_at > COVER_END_SEC:   # 중간에 영상이 끊겼으면 처음부터
@@ -242,7 +368,8 @@ class CoverEnd:
             self.ended_at = self.since
 
     def keep(self, judgments):
-        return [j for j in judgments if j["action"] != "cover_face" or j["captured_at"] >= self.ended_at]
+        return [j for j in judgments
+                if (j["action"] != "cover_face" and j["person"] > 0) or j["captured_at"] >= self.ended_at]
 
 
 def stable_state(recent):

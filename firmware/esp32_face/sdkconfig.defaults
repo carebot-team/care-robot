@@ -29,3 +29,6 @@ CONFIG_LV_BUILD_DEMOS=n
 
 # 틱 1ms. 기본값(10ms)이면 LVGL이 30ms 주기를 정확히 못 맞춘다
 CONFIG_FREERTOS_HZ=1000
+
+# UART 포트에는 시리얼 프레임만 나가야 해서 로그는 USB 포트(ESP32-S3 내장 USB)로 보낸다
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y

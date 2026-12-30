@@ -11,9 +11,7 @@ Waveshare ESP32-S3 4.3" 터치 화면 펌웨어. 얼굴 표정(LVGL), 머리 터
 |---|---|
 | `face/` | 얼굴 화면 코드. LVGL 9 코드만 있어서 PC 시뮬레이터와 ESP32에서 그대로 같이 쓴다 |
 | `sim/` | PC 시뮬레이터 (보드 없이 표정 확인용). `sim/lvgl`은 LVGL v9.5.0 서브모듈 |
-| `main/` | 보드용 ESP-IDF 코드. 화면을 켜고 `face/`의 얼굴을 띄운다. 지금은 3초마다 다음 표정으로 바뀐다 |
-
-머리 터치와 시리얼은 아직 없다. 다음 작업에서 추가한다.
+| `main/` | 보드용 ESP-IDF 코드. Orin이 시리얼로 보낸 표정을 `face/`로 보여 주고, 머리 터치를 Orin에 보낸다 |
 
 ## 화면 켜기 (`main/`)
 
@@ -27,8 +25,18 @@ ESP-IDF v5.5 터미널에서 실행한다. 보드는 **UART**라고 적힌 USB-C
 git submodule update --init firmware/esp32_face/sim/lvgl  # 처음 한 번 (LVGL v9.5.0)
 cd firmware/esp32_face
 idf.py build
-idf.py -p COM번호 flash monitor   # 끝내기: Ctrl+]
+idf.py -p COM번호 flash
 ```
+
+UART 포트로는 Orin과 주고받는 프레임만 나간다. **로그는 `USB`라고 적힌 다른 USB-C 포트**로 나가므로, 보려면 그 포트도 꽂고 그쪽 COM 번호로 `idf.py -p COM번호 monitor`를 쓴다.
+
+Orin이 없으면 2초 뒤 졸린 표정이 된다 (하트비트 끊김). `idf.py menuconfig` → `Mobi face`에서 확인용 기능을 켤 수 있다.
+
+| 설정 | 하는 일 |
+|---|---|
+| `MOBI_DEMO` | Orin 없이 3초마다 다음 표정, 로그에 fps |
+| `MOBI_SHOW_TOUCH` | 만진 곳에 노란 점 |
+| `MOBI_TEST_PATTERN` | 얼굴 대신 화면 시험 그림 |
 
 ### 켜지는 순서
 
@@ -87,11 +95,25 @@ idf.py -p COM번호 flash monitor   # 끝내기: Ctrl+]
 
 시험용 펌웨어에서 버퍼 채우기를 직접 하면서 쟀다. 코어 0이어도 가로 여백이 좁으면 다른 표정에서 드물게 346us로 넘친 적이 있어 여백을 넓혔다.
 
+### 머리 터치 (`touch.c`)
+
+- 터치 칩은 GT911이다. INT를 L로 잡고 리셋을 풀면 I2C 주소가 0x5D로 정해진다.
+- 안 닿아 있으면 인터럽트만 기다리고 I2C를 쓰지 않는다. 닿아 있는 동안은 66ms마다(약 15Hz) `움직임`을 보낸다.
+- 톡, 쓰다듬기, 손 대기 구분은 Orin의 `touch_gesture.py`가 한다. 보드는 좌표만 보낸다.
+
+### 시리얼 (`serial_link.c`, `serial_frame.c`)
+
+[시리얼 규격](../../docs/serial_protocol.md) v0.1을 따른다.
+
+- 태스크 두 개가 코어 1에서 돈다. `serial_rx`는 받은 프레임 처리, 1초마다 STATUS, 하트비트 확인을 하고, `serial_tx`만 UART에 쓴다. 여러 태스크가 보내도 큐를 거쳐서 프레임이 섞이지 않는다.
+- `SET_EYE_GAZE`는 팀 합의 전이라 받아도 아무것도 하지 않는다.
+- 표정 번호는 `s_expressions[]` 표로 바꾼다. `face_expr_t` 순서와 상관없다.
+
 ### 조심할 것
 
 - GPIO0, 3, 45, 46은 부팅 방식을 정하는 핀인데 이 보드는 화면 신호(G3, VSYNC, G4, HSYNC)로도 쓴다. GPIO0은 BOOT 버튼이기도 해서, 화면이 켜진 동안 BOOT를 누르지 않는다.
 - CH422G는 I2C 주소가 곧 명령이다. 0x24(설정)와 0x38(출력)을 쓰니 같은 버스에 이 주소의 장치를 달지 않는다.
-- 지금은 로그가 UART 포트로 나간다. 시리얼 명령을 넣을 때는 로그를 끄거나 다른 포트로 옮긴다 ([시리얼 규격](../../docs/serial_protocol.md) 1장).
+- UART로 `printf`를 하지 않는다. Orin 파서가 프레임 사이에 섞인 글자를 매번 걸러야 한다. 부팅할 때 ROM이 찍는 글자는 막을 수 없어서 Orin이 버린다.
 
 ## 얼굴 (`face/`)
 

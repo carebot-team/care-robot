@@ -33,6 +33,10 @@ def generate_launch_description():
         key: ParameterValue(LaunchConfiguration(key), value_type=str)
         for key in ("runtime_dir", "python_site_packages", "engine", "color_topic", "depth_topic", "info_topic")
     }
+    perception.update({key: ParameterValue(LaunchConfiguration(key), value_type=str)
+                       for key in ("lying_check", "lying_photo_dir", "vlm_url")})
+    perception.update({key: ParameterValue(LaunchConfiguration(key), value_type=float)
+                       for key in ("camera_height_m", "camera_tilt_deg")})
     people = {
         key: ParameterValue(LaunchConfiguration(key), value_type=str)
         for key in ("runtime_dir", "python_site_packages", "color_topic", "depth_topic", "info_topic", "vlm_url")
@@ -47,6 +51,10 @@ def generate_launch_description():
     talk["color_topic"] = ParameterValue(LaunchConfiguration("color_topic"), value_type=str)
     talk["vlm_url"] = ParameterValue(LaunchConfiguration("vlm_url"), value_type=str)   # 대시보드가 같은 서버 상태를 표시하게
     talk["dashboard"] = ParameterValue(LaunchConfiguration("dashboard"), value_type=bool)
+    talk["wake_word"] = ParameterValue(LaunchConfiguration("wake_word"), value_type=bool)
+    talk["sound_watch"] = ParameterValue(LaunchConfiguration("sound_watch"), value_type=bool)
+    talk["bang_rms"] = ParameterValue(LaunchConfiguration("bang_rms"), value_type=float)
+    talk["proactive"] = ParameterValue(LaunchConfiguration("proactive"), value_type=bool)
     return LaunchDescription([
         DeclareLaunchArgument("start_camera", default_value="true"),
         DeclareLaunchArgument("enable_motion", default_value="false"),
@@ -66,6 +74,15 @@ def generate_launch_description():
         DeclareLaunchArgument("talk_runtime_dir", default_value=str(home / "brain")),
         DeclareLaunchArgument("whisper_model", default_value="small"),
         DeclareLaunchArgument("dashboard", default_value="true"),
+        DeclareLaunchArgument("wake_word", default_value="true"),   # "모비야"라고 불러야 대답
+        DeclareLaunchArgument("proactive", default_value="true"),   # 정책 노드가 greet로 말을 걸게 할 때만 false
+        DeclareLaunchArgument("sound_watch", default_value="true"),   # 큰 소리와 말한 방향을 /audio/*로 보냄
+        DeclareLaunchArgument("bang_rms", default_value="8000.0"),
+        # 천천히 쓰러진 사람 확인. Gemma 판단을 실제 사진으로 확인하기 전에는 log(기록만)로 둔다
+        DeclareLaunchArgument("lying_check", default_value="log"),
+        DeclareLaunchArgument("camera_height_m", default_value="0.0"),
+        DeclareLaunchArgument("camera_tilt_deg", default_value="0.0"),
+        DeclareLaunchArgument("lying_photo_dir", default_value=""),
         OpaqueFunction(function=start_camera),
         # 대화 노드를 켜면 "괜찮으세요?"는 대화 노드(은경)가 말하고, 대답은 care_emotion이 판단한다
         IncludeLaunchDescription(
@@ -92,6 +109,9 @@ def generate_launch_description():
         Node(package="care_interaction", executable="conversation",
              output="screen", parameters=[talk], respawn=True, respawn_delay=2.0,
              condition=IfCondition(LaunchConfiguration("conversation"))),
+        Node(package="care_navigation", executable="sound_turn", output="screen",   # "도와줘"나 큰 소리 쪽으로 돌기
+             parameters=[{"enable_motion": ParameterValue(LaunchConfiguration("enable_motion"), value_type=bool)}],
+             condition=IfCondition(LaunchConfiguration("sound_watch"))),
         Node(package="care_perception", executable="realsense_fall",
              output="screen", parameters=[perception]),
         Node(package="care_perception", executable="people_tracker",

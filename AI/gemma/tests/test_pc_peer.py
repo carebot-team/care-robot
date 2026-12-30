@@ -2,6 +2,7 @@ import base64
 import importlib
 import io
 import json
+import subprocess
 import sys
 import unittest
 from contextlib import redirect_stdout
@@ -9,7 +10,7 @@ from unittest.mock import MagicMock, patch
 
 import numpy as np
 
-from gemma.integration.audio import peer_command
+from gemma.integration.audio import check, peer_command
 
 DEVICES = [
     dict(index=0, name="Speakers", max_input_channels=0, max_output_channels=2),
@@ -25,9 +26,9 @@ def blocks(*levels):
 class PcPeerTests(unittest.TestCase):
     def setUp(self):
         self.sd = MagicMock()
-        self.sd.query_devices.side_effect = lambda kind=None: (
-            DEVICES[1 if kind == "input" else 0] if kind else DEVICES
-        )
+        self.sd.PortAudioError = type("PortAudioError", (Exception,), {})
+        self.sd.query_devices.return_value = DEVICES
+        self.sd.default.device = dict(input=1, output=0)
         self.read = self.sd.RawInputStream.return_value.__enter__.return_value.read
         # PortAudio가 없는 장치에서도 시험할 수 있게 sounddevice를 가짜로 바꾼다
         with patch.dict(sys.modules, sounddevice=self.sd):
@@ -55,6 +56,43 @@ class PcPeerTests(unittest.TestCase):
         self.assertEqual(self.peer.pick("input", "2"), (2, "USB Mic"))
         with self.assertRaisesRegex(RuntimeError, "1: Laptop Mic"):
             self.peer.pick("input", "Speakers")
+
+    def test_missing_default_input_lists_candidates(self):
+        self.sd.default.device = dict(input=-1, output=0)
+        with patch.dict("os.environ", {}, clear=True):
+            with self.assertRaises(SystemExit) as stop:
+                self.peer.main("check")
+        message = stop.exception.code
+        for part in ("마이크", "1: Laptop Mic", "2: USB Mic", "MOBI_PC_MIC"):
+            self.assertIn(part, message)
+        self.assertNotIn("MOBI_PC_SPEAKER", message)
+        self.sd.RawInputStream.assert_not_called()
+
+    def test_missing_default_output(self):
+        self.sd.default.device = dict(input=1, output=-1)
+        with self.assertRaisesRegex(RuntimeError, "(?s)스피커.*0: Speakers.*MOBI_PC_SPEAKER"):
+            self.peer.pick("output", None)
+
+    def test_explicit_device_works_without_defaults(self):
+        self.sd.default.device = dict(input=-1, output=-1)
+        chosen = {"MOBI_PC_MIC": "usb", "MOBI_PC_SPEAKER": "0"}
+        with patch.dict("os.environ", chosen, clear=True):
+            self.assertEqual(self.peer.pick_both(), [(2, "USB Mic"), (0, "Speakers")])
+
+    def test_failed_check_has_no_traceback_only_on_pc(self):
+        failed = subprocess.CalledProcessError(1, "peer")
+        with patch("gemma.integration.audio.sp.run", side_effect=failed):
+            with patch.dict("os.environ", {"MOBI_AUDIO": "pc"}, clear=True):
+                with self.assertRaises(SystemExit) as stop:
+                    check()
+                self.assertEqual(stop.exception.code, 1)
+                failed.returncode = 3221225477  # Windows 비정상 종료
+                with self.assertRaises(subprocess.CalledProcessError):
+                    check()
+                failed.returncode = 1
+            with patch.dict("os.environ", {"MOBI_SSH": "orin"}, clear=True):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    check()
 
     def test_capture_ends_after_silence(self):
         now = [0.0]

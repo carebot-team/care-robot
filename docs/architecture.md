@@ -1,6 +1,6 @@
 # 모비 (Mobi) — 저장소 구조
 
-> 상태: v0.5 (2026-12-23) · 4장 토픽 약속은 v1 (2026-12-02 확정) 그대로
+> 상태: v0.5 (2026-12-23) · 4장 토픽 약속은 v1 (2026-12-02 확정)에 낙상 응답용 항목을 추가 (2026-12-28, AI 브랜치)
 > 하드웨어·전원 설계는 [Notion 시스템 구성 (확정본)](https://app.notion.com/p/41588052fe5d81ad92b8ead11e941313)이 원본이다. 이 문서는 저장소 구조와 모듈 간 약속만 정한다.
 
 ## 1. 목적
@@ -82,7 +82,7 @@ care-robot/
 
 ## 4. 모듈 간 연결 (토픽 약속 v1)
 
-> 상태: v1 (2026-12-02 확정). 바꿀 때는 4.8의 방법을 따른다.
+> 상태: v1 (2026-12-02 확정). 2026-12-28에 `RobotAction`의 `fall_*` 값과 `InteractionState`, `Utterance`의 `action_id`를 추가했다. 기존 항목은 그대로다. 바꿀 때는 4.8의 방법을 따른다.
 > 메시지·액션 정의 원본은 [`ros2_ws/src/care_interfaces/msg/`](../ros2_ws/src/care_interfaces/msg/)와 [`action/`](../ros2_ws/src/care_interfaces/action/)이다. 이 장과 `.msg`·`.action` 파일이 다르면 정의 파일을 따르고, 이 장을 고친다.
 
 **토픽이란:** ROS 프로그램(노드)끼리 메시지를 주고받는 이름 붙은 채널이다. 단톡방과 비슷하다. 한 노드가 `/hardware/touch` 같은 토픽에 메시지를 올리면(발행), 그 토픽을 구독하는 노드가 모두 받는다. 보내는 쪽은 누가 받는지 몰라도 되고, 토픽 이름과 메시지 양식만 맞추면 된다. 이 장은 그 이름과 양식을 정한 약속표다.
@@ -106,11 +106,11 @@ care-robot/
 | 토픽 | 메시지 | 보내는 쪽 → 받는 쪽 | 언제 보내나 | QoS |
 |---|---|---|---|---|
 | `/perception/people` | `PersonArray` | perception → emotion, interaction, hardware(쳐다보기) | 계속, 5Hz | 기본 |
-| `/perception/fall` | `FallEvent` | perception → emotion | 사건 (의심·확정) | 기본 |
+| `/perception/fall` | `FallEvent` | perception → emotion, interaction(낙상 중 먼저 말 걸지 않기) | 사건 (의심·확정) | 기본 |
 | `/hardware/touch` | `Touch` | hardware → emotion | 사건 (톡·쓰다듬기·손 대기가 판정될 때) | 기본 |
 | `/hardware/body` | `BodyEvent` | hardware → emotion | 사건 (들어 올림·내려놓음·기울어짐) | 기본 |
 | `/emotion/state` | `EmotionState` | emotion → interaction(말투·대시보드) | 바뀔 때 + 1Hz | 기본 |
-| `/robot/expression` | `Expression` | emotion → hardware | 바뀔 때 | transient_local |
+| `/robot/expression` | `Expression` | emotion → hardware, emotion(낙상 표정 지키기) | 바뀔 때 | transient_local |
 | `/emotion/action` | `RobotAction` | emotion → navigation, interaction | 사건 (행동을 정할 때) | 기본 |
 | `/navigation/result` | `NavigationResult` | navigation → emotion | 사건 (이동이 끝날 때) | 기본 |
 | `/interaction/state` | `InteractionState` | interaction → emotion | 바뀔 때 | transient_local |
@@ -122,7 +122,11 @@ care-robot/
 - 코드에는 약속 v1에 없는 `std_msgs/String` 토픽도 있다. 정식 메시지로 바꿀지는 아직 정하지 않았다(6장). 정책 노드는 `rl_training/ros2_bridge/care_policy_node.py`이다.
   - `/perception/face_display`: perception → interaction(대시보드)
   - `/perception/scene_context`: perception → interaction, 정책 노드
-  - `/perception/gemma_context`, `/audio/noise_event`, `/audio/doa`: 정책 노드가 구독한다. `main`에는 아직 이 토픽을 보내는 ROS 노드가 없다
+  - `/audio/noise_event`: interaction → navigation(`sound_turn`), 정책 노드. 짧고 큰 소리 `{"level": 0.65~1, "bearing_rad"}`
+  - `/audio/doa`: interaction → navigation(`sound_turn`), 정책 노드. 로봇에게 한 말의 방향 `{"bearing_rad", "kind": "voice"|"help"}`
+  - 두 토픽의 `bearing_rad`는 로봇 정면이 0, 왼쪽이 +이고, 방향을 모르면 넣지 않거나 보내지 않는다
+  - `/perception/gemma_context`: perception(`people_tracker`) → 정책 노드. Gemma가 본 방, 분위기, 태도, 위험물, 자세 등. 새로 판단할 때마다 한 번 (형식은 `rl_training/README.md` 7장). 지금 정책 노드는 5Hz로 오는 `/perception/scene_context`를 받으면 이 값을 덮어쓴다
+  - `/perception/posture`: perception(`realsense_fall`) → 정책 노드. 상체 기울기 `{"torso_angle_deg": 0~90}`, 한 명일 때 5Hz. 정책 노드에 받는 코드는 아직 없다
   - `/rl/shadow_decision`: 정책 노드가 발행한다
   - Gazebo 시뮬레이터에서만 쓰는 토픽은 이 목록에 넣지 않았다
 
@@ -134,15 +138,15 @@ care-robot/
 |---|---|---|
 | `Person` | `person_id`, `id_confidence`, `position`, `face_emotion`, `valence`, `action` | face_emotion: happy, sad, angry, surprised, neutral, unknown / action: smile, cover_face, hug, clap, none, other (AI 브랜치 `robot_runtime.py`의 값과 같음) |
 | `PersonArray` | `header`, `people[]` | |
-| `FallEvent` | `level`, `person_id`, `position`, `confidence` | level: suspect, confirmed |
+| `FallEvent` | `level`, `person_id`, `position`, `confidence` | level: suspect, confirmed / confirmed의 confidence가 0.75보다 낮으면(0은 제외) 안부만 묻고, 대답이 없어도 가족 알림은 보내지 않음 |
 | `Touch` | `part`, `gesture`, `duration` | part: head, body / gesture: tap, stroke, hold |
 | `BodyEvent` | `kind` | lifted, put_down, tilted |
 | `EmotionState` | `mood`, `intensity`, `person_id`, `intimacy` | mood 처음 값: neutral, happy, sulky, worried |
 | `Expression` | `face`, `gesture`, `gaze`, `target_person_id` | face: `face_ui.h` 표정 이름 소문자 / gesture: none, nod, shake, wave, flap, droop / gaze: follow, search, hold |
-| `RobotAction` | `action_id`, `type`, `target_person_id`, `target_point` | type: greet, check_on, approach, patrol, stop |
+| `RobotAction` | `action_id`, `type`, `target_person_id`, `target_point` | type: greet, check_on, approach, patrol, stop / 낙상 안부 결과: fall_ok, fall_help, fall_urgent, fall_no_response |
 | `NavigationResult` | `action_id`, `result`, `message` | result: succeeded, failed, canceled |
-| `InteractionState` | `state`, `person_id` | idle, listening, thinking, speaking |
-| `Utterance` | `person_id`, `text` | |
+| `InteractionState` | `state`, `person_id`, `action_id` | state: idle, listening, thinking, speaking / action_id: 낙상 확인 번호, 일반 대화는 0 |
+| `Utterance` | `person_id`, `text`, `action_id` | action_id: 낙상 확인 번호, 일반 대화는 0 |
 
 ### 4.3.1 액션
 
@@ -164,7 +168,7 @@ care-robot/
 
 **시연 2 (쓰다듬기, 친밀도):** `/hardware/touch` (body, stroke) → care_emotion이 기분·친밀도를 올리고 `/emotion/state`, `/robot/expression` (happy, flap) → care_hardware가 화면과 팔을 움직임. 친밀도가 높을수록 다른 표정·몸짓을 고른다.
 
-**시연 3 (쓰러진 사람에게 다가가기):** `/perception/fall` (suspect → confirmed) → care_emotion이 `/robot/expression` (worried, gaze follow)과 `/emotion/action` (approach, target_point = 쓰러진 위치) → care_navigation이 Nav2 `NavigateToPose`로 이동 → `/navigation/result` (succeeded) → care_emotion이 `/emotion/action` (check_on) → care_interaction이 "괜찮으세요?" 하고 말함.
+**시연 3 (쓰러진 사람에게 다가가기):** `/perception/fall` (suspect → confirmed) → care_emotion이 `/robot/expression` (worried, gaze follow)과 `/emotion/action` (approach, target_point = 쓰러진 위치) → care_navigation이 Nav2 `NavigateToPose`로 이동 → `/navigation/result` (succeeded) → care_emotion이 `/emotion/action` (check_on) → care_interaction이 "괜찮으세요?" 하고 말함 → 대답을 `/interaction/heard`로 보냄 → care_emotion이 판단해 `/emotion/action` (fall_ok, fall_help, fall_urgent, fall_no_response) → care_interaction이 결과에 맞는 안내를 말함. 안부부터 결과까지 같은 `action_id`를 쓴다.
 
 ### 4.5 직접 만들지 않는 표준 토픽
 

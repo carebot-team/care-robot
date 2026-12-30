@@ -1,0 +1,112 @@
+"""괜찮다고 해서 일어난 뒤 곧 다시 쓰러져도 새 낙상으로 알리는지, 실제 낙상 추적기로 시험한다. 카메라와 YOLO는 쓰지 않는다."""
+
+from pathlib import Path
+import sys
+from types import ModuleType, SimpleNamespace
+
+import pytest
+
+pytest.importorskip("care_interfaces.msg")
+from std_msgs.msg import Header  # noqa: E402
+
+from care_interfaces.msg import FallEvent, RobotAction  # noqa: E402
+from care_perception import realsense_fall  # noqa: E402
+
+ORIN = Path(__file__).resolve().parents[4] / "AI/orin"
+STAND = dict(center_y=0.45, box_ratio=0.4, torso_angle=5.0, fall_like=False, depth_y_m=0.0)
+LIE = dict(center_y=0.80, box_ratio=2.0, torso_angle=85.0, fall_like=True, depth_y_m=0.6)
+
+
+@pytest.fixture
+def watch(monkeypatch):
+    pose = ModuleType("pose_tensorrt_test")   # TensorRT가 없는 PC에서도 추적기만 불러온다
+    pose.DEFAULT_ENGINE = pose.TensorRTPose = pose.decode_pose = pose.draw_pose = pose.letterbox = None
+    monkeypatch.setitem(sys.modules, "pose_tensorrt_test", pose)
+    monkeypatch.setitem(sys.modules, "cv2", ModuleType("cv2"))
+    monkeypatch.delitem(sys.modules, "pose_fall_runtime", raising=False)
+    monkeypatch.syspath_prepend(str(ORIN))
+    from pose_fall_runtime import FallMetrics, MotionFallTracker
+
+    tracker = MotionFallTracker()
+    now, events = [100.0], []
+    monkeypatch.setattr(realsense_fall, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    node = realsense_fall.RealSenseFall.__new__(realsense_fall.RealSenseFall)
+    node.processor = SimpleNamespace(tracker=tracker, dismiss_fall_alert=tracker.dismiss_fall_alert)
+    node.last_fall_evidence, node.last_level = float("-inf"), None
+
+    def publish(header, position, level):
+        events.append(level)
+        node.last_level = level
+
+    node.publish_event = publish
+
+    def see(posture, seconds):
+        """그 자세로 seconds초 동안 10fps로 보인다."""
+        for _ in range(round(seconds * 10)):
+            now[0] += 0.1
+            metrics = FallMetrics(wide=False, tilted=False, low=False, depth_x_m=0.0, depth_m=2.0, **posture)
+            state, _, motion = tracker.update(metrics, now[0])
+            node.handle_status(Header(), dict(motion, state=state, people=1, depth_x_m=0.0,
+                                              depth_y_m=posture["depth_y_m"], depth_m=2.0))
+
+    see(STAND, 3)
+    return SimpleNamespace(node=node, see=see, falls=lambda: events.count(FallEvent.CONFIRMED))
+
+
+def test_second_fall_soon_after_okay_is_reported(watch):
+    watch.see(LIE, 5)
+    assert watch.falls() == 1
+    watch.node.on_action(RobotAction(type=RobotAction.FALL_OK))
+    watch.see(STAND, 4)   # 첫 낙상에서 9초 뒤, 15초 경고 유지 안
+    watch.see(LIE, 3)
+    assert watch.falls() == 2
+
+
+def test_staying_down_after_okay_is_not_a_new_fall(watch):
+    watch.see(LIE, 5)
+    watch.node.on_action(RobotAction(type=RobotAction.FALL_OK))
+    watch.see(LIE, 30)
+    assert watch.falls() == 1
+
+
+def test_other_results_keep_the_alert(watch):
+    watch.see(LIE, 5)
+    watch.node.on_action(RobotAction(type=RobotAction.FALL_HELP))
+    watch.see(LIE, 30)
+    assert watch.falls() == 1
+
+
+def test_person_lying_behind_a_standing_visitor_is_listed(monkeypatch):
+    """화면에 더 크게 보이는 방문객이 서 있어도 뒤에 누운 사람을 상태에 넣는다. TensorRT 추론만 가짜다."""
+    np, _ = pytest.importorskip("numpy"), pytest.importorskip("cv2")
+
+    def person(box, shoulder, hip):
+        keypoints = np.zeros((17, 3), dtype=np.float32)
+        keypoints[[5, 6]], keypoints[[11, 12]] = (*shoulder, 0.9), (*hip, 0.9)
+        return {"box": np.array(box, dtype=np.float32), "keypoints": keypoints, "score": 0.9}
+
+    visitor = person((20, 20, 220, 470), (120, 130), (120, 270))
+    lying = person((330, 330, 600, 410), (390, 370), (490, 372))
+    sitting = person((330, 330, 500, 440), (410, 345), (410, 420))    # 바닥에 다리를 뻗고 앉음
+    seen = [visitor, lying]
+    pose = ModuleType("pose_tensorrt_test")
+    pose.DEFAULT_ENGINE = "none"
+    pose.TensorRTPose = lambda path: SimpleNamespace(infer=lambda x: None, close=lambda: None)
+    pose.letterbox = lambda image: (None, 1.0, 0, 0)
+    pose.decode_pose = lambda *args: seen
+    pose.draw_pose = lambda image, detections, threshold: image.copy()
+    monkeypatch.setitem(sys.modules, "pose_tensorrt_test", pose)
+    monkeypatch.delitem(sys.modules, "pose_fall_runtime", raising=False)
+    monkeypatch.syspath_prepend(str(ORIN))
+    from pose_fall_runtime import FallPoseProcessor
+
+    processor = FallPoseProcessor()
+    frame = dict(depth_image=np.full((480, 640), 2000, dtype=np.uint16), depth_scale=0.001,
+                 depth_intrinsics=SimpleNamespace(fx=600.0, fy=600.0, ppx=320.0, ppy=240.0))
+    image = np.zeros((480, 640, 3), dtype=np.uint8)
+    _, status = processor.process_bgr(image, **frame)
+    assert status["people"] == 2 and [p["box"] for p in status["lying"]] == [(330.0, 330.0, 600.0, 410.0)]
+    assert status["lying"][0]["position"] == pytest.approx((170 / 300, 132 / 300, 2.0))
+    seen[:] = [visitor, sitting]
+    assert processor.process_bgr(image, **frame)[1]["lying"] == []
+    monkeypatch.delitem(sys.modules, "pose_fall_runtime")

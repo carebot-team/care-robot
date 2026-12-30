@@ -1,5 +1,6 @@
 """Feed synchronized D435 frames to the existing TensorRT estimator."""
 
+import json
 import math
 from pathlib import Path
 import site
@@ -10,10 +11,12 @@ from types import SimpleNamespace
 import message_filters
 import rclpy
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
+from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from sensor_msgs.msg import CameraInfo, Image
+from std_msgs.msg import String
 
-from care_interfaces.msg import FallEvent, Person
+from care_interfaces.msg import FallEvent, InteractionState, Person, RobotAction
+from care_perception.lying_check import LyingCheck, ask_gemma
 
 
 def read_image(np, message, dtype, channels=1):
@@ -38,6 +41,12 @@ class RealSenseFall(Node):
         self.declare_parameter("depth_topic", "/camera/camera/aligned_depth_to_color/image_raw")
         self.declare_parameter("info_topic", "/camera/camera/color/camera_info")
         self.declare_parameter("person_id", Person.UNKNOWN_ID)
+        # 천천히 쓰러진 사람 확인: off, log(판단만 기록), on(안부까지). lying_check.py 참고
+        self.declare_parameter("lying_check", "log")
+        self.declare_parameter("camera_height_m", 0.0)    # 바닥에서 카메라까지 (0이면 모름)
+        self.declare_parameter("camera_tilt_deg", 0.0)    # 카메라가 아래를 보면 +
+        self.declare_parameter("lying_photo_dir", "")     # 판단에 쓴 사진을 저장할 폴더 (비우면 저장 안 함)
+        self.declare_parameter("vlm_url", "http://127.0.0.1:18081/v1/chat/completions")
         runtime = Path(self.get_parameter("runtime_dir").value).expanduser()
         site_packages = self.get_parameter("python_site_packages").value
         if site_packages:
@@ -54,7 +63,29 @@ class RealSenseFall(Node):
         self.last_level = None
         self.camera_info = None
         self.last_warning = float("-inf")
+        self.lying = None
+        mode = self.get_parameter("lying_check").value
+        if mode not in ("off", "log", "on"):
+            raise ValueError(f"lying_check는 off, log, on 중 하나여야 합니다: {mode}")
+        if mode != "off":
+            import cv2
+            self.cv2 = cv2
+            height = float(self.get_parameter("camera_height_m").value)
+            photos = self.get_parameter("lying_photo_dir").value
+            url = self.get_parameter("vlm_url").value
+            self.lying = LyingCheck(
+                mode, lambda jpeg, request: ask_gemma(url, jpeg, request), self.report_lying, self.get_logger().info,
+                height, float(self.get_parameter("camera_tilt_deg").value), Path(photos).expanduser() if photos else None)
+            if mode == "on" and height <= 0:
+                self.get_logger().warning("camera_height_m을 몰라 누운 사람에게 안부를 묻지 않고 기록만 합니다.")
+            self.create_subscription(
+                InteractionState, "/interaction/state",
+                lambda m: self.lying.talking(m.state == InteractionState.THINKING, time.monotonic()),
+                QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self.publisher = self.create_publisher(FallEvent, "/perception/fall", 10)
+        self.posture = self.create_publisher(String, "/perception/posture", 1)
+        self.next_posture_at = 0.0
+        self.create_subscription(RobotAction, "/emotion/action", self.on_action, 10)
         self.create_subscription(
             CameraInfo, self.get_parameter("info_topic").value, self.on_info, qos_profile_sensor_data
         )
@@ -69,6 +100,13 @@ class RealSenseFall(Node):
         )
         self.sync.registerCallback(self.on_frames)
         self.get_logger().info("D435 RGB·정렬된 Depth·카메라 보정 정보 대기 중")
+
+    def on_action(self, action):
+        """괜찮다고 하면 15초 경고 유지를 풀어, 그사이 다시 쓰러져도 새 낙상으로 알린다."""
+        if action.type == RobotAction.FALL_OK:
+            self.processor.dismiss_fall_alert()
+            self.last_fall_evidence = float("-inf")
+            self.last_level = None
 
     def on_info(self, info):
         self.camera_info = info
@@ -109,6 +147,29 @@ class RealSenseFall(Node):
                 self.last_warning = now
             return
         self.handle_status(color.header, status)
+        self.publish_posture(status)
+        if self.lying is not None:
+            self.check_lying(color.header, status, image)
+
+    def publish_posture(self, status):
+        """상체 기울기(0도 똑바로, 90도 누움)를 5Hz로 보낸다. 한 명일 때만 누구 것인지 알 수 있다."""
+        now = time.monotonic()
+        if now < self.next_posture_at or status["people"] != 1 or status["torso_angle"] is None:
+            return
+        self.next_posture_at = now + 0.2
+        self.posture.publish(String(data=json.dumps({"torso_angle_deg": round(status["torso_angle"], 1)})))
+
+    def check_lying(self, header, status, image):
+        now = time.monotonic()
+        if self.last_level == FallEvent.CONFIRMED:
+            self.lying.handled(now)
+        self.lying_header = header
+        self.lying.step(now, status["people"], status["lying"],
+                        lambda: self.cv2.imencode(".jpg", image)[1].tobytes(),
+                        (status["depth_x_m"], status["depth_y_m"], status["depth_m"]))
+
+    def report_lying(self, position, confidence):
+        self.publish_event(self.lying_header, position, FallEvent.CONFIRMED, confidence)
 
     def handle_status(self, header, status):
         now = time.monotonic()
@@ -135,14 +196,14 @@ class RealSenseFall(Node):
         if confirmed:
             self.publish_event(header, position, FallEvent.CONFIRMED)
 
-    def publish_event(self, header, position, level):
+    def publish_event(self, header, position, level, confidence=1.0):
         event = FallEvent()
         event.header = header
         event.person_id = self.get_parameter("person_id").value
         event.level = level
         event.position.x, event.position.y, event.position.z = position
         # The tracker provides rule evidence, with no calibrated probability.
-        event.confidence = 1.0 if level == FallEvent.CONFIRMED else 0.5
+        event.confidence = confidence if level == FallEvent.CONFIRMED else 0.5
         self.publisher.publish(event)
         self.last_level = level
         self.get_logger().info(f"D435 낙상 이벤트 · {level} · 깊이 {position[2]:.2f}m")
@@ -158,6 +219,8 @@ def main():
         pass
     finally:
         if node is not None:
+            if node.lying is not None:
+                node.lying.close()
             node.processor.close()
             node.destroy_node()
         rclpy.try_shutdown()

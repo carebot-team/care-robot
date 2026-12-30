@@ -7,4 +7,20 @@ menu "Mobi face"
             Cycle through color bars, data lines, gradient and border
             to check the LCD wiring and timing.
 
+    config MOBI_DEMO
+        bool "Cycle through the expressions without Orin"
+        depends on !MOBI_TEST_PATTERN
+        default n
+        help
+            Show the next expression every 3 seconds and log the frame rate
+            instead of following the serial commands.
+
+    config MOBI_SHOW_TOUCH
+        bool "Show a dot where the screen is touched"
+        depends on !MOBI_TEST_PATTERN
+        default n
+        help
+            Draw a dot on the face at the touched position to check
+            the touch coordinates.
+
 endmenu

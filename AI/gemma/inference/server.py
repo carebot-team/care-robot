@@ -16,6 +16,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MODEL = "gemma-4-E4B-it-Q4_K_M.gguf"
+MMPROJ = "mmproj-F16.gguf"
+VISION_SPARE_MB = 1024   # 가중치 말고도 대화 기억과 계산에 쓸 GPU 메모리
 
 
 def weights():
@@ -70,6 +72,29 @@ def probe(at):
     return "gemma"
 
 
+def vision_on_gpu(base):
+    """사진 인코더도 GPU에 올릴지 정한다. CPU에서 돌리면 장면 판단마다 사진을 읽느라 느리다.
+
+    남은 GPU 메모리가 가중치 전체 + VISION_SPARE_MB보다 적으면 CPU에 둔다. 모자란 채로 올리면 Windows가
+    느린 공유 메모리를 써서 오히려 더 느려질 수 있다. MOBI_VISION=gpu 또는 cpu로 직접 정할 수 있다.
+    """
+    choice = os.environ.get("MOBI_VISION", "auto").lower()
+    if choice not in ("auto", "gpu", "cpu"):
+        raise ValueError("MOBI_VISION must be auto, gpu or cpu")
+    if choice != "auto":
+        return choice == "gpu"
+    try:
+        out = subprocess.run(
+            ["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
+            capture_output=True, text=True, timeout=10, check=True,
+        ).stdout
+        free = int(out.split()[0])
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+        return False
+    need = sum((base / n).stat().st_size for n in (MODEL, MMPROJ, "Q.gguf")) / 2**20
+    return free >= need + VISION_SPARE_MB
+
+
 def alive():
     return server.poll() is None
 
@@ -95,12 +120,11 @@ def session(fixed=0):
         "-m",
         str(base / MODEL),
         "--mmproj",
-        str(base / "mmproj-F16.gguf"),
+        str(base / MMPROJ),
         "--lora",
         str(p),
         "-ngl",
         "43",
-        "--no-mmproj-offload",
         "-np",
         "1",
         "-c",
@@ -118,11 +142,18 @@ def session(fixed=0):
         "--fit",
         "off",
     ]
+    vision = vision_on_gpu(base)
+    if not vision:
+        cmd.append("--no-mmproj-offload")
+    print("Image encoder: " + ("GPU" if vision else "CPU"))
     server = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         for _ in range(150):
             if server.poll() is not None:
-                raise RuntimeError("llama-server exited: " + str(server.returncode))
+                raise RuntimeError(
+                    "llama-server exited: " + str(server.returncode)
+                    + (". GPU memory may be short; retry with MOBI_VISION=cpu" if vision else "")
+                )
             try:
                 if http("/health")["status"] == "ok":
                     break

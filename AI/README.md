@@ -36,7 +36,7 @@ AI/
 │   ├── kanana/               # Windows 카나나 서버와 SSH 터널
 │   └── qwen/                 # Orin Qwen 비전 서버
 ├── pc/                       # Whisper STT 서버
-├── orin/                     # 기존 Orin 앱과 대시보드 보존
+├── orin/                     # Orin 앱과 대시보드 (ROS 2 노드가 불러서 씀)
 ├── reports/                  # 전환 기록·학습 이력·성능 비교
 └── README.md                 # 구성과 실행 순서
 ```

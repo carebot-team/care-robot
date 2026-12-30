@@ -40,12 +40,18 @@ def peer_command(mode):
 
 
 def check():
-    sp.run(
-        peer_command("check"),
-        check=True,
-        timeout=25,
-        stdin=sp.DEVNULL,
-    )
+    try:
+        sp.run(
+            peer_command("check"),
+            check=True,
+            timeout=25,
+            stdin=sp.DEVNULL,
+        )
+    except sp.CalledProcessError as e:
+        # 1은 pc_peer가 원인을 이미 안내하고 끝난 경우다. 비정상 종료 코드는 그대로 드러낸다
+        if os.environ.get("MOBI_AUDIO") != "pc" or e.returncode != 1:
+            raise
+        raise SystemExit(1) from None
 
 
 def close(process):

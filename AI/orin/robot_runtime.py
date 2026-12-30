@@ -44,8 +44,9 @@ LISTEN_MODE = os.environ.get("MOBI_LISTEN_MODE", "mic")  # "keyboard" | "mic" | 
 LISTEN_SEC = 2               # 말이 시작되기를 기다리는 시간(초). 짧을수록 먼저 말 걸기가 빨라짐
 END_SILENCE_SEC = 0.8        # mic 모드: 말하다가 이만큼 조용하면 말이 끝난 것으로 봄(초)
 MAX_SPEECH_SEC = 10          # mic 모드: 한 번에 최대로 듣는 시간(초)
-MIC_DEVICE = "plughw:CARD=Device,DEV=0"  # USB PnP Sound Device (카드 번호가 바뀌어도 이름으로 선택)
+MIC_DEVICE = "plughw:CARD=Device,DEV=0"  # ReSpeaker가 없을 때 쓰는 USB PnP 마이크 (ReSpeaker는 find_mic이 자동으로 찾음)
 SILENCE_RMS = 300            # mic 모드: 이보다 작은 소리는 '조용함'으로 처리 (실측해서 조정)
+RESPEAKER_SILENCE_RMS = 900  # ReSpeaker 음성 인식용 채널은 조용할 때도 100~500이 나와 기준을 높임 (12/28 Orin 실측)
 STT_LANGUAGE = "ko"          # Moonshine 한국어 tiny 모델
 
 TTS_MODE = "typecast"        # "print"(글자만) | "typecast"(클라우드, 인터넷 필요) | "melo" | "supertonic"
@@ -89,7 +90,7 @@ MAX_REPLY_CHARS = 70         # 두 문장 합이 이보다 길면 첫 문장만 
 SHOW_RAW = False             # True면 sLM 원문([정리 전])과 [반복 감지]를 화면에 표시 (디버그용)
 USE_WEATHER = True           # True: 날씨 관련 말이면 weather.py로 실제 날씨를 [참고]에 넣음 (실패하면 "모른다" 힌트)
 USE_CLOCK = True             # True: "몇 시야" 같은 말이면 Orin 시계로 현재 시각을 [참고]에 넣음
-USE_SITUATION = True         # True: 매 턴 맨 앞에 [지금 상황] 줄(날짜·시각·날씨)을 넣음 (6차 학습 모델용)
+USE_SITUATION = True         # True: 매 턴 맨 앞에 [지금 상황] 줄(날짜·시각·날씨)을 넣음. 날씨는 날씨 이야기일 때만
 VOTE_FRAMES = 5              # 사람 유무·감정에 쓰는 최근 판단 개수
 ACTION_VOTE_FRAMES = 3       # 짧은 행동은 최근 3회만 따로 다수결
 VOTE_MIN_FRAMES = 3          # 시작 직후 최소 3회는 본 다음 상태를 확정
@@ -143,7 +144,7 @@ JUDGE_PROMPT = "\n".join([
 ])
 
 PERSONA = (
-    "너는 돌봄 로봇 'AI'야. 앞에 있는 사람과 다정하게 대화해.\n"
+    "너는 돌봄 로봇 '모비'야. 앞에 있는 사람과 다정하게 대화해.\n"
     "- 한국어 존댓말로 1~2문장만 말해. 한자·영어는 쓰지 마.\n"
     "- 사진과 관찰 결과에서 확실한 것만 말하고, 모르면 모른다고 해.\n"
     "- 위치는 '왼쪽/가운데/오른쪽'처럼 말하고, 거리(몇 cm)는 추측하지 마.\n"
@@ -175,7 +176,7 @@ WEEKDAY = "월화수목금토일"
 HINTS = [
     (("뉴스",), INFO_UNKNOWN),
     (("이름", "누구야", "누구세요", "넌 누구", "너 누구"),
-     "네 이름은 AI야. '저는 돌봄 로봇 AI예요'처럼 말해."),
+     "네 이름은 모비야. '저는 돌봄 로봇 모비예요'처럼 말해."),
     (("아파", "아프", "통증", "쑤셔", "결려"),
      "진단하지 말고, 보호자나 의료진에게 알리자고 꼭 말해."),
     (("무서", "겁나", "겁이", "두려"),
@@ -184,7 +185,7 @@ HINTS = [
      "앞 대화나 [기억]에 있는 것만 말해. 없으면 지어내지 말고 '제가 그건 못 들었어요. 다시 말씀해 주실래요?'처럼 말해."),
 ]
 SLM_SYSTEM = (
-    "너는 어르신 곁에서 지내는 다정한 돌봄 로봇 'AI'야.\n"
+    "너는 어르신 곁에서 지내는 다정한 돌봄 로봇 '모비'야.\n"
     "- 존댓말로 1~2문장만 짧게 말해.\n"
     "- [보이는 모습]은 카메라로 본 상대의 상태야. 그 기분에 맞게 반응해.\n"
     "- 사람이 말을 했으면 그 말에 먼저 대답해. 사람이 한 말을 그대로 따라 하지 마.\n"
@@ -319,10 +320,35 @@ def keyboard_input(timeout):
     return line
 
 
+def find_mic():
+    """(ALSA 장치, 채널 수, 쓸 채널, 조용함 기준). ReSpeaker XVF3800이 있으면 음성 인식용 채널을 쓴다.
+
+    채널을 평균 내면 음성 인식용 소리가 망가지므로 원래 채널 수로 녹음해 하나만 고른다.
+    규칙과 MOBI_MIC_NAME, MOBI_MIC_CHANNEL은 Gemma 음성 모드(AI/gemma/voice/devices.py)와 같다.
+    """
+    import importlib.util
+    path = Path(__file__).resolve().parents[1] / "gemma/voice/devices.py"
+    if not path.exists():
+        return MIC_DEVICE, 1, 0, SILENCE_RMS
+    spec = importlib.util.spec_from_file_location("mobi_voice_devices", path)
+    devices = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = devices      # dataclass가 모듈을 찾을 수 있게 함
+    spec.loader.exec_module(devices)
+    try:
+        mic = devices.capture_device()
+    except (RuntimeError, ValueError) as error:
+        if os.environ.get("MOBI_MIC_NAME"):   # 직접 고른 마이크가 없으면 다른 마이크로 바꾸지 않는다
+            print(f"[경고] 마이크 선택 실패: {error}")
+            return "plughw:CARD=none,DEV=0", 1, 0, SILENCE_RMS
+        return MIC_DEVICE, 1, 0, SILENCE_RMS
+    return mic.alsa, mic.channels, mic.channel, RESPEAKER_SILENCE_RMS if mic.respeaker else SILENCE_RMS
+
+
 class Listener:
     """listen() → 사람이 한 말(글자). 아무 말 없으면 ''"""
 
     CHUNK_SEC = 0.1                      # mic 모드: 0.1초씩 끊어서 소리 크기를 봄
+    new_tap = tap = None                 # 녹음 중인 소리를 함께 볼 곳 (대화 노드의 sound_watch.py가 넣음)
 
     def __init__(self, mode):
         self.mode = mode
@@ -367,9 +393,10 @@ class Listener:
 
     def _start_recorder(self):
         """들을 때만 arecord를 실행해 대화 처리 중 버퍼가 넘치지 않게 함."""
+        device, self.channels, self.channel, self.silence = find_mic()
         self.rec = subprocess.Popen(
-            ["arecord", "-q", "-D", MIC_DEVICE, "-f", "S16_LE", "-r", "16000",
-             "-c", "1", "-t", "raw"],
+            ["arecord", "-q", "-D", device, "-f", "S16_LE", "-r", "16000",
+             "-c", str(self.channels), "-t", "raw"],
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
 
     def _stop_recorder(self):
@@ -391,12 +418,15 @@ class Listener:
         n = int(16000 * self.CHUNK_SEC)
         chunks, started, quiet, waited, total = [], False, 0.0, 0.0, 0.0
         pre = deque(maxlen=3)             # 말 시작 직전 0.3초도 같이 넣어 첫 글자 잘림 방지
+        self.tap = self.new_tap() if self.new_tap else None
         while True:
-            raw = self.rec.stdout.read(n * 2)
-            if not raw:
+            raw = self.rec.stdout.read(n * 2 * self.channels)
+            if len(raw) < n * 2 * self.channels:
                 raise RuntimeError("마이크 녹음이 끊김 (arecord 확인)")
-            x = np.frombuffer(raw, dtype=np.int16)
-            loud = float(np.sqrt(np.mean(x.astype(np.float64) ** 2))) >= SILENCE_RMS
+            x = np.frombuffer(raw, dtype=np.int16)[self.channel::self.channels]
+            loud = float(np.sqrt(np.mean(x.astype(np.float64) ** 2))) >= self.silence
+            if self.tap:
+                self.tap.chunk(x, loud)
             if not started:
                 pre.append(x)
                 waited += self.CHUNK_SEC
@@ -1118,13 +1148,19 @@ def hints_for(text):
     return list(dict.fromkeys(hints))                  # 같은 힌트 두 번 방지
 
 
-def situation_line():
-    """[지금 상황] 11월 16일 월요일 오후 3시 53분, 서울 강서구 대체로 맑음 16도"""
+def weather_topic(user_text, history):
+    """지금 말이나 바로 앞 어르신 말이 날씨·외출·옷 이야기인지 ("오늘 춥네" → "그러게" 까지 이어 줌)"""
+    said = [m["content"] for m in history if m["role"] == "user"][-1:] + [user_text or ""]
+    return any(WEATHER_SAY.search(t) or any(w in t for w in WEATHER_ASK) for t in said)
+
+
+def situation_line(with_weather=True):
+    """[지금 상황] 11월 16일 월요일 오후 3시 53분, 서울 강서구 대체로 맑음 16도 (날씨는 with_weather일 때만)"""
     now = datetime.now()
     ampm = "오전" if now.hour < 12 else "오후"
     line = (f"[지금 상황] {now.month}월 {now.day}일 {WEEKDAY[now.weekday()]}요일 "
             f"{ampm} {now.hour % 12 or 12}시 {now.minute}분")
-    w = weather.weather_short() if USE_WEATHER else None
+    w = weather.weather_short() if USE_WEATHER and with_weather else None
     return line + (f", {w}" if w else "")
 
 
@@ -1651,7 +1687,9 @@ def slm_line(kind, st, user_text, history, fallback):
         if direct:
             return direct
     messages = [{"role": "system", "content": SLM_SYSTEM + SLM_EMERGENCY_GUIDANCE}]
-    lines = [situation_line()] if USE_SITUATION else []
+    # 날씨는 날씨 이야기일 때만 넣음. 항상 넣으면 이름만 물어도 "오늘 쌀쌀하네요"를 덧붙임
+    talk_weather = kind == "reply" and weather_topic(user_text, history)
+    lines = [situation_line(talk_weather)] if USE_SITUATION else []
     # 대답할 때는 평온·행동 없음이면 관찰을 빼서 "편안하신가요?" 반복을 줄임 (먼저 말 걸 때는 항상 넣음)
     calm = st is None or (st["present"] and st["emotion"] in ("neutral", "unknown")
                           and not ACT_KO.get(st["action"]))
@@ -1685,10 +1723,10 @@ def slm_line(kind, st, user_text, history, fallback):
     current = "\n".join(lines)
     messages += fit_history(len(messages[0]["content"]) + len(current), history)
     messages.append({"role": "user", "content": current})
-    # 날씨를 말해도 되는 경우: 실제 날씨 값을 넣어 줬을 때, 또는 사람이 직접 날씨를 말했을 때 ("오늘 춥다")
+    # 날씨를 말해도 되는 경우: 날씨 이야기 중일 때 (실제 값도 이때만 넣음)
     real_weather = any("날씨:" in l for l in lines) or (bool(lines) and lines[0].startswith("[지금 상황]")
                                                         and lines[0].count(",") >= 1)
-    weather_ok = real_weather or (kind != "opener" and bool(WEATHER_SAY.search(user_text or "")))
+    weather_ok = real_weather or talk_weather
 
     recent = [m["content"] for m in history if m["role"] == "assistant"][-2:]
     line = ""
@@ -1913,6 +1951,7 @@ def main():
             # 2) 듣기 (이 동안에도 관찰은 계속됨)
             if dashboard and not dashboard.conversation_enabled():
                 dashboard.update_mic("대화 일시정지")
+                getattr(ear, "discard", lambda: None)()   # 멈추기 전후에 한 말이 다시 켤 때 처리되지 않게 함
                 time.sleep(0.2)
                 continue
             if dashboard:

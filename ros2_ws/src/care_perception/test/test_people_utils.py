@@ -4,8 +4,8 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from care_perception.people_utils import (
-    CoverEnd, JudgeRequest, check_cover, confirm_cover, judgments_for,
-    person_without_face, stable_state,
+    ASKS, SCENE_KEEP, CoverEnd, JudgeRequest, OutfitMemory, ask_prompt, check_cover, confirm_cover, gemma_context, is_settled,
+    judgments_for, parse_judge, person_without_face, scene_event, stable_state,
 )
 
 MAX_AGE = 20.0
@@ -85,6 +85,17 @@ def test_old_cover_face_is_dropped_when_face_returns():
     assert end.keep(COVERED + again) == again
     clap = [judgment("unknown", "clap", captured_at=90.0)]
     assert end.keep(clap) == clap
+
+
+def test_old_empty_room_is_dropped_when_face_appears():
+    # 빈 방을 찍은 판단이 남아 있어도, 들어온 사람이 곧 얼굴을 가렸을 때 "나갔다"고 하지 않는다
+    empty = [dict(judgment("unknown", "none", captured_at=t), person=0) for t in (90.0, 93.0, 96.0)]
+    end = cover_end((96.0, False), (97.0, True), (97.5, True), (98.0, True), (99.0, False))
+    assert person_without_face(stable_for(empty, "unknown"), 100.0, 98.0, MAX_AGE) is False
+    assert person_without_face(stable_for(end.keep(empty), "unknown"), 100.0, 98.0, MAX_AGE) is True
+    # 얼굴이 보인 뒤에 찍은 "사람 없음"은 실제로 나간 것이므로 그대로 쓴다
+    left = [dict(judgment("unknown", "none", captured_at=t), person=0) for t in (99.0, 99.5, 100.0)]
+    assert person_without_face(stable_for(end.keep(empty + left), "unknown"), 100.0, 98.0, MAX_AGE) is False
 
 
 def test_brief_face_does_not_end_cover():
@@ -261,3 +272,78 @@ def test_abort_after_finish_is_harmless():
         assert reply["choices"][0]["message"]["content"] == "{}"
     finally:
         server.close()
+
+
+REPLY = {"person": 1, "emotion": "neutral", "action": "wave", "event": "A person waves.", "posture": "sitting",
+         "room": "living", "fall": "none", "to_robot": 1, "tone": 0.5, "rapport": 0.9, "hazard": 0.25,
+         "top_color": "Gray", "top_type": "cardigan", "bottom_color": "black"}
+
+
+def answer(ask, **change):
+    return parse_judge(json.dumps({**REPLY, **change}), ask)[ask]
+
+
+def test_scene_values_are_read():
+    scene = answer("scene")
+    assert (scene["room"], scene["posture"], scene["to_robot"], scene["hazard"]) == ("living", "sitting", 1.0, 0.25)
+    assert scene["rapport"] == 0.0                           # 한 명뿐이면 사람 사이의 관계는 없다
+    assert not {"scene", "outfit"} & set(parse_judge(json.dumps(REPLY)))
+
+
+def test_extra_question_is_added_one_at_a_time():
+    assert all(ask_prompt(ask).startswith(ask_prompt()) for ask in ASKS)
+    assert "room" not in ask_prompt("event") and "event" not in ask_prompt("scene") and "event" not in ask_prompt()
+
+
+def test_bad_scene_values_become_unknown():
+    scene = answer("scene", room="garage", posture=3, fall="yes", to_robot="high", tone=float("nan"), hazard=7)
+    assert (scene["room"], scene["posture"], scene["fall"]) == ("unknown", "unknown", "none")
+    assert (scene["to_robot"], scene["tone"], scene["hazard"]) == (0.0, 0.0, 1.0)
+    assert answer("outfit", top_color=None)["top_color"] == "unknown"
+
+
+def test_several_people_or_nobody():
+    crowd = answer("scene", person=2)
+    assert crowd["rapport"] == 0.9 and crowd["to_robot"] == 0.0 and crowd["posture"] == "unknown"
+    assert answer("outfit", person=2) == {}
+    empty = answer("scene", person=0, fall="suspected_fall")
+    assert (empty["fall"], empty["tone"], empty["room"], empty["hazard"]) == ("none", 0.0, "living", 0.25)
+
+
+def test_one_wrong_photo_does_not_change_context():
+    good, wrong = answer("scene"), answer("scene", room="bathroom", hazard=1, tone=-1, fall="suspected_fall")
+    context = gemma_context([good, good, wrong], "A")
+    assert context["room_type"] == "living" and context["visual_hazard_score"] == 0.25
+    assert context["scene_social_tone"] == 0.5 and context["fall_assessment"]["state"] == "none"
+    assert gemma_context([good, wrong, wrong], "A")["fall_assessment"] == {"state": "suspected_fall", "confidence": 0.55}
+    assert "action" not in context                            # 동작은 다수결을 거친 것만 다른 토픽으로 나간다
+    assert SCENE_KEEP == 3
+
+
+def test_attitude_follows_a_new_action_at_once():
+    calm, waving = answer("scene", action="none", to_robot=0, tone=0), answer("scene")
+    context = gemma_context([calm, calm, waving], "A")
+    assert context["person_intent_to_robot"] == 1.0 and context["scene_social_tone"] == 0.5
+
+
+def test_outfit_match_only_for_known_person():
+    memory, outfit = OutfitMemory(), answer("outfit")
+    assert memory.match("A", outfit) == 1.0
+    assert round(memory.match("A", {**outfit, "top_color": "red"}), 2) == 0.67
+    assert memory.match("unknown", outfit) == 0.0 and memory.match("B", {}) == 0.0
+
+
+def test_settled_only_when_latest_agrees():
+    calm = [judgment("A", "none")] * 3
+    assert not is_settled(None, []) and is_settled(stable_state(calm), calm)
+    waved = calm + [judgment("A", "wave")]
+    assert not is_settled(stable_state(waved), waved)         # 다시 확인하는 중 → 쉬지 않고 바로 판단
+    waved = waved + [judgment("A", "wave")]
+    assert is_settled(stable_state(waved), waved)
+
+
+def test_scene_event_is_dropped_when_action_changes():
+    told = {**judgment("A", "none"), "event": "A person sits."}
+    assert scene_event([told, judgment("A", "none")]) == "A person sits."
+    assert scene_event([told, judgment("A", "wave")]) == ""
+    assert scene_event([judgment("A", "none")]) == ""

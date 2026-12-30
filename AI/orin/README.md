@@ -51,7 +51,7 @@ export TYPECAST_API_KEY
 
 ### 2. 서버 실행 순서
 
-1. **PC** (PowerShell, 저장소 최상위 폴더). `MOBI_SSH`는 호스트 키를 미리 확인한 Orin SSH 별칭입니다.
+1. **PC** (PowerShell, 저장소 최상위 폴더). `MOBI_SSH`는 호스트 키를 미리 확인한 Orin SSH 별칭입니다. 아래 경로는 예시이니 실제 경로로 바꾸세요. `MOBI_WEIGHTS`에는 [세 파일](../gemma/README.md#pc-준비)이 모두 있는 폴더를 넣습니다.
 
    ```powershell
    $env:MOBI_WEIGHTS = 'C:\models\mobi'
@@ -63,8 +63,35 @@ export TYPECAST_API_KEY
    Gemma 서버 창(127.0.0.1:8081)과 Whisper 창(127.0.0.1:8082)을 열고, Orin `18081`→PC `8081`, Orin `18083`→PC `8082`, PC `18090`→Orin `8090` 터널을 연결합니다. 8081에 다른 서버가 떠 있으면 Gemma 모델과 Q LoRA인지 확인하고, 아니면 오류로 멈춥니다. 이 창은 켜 둡니다.
 2. **Orin**: `bash ~/care-robot/ros2_ws/start-mobi-ros.sh` (저장소 위치에 맞게 바꿉니다)
 3. 대시보드: PC 브라우저에서 `http://127.0.0.1:18090`
+4. `대화 준비 완료`가 나오면 “모비야”라고 부릅니다. 자세한 규칙은 [대화 노드 설명](../../ros2_ws/src/care_bringup/README.md#대화-노드-conversation-orin-전용)에 있습니다.
 
 Orin 방화벽과 SSH 설정은 [예전 연결 순서](../legacy/SETUP.md#2-서버-실행-순서)와 같습니다. Gemma가 꺼지거나 터널이 끊기면 장면 판단은 `unknown`/`other`, 대화는 고정 문장으로 이어집니다.
+
+#### 짧은 명령으로 켜기
+
+매번 같은 값을 입력하지 않으려면 PC와 Orin에 작은 실행 파일을 한 번만 만들어 둡니다. 주소와 경로가 들어가므로 저장소에는 올리지 않습니다.
+
+**PC** (PowerShell). 경로와 SSH 별칭을 실제 값으로 바꿔 붙여넣습니다. 다음부터는 `~\mobi.cmd`만 입력합니다.
+
+```powershell
+@'
+@echo off
+set "MOBI_WEIGHTS=C:\models\mobi"
+set "MOBI_SERVER=C:\llama\llama-server.exe"
+set "MOBI_SSH=my-orin"
+call "C:\path\to\care-robot\AI\gemma\start-mobi-ros-pc.cmd"
+'@ | Set-Content "$HOME\mobi.cmd" -Encoding ascii
+```
+
+**Orin**. 저장소 위치에 맞게 바꿔 붙여넣습니다. 다음부터는 `~/mobi.sh`만 입력합니다. 바퀴 주행은 꺼진 채로 시작합니다.
+
+```bash
+cat > ~/mobi.sh <<'EOF'
+#!/usr/bin/env bash
+exec bash "$HOME/care-robot/ros2_ws/start-mobi-ros.sh" enable_motion:=false "$@"
+EOF
+chmod +x ~/mobi.sh
+```
 
 ### 3. 코드별 역할
 

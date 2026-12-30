@@ -1,0 +1,4 @@
+# 모비 화면 보드 (Waveshare ESP32-S3-Touch-LCD-4.3, UART 포트의 CH343P)
+# plugdev 그룹이 포트를 열 수 있게 하고 /dev/mobi_face 이름을 만든다.
+# 같은 칩을 쓰는 다른 보드와 헷갈리지 않게 시리얼 번호까지 맞춘다. 보드를 바꾸면 번호를 고친다.
+SUBSYSTEM=="tty", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="55d3", ATTRS{serial}=="5C94138161", SYMLINK+="mobi_face", GROUP="plugdev", MODE="0660"

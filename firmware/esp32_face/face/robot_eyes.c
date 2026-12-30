@@ -16,7 +16,7 @@
  *   lv_anim 이 0→256 값을 흘려주고, 그 비율만큼 모든 숫자를 섞는다(보간).
  *   깜빡임·둘러보기는 그 위에 따로 얹힌다:
  *     실제 눈 높이   = 표정 높이 × 눈마다 뜬 정도(open_l/open_r) × 깜빡임 비율
- *     실제 가로 위치 = 기본 위치 + 둘러보기 이동량
+ *     실제 가로 위치 = 기본 위치(모은 만큼 안쪽) + 둘러보기 이동량 + 떨림 이동량
  *     실제 세로 위치 = 표정 세로 이동 + 통통 이동량
  *   눈 주변 효과(반짝이·눈물·하트 등)는 robot_fx.c 가 맡고,
  *   프리셋의 fx 칸에 어떤 효과를 켤지 적어 둔다.
@@ -62,6 +62,7 @@ typedef struct {
     int32_t open_r;     /* 오른쪽 눈 뜬 정도 (%) */
     uint32_t fx;        /* 켤 효과 (robot_fx.h 의 FX_* 를 | 로 묶음) — 보간하지 않고 바로 바뀜 */
     int32_t stare;      /* 정면 응시 (%) — 100이면 둘러보기를 멈추고 앞만 봄. 표에서 안 적으면 0 */
+    int32_t gather;     /* 두 눈을 각각 가운데로 모으는 거리 (px) — 걱정. 표에서 안 적으면 0 */
 } eye_preset_t;
 
 /* 표정별 숫자 표 — face_expr_t(face_ui.h) 와 같은 순서 */
@@ -69,8 +70,8 @@ static const eye_preset_t s_presets[FACE_EXPR_COUNT] = {
     /*                         w     h   radius ofs_y lid_top slope lid_bot open_l open_r  fx */
     [FACE_EXPR_NEUTRAL]      = { EYE_W, EYE_H, EYE_R,  0,   0,    0,   0,   100, 100, FX_NONE },
     [FACE_EXPR_HAPPY]        = { 210,   220,   100,  -10,   0,    0,  45,   100, 100, FX_BOUNCE | FX_SPARKLE | FX_BLUSH },
-    [FACE_EXPR_WORRIED]      = { 190,   230,    90,   10,  10,  -20,   0,   100, 100, FX_SWEAT },
-    [FACE_EXPR_SAD]          = { 190,   200,    80,   30,  15,  -30,   0,   100, 100, FX_TEARS },
+    [FACE_EXPR_WORRIED]      = { 150,   210,    75,  -10,   0,  -22,   0,   100, 100, FX_TREMBLE, .gather = 45, .stare = 100 },
+    [FACE_EXPR_SAD]          = { 220,   190,    85,   55,  38,  -22,   0,   100, 100, FX_TEARS, .stare = 100 },
     [FACE_EXPR_SURPRISED]    = { 280,   360,   140,   45,   0,    0,   0,   100, 100, FX_JUMP | FX_BANG, .stare = 100 },
     [FACE_EXPR_ANGRY]        = { 210,   200,    40,   10,  10,   35,   0,   100, 100, FX_NONE },
     [FACE_EXPR_SLEEPY]       = { 210,   250,   100,   20,  55,    0,   0,   100, 100, FX_ZZZ },
@@ -109,20 +110,21 @@ static void apply_eyes(void)
 {
     robot_eye_geom_t geom[2];
     int32_t y = s_cur.ofs_y + robot_fx_bounce_y();
-    int32_t look = s_look_x * (100 - s_cur.stare) / 100;    /* 놀람은 정면만 본다 */
+    int32_t look = s_look_x * (100 - s_cur.stare) / 100 + robot_fx_tremble_x();    /* 놀람·걱정·슬픔은 정면만 본다 */
     for(int i = 0; i < 2; i++) {
+        int32_t bx = s_base_x[i] + (i ? -s_cur.gather : s_cur.gather);   /* 가운데로 모은 만큼 옮긴 기본 위치 */
         lv_obj_t *eye = s_eyes[i];
         int32_t open_h = s_cur.h * (i ? s_cur.open_r : s_cur.open_l) / 100; /* 이 눈의 뜬 높이 */
         int32_t h = open_h * s_blink / 100;
         if(h < 8) h = 8;                                    /* 완전히 0이 되면 사라지므로 최소 두께 */
         lv_obj_set_size(eye, s_cur.w, h);
         lv_obj_set_style_radius(eye, s_cur.radius, 0);
-        lv_obj_set_pos(eye, s_base_x[i] + look, y);         /* 정렬(가운데) 기준점에서 떨어진 거리 */
+        lv_obj_set_pos(eye, bx + look, y);                  /* 정렬(가운데) 기준점에서 떨어진 거리 */
         lv_obj_invalidate(eye);                             /* 눈꺼풀 모양이 바뀌었을 수 있으니 다시 그리게 함 */
 
         /* 효과 위치용: 깜빡임·한쪽 눈 감기는 빼고 표정의 눈 높이 기준
          * (깜빡이거나 윙크할 때 볼터치 등이 눈 따라 출렁이지 않게) */
-        geom[i].x = s_base_x[i] + look;
+        geom[i].x = bx + look;
         geom[i].y = y;
         geom[i].w = s_cur.w;
         geom[i].h = s_cur.h;
@@ -237,6 +239,7 @@ static void expr_anim_cb(void *var, int32_t t)
     s_cur.lid_bottom = lerp(s_from.lid_bottom, s_to.lid_bottom, t);
     s_cur.open_l     = lerp(s_from.open_l,     s_to.open_l,     t);
     s_cur.open_r     = lerp(s_from.open_r,     s_to.open_r,     t);
+    s_cur.gather     = lerp(s_from.gather,     s_to.gather,     t);
     s_cur.stare      = lerp(s_from.stare,      s_to.stare,      t);
     apply_eyes();
 }

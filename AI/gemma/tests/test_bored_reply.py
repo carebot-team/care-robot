@@ -89,10 +89,19 @@ class BoredReply(unittest.TestCase):
 
     def test_promises_seen_in_the_comparison(self):           # 2026-12-30 compare_lora에서 새어 나온 말
         for said in ("제가 아드님께 전화 한 번 걸어 드릴까요?", "외로울 땐 저랑 같이 옛날이야기 들을까요?",
+                     "말을 듣고 노래를 틀어 드릴 수도 있어요.", "제가 옆에서 이야기 들어드리고, 노래도 틀어드릴 수 있어요.",
+                     "필요한 정보도 찾아드릴 수 있어요.", "혹시 몸이 불편하신 건 아닌지 제가 한번 살펴봐 드릴까요?",
                      "제가 재미있는 이야기로 들려드릴게요.", "같이 재미있는 옛날이야기 한 번 들어보실래요?"):
             self.assertTrue(rr.cannot_do(said), said)
         for said in ("아드님께 전화 한 번 걸어 보시는 건 어떠세요?", "저랑 같이 이야기 나눠요.", "무슨 이야기 하고 싶으세요?"):
             self.assertFalse(rr.cannot_do(said), said)
+
+    def test_what_mobi_can_do_is_not_made_up(self):
+        for said in ("너는 뭘 할 수 있어?", "모비야 넌 뭐 할 수 있어?", "뭐 할 줄 알아?", "너 어떤 거 할 수 있니?"):
+            self.assertEqual(self.reply(said), rr.ABILITY_REPLY, said)
+        for said in ("오늘 뭐 할까?", "내가 뭘 할 수 있을까?", "너 뭐 해?"):
+            self.assertIsNone(rr.ability_answer(said), said)
+        self.assertEqual(rr.drop_unwanted(rr.ABILITY_REPLY, ""), rr.ABILITY_REPLY)
 
     def test_first_refusal_is_received_warmly(self):
         rr._last_refusal_t = 0.0

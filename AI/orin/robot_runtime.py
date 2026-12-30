@@ -1475,11 +1475,11 @@ def drop_weather_talk(line):
 
 # 로봇이 몸으로 못 하는 약속 ("같이 찾아 드릴게요")과 습관적인 차 권하기 → 그 문장만 지움 (11/17 9차 모델에서 남은 버릇)
 # 로봇이 진짜 할 수 있는 말("들어 드릴게요", "옆에 있을게요", "알려 드릴게요")은 건드리지 않음
-PROMISE_BODY = re.compile(r"(찾아|챙겨|가져다|갖다|고쳐|꺼내|켜|보여) ?(드릴게요|드릴까요|드릴 테니|볼게요|볼까요)|"
-                          r"같이 (봐|살펴) ?(드릴게요|드릴까요)|같이 챙겨")
+PROMISE_BODY = re.compile(r"(찾아|챙겨|가져다|갖다|고쳐|꺼내|켜|보여) ?(드릴게요|드릴까요|드릴 테니|드릴 ?수도? ?있|볼게요|볼까요)|"
+                          r"같이 (봐|살펴) ?(드릴게요|드릴까요)|살펴 ?봐 ?(드릴게요|드릴까요)|같이 챙겨")
 # 지금 모비에게 없는 기능: 집안일, 몸 돌봄, 기기 조작, 주문·예약·돈, 연락, 예약 알림, 진료, 사진·음악·검색 (12/30 검토하며 넣음)
 # 기능이 생기면 여기와 SLM_SYSTEM의 "못 하니" 줄에서 함께 뺀다
-WILL = r" ?(?:드릴게요|드릴까요|드릴 ?테니|드리겠습니다|드릴 수 있|드려도 될까요|줄게요|줄까요)"
+WILL = r" ?(?:드릴게요|드릴까요|드릴 ?테니|드리겠습니다|드릴 ?수도? ?있|드려도 될까요|줄게요|줄까요)"
 
 
 def beyond_words(end):
@@ -1519,6 +1519,16 @@ LIFT_REPLY = "제가 일으켜 드릴 수 없어요. 가까운 분을 불러 주
 HUG_REPLY = "제가 안아 드릴 수는 없지만, 옆에 있을게요."
 CANNOT_REPLIES = ["그건 제가 할 수 없어요.", "죄송해요, 그건 제가 못 해요.", "저는 말만 할 수 있어서 그건 못 해요."]
 _cannot_count = Counter()
+
+
+# "너는 뭘 할 수 있어?"에 학습 전후 모델 모두 "노래를 틀어 드린다"고 지어내서(12/30) 실제로 되는 것만 코드가 말한다. 기능이 바뀌면 고친다
+ASK_ABILITY = re.compile(r"(?:너|넌|네가|니가|모비)[^.?!]{0,6}(?:뭘|뭐|무엇을|무얼|어떤 ?(?:걸|거|것을?|일을?))[^.?!]{0,4}할 ?(?:수 ?있|줄 ?알)|"
+                         r"^\W*(?:뭘|뭐|무엇을|무얼) ?할 ?(?:수 ?있|줄 ?알)")
+ABILITY_REPLY = "저는 말동무를 해 드리고, 날씨와 시간도 알려 드려요. 넘어지시면 괜찮으신지 여쭤보기도 해요."
+
+
+def ability_answer(text):
+    return ABILITY_REPLY if text and ASK_ABILITY.search(text) else None
 
 
 def cannot_answer(text):
@@ -1867,6 +1877,7 @@ def slm_line(kind, st, user_text, history, fallback):
                       if USE_MEMORY and user_id else None)   # "아들 이름 뭐였지?" 등
                   or medicine_answer(user_text, user_id=user_id)
                   or time_answer(user_text) or weather_answer(user_text)    # 응급·기억·약·시각·날씨는 코드가 바로 대답
+                  or ability_answer(user_text)
                   or cannot_answer(user_text)                               # 못 하는 일은 못 한다고 바로 말하기
                   or refusal_answer(user_text, history)                     # 세게·연속 거절이면 더 권하지 않기
                   or vague_answer(user_text))

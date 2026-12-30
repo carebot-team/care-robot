@@ -250,6 +250,9 @@ class PolicyRuntimeAdapter:
     # so keep this >= that; matches touch_emotion.py fall_pause_s.
     FALL_CONFIRMED_DECAY_SEC = 120.0
     SITTING_TORSO_DEG = 20.0
+    # /perception/scene_context repeats wave/sleepy/head_down at 5 Hz while the latest Gemma answer still says so.
+    # Keep it a little longer, so one different answer (about 3-6 s each) does not drop it.
+    SCENE_ACTION_HOLD_SEC = 5.0
     REACTION_HOLD_SEC = 6.0  # how long a touch, words or a tilt shows on the face (touch_rules.py: 3-8 s)
 
     def __init__(
@@ -442,7 +445,10 @@ class PolicyRuntimeAdapter:
         # Merge recent /perception/scene_context action (wave/sleepy/head_down) if person matches
         if self._scene_context is not None:
             sc_stamp, sc_pid, sc_act = self._scene_context
-            if (now_sec - sc_stamp) <= 10.0 and sc_pid == pid and sc_act in QWEN_SCENE_ACTIONS:
+            if sc_pid == pid and act_name != "other" and now_sec > sc_stamp:
+                # people_tracker sends "other" while wave/sleepy/head_down lasts; any other value means it is over
+                self._scene_context = None
+            elif (now_sec - sc_stamp) <= self.SCENE_ACTION_HOLD_SEC and sc_pid == pid and sc_act in QWEN_SCENE_ACTIONS:
                 act_name = sc_act
         valence = float(primary.get("valence", 0.0))
         # Estimate arousal proxy from discrete emotion & action until Person.msg adds arousal

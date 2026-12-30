@@ -54,6 +54,26 @@ def test_legacy_only_robot_is_unchanged(adapter):
     assert state[36] == 1.0 and state[52] == 1.0 and not state[53:].any()
 
 
+def test_a_finished_action_is_dropped_at_once(adapter):
+    adapter.ingest_person_array(1.0, "camera", [PERSON])
+    adapter.ingest_scene_context(1.0, LEGACY)
+    adapter.ingest_person_array(1.2, "camera", [PERSON])
+    assert obs(adapter, 1.2)[36] == 1.0                      # still waving
+    adapter.ingest_person_array(1.4, "camera", [dict(PERSON, action="none")])
+    assert obs(adapter, 1.4)[36] == 0.0                      # over
+    adapter.ingest_person_array(1.6, "camera", [PERSON])
+    assert obs(adapter, 1.6)[36] == 0.0                      # and it does not come back
+
+
+def test_one_different_answer_does_not_drop_the_action(adapter):
+    adapter.ingest_person_array(1.0, "camera", [PERSON])
+    adapter.ingest_scene_context(1.0, LEGACY)
+    adapter.ingest_person_array(5.0, "camera", [PERSON])
+    assert obs(adapter, 5.0)[36] == 1.0
+    adapter.ingest_person_array(6.5, "camera", [PERSON])
+    assert obs(adapter, 6.5)[36] == 0.0
+
+
 def test_posture_reaches_torso_input(adapter):
     adapter.ingest_person_array(1.0, "camera", [PERSON])
     adapter.ingest_posture(1.0, 4.5)

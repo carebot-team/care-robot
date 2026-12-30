@@ -4,7 +4,8 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from care_perception.people_utils import (
-    ASKS, SCENE_KEEP, CoverEnd, JudgeRequest, OutfitMemory, ask_prompt, check_cover, confirm_cover, gemma_context, is_settled,
+    ASKS, SCENE_KEEP, CoverEnd, FaceVote, JudgeRequest, OutfitMemory, ask_prompt, check_cover, confirm_cover, final_emotion_action, gemma_context,
+    is_settled,
     judgments_for, parse_judge, person_without_face, scene_event, stable_state,
 )
 
@@ -347,3 +348,24 @@ def test_scene_event_is_dropped_when_action_changes():
     assert scene_event([told, judgment("A", "none")]) == "A person sits."
     assert scene_event([told, judgment("A", "wave")]) == ""
     assert scene_event([judgment("A", "none")]) == ""
+
+
+def test_dark_emotion_needs_the_face_model_to_agree():
+    angry = {"present": True, "emotion": "angry", "action": "none"}
+    assert final_emotion_action(angry, "평소")[0] == "unknown"
+    assert final_emotion_action(angry, "평소", "평온")[0] == "unknown"
+    assert final_emotion_action(angry, "평소", "슬픔")[0] == "unknown"
+    assert final_emotion_action(angry, "평소", "화남")[0] == "angry"
+    assert final_emotion_action(angry, "가라앉음")[0] == "angry"
+
+
+def test_face_vote_needs_a_clear_expression_for_a_while():
+    vote = FaceVote()
+    angry = {"화남": 0.7, "평온": 0.2, "경멸": 0.1}
+    seen = [vote.update(i * 0.2, angry) for i in range(10)]
+    assert seen[:5] == [""] * 5 and set(seen[5:]) == {"화남"}
+    assert vote.update(2.0, None) == ""                                          # 얼굴이 사라지면 처음부터
+    unclear = {"화남": 0.4, "평온": 0.35, "경멸": 0.25}
+    assert {vote.update(3 + i * 0.2, unclear) for i in range(20)} == {""}
+    smirk = {"화남": 0.1, "평온": 0.35, "경멸": 0.55}
+    assert {vote.update(20 + i * 0.2, smirk) for i in range(20)} == {""}          # 경멸은 더 뚜렷해야

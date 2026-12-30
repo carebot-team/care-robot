@@ -33,6 +33,7 @@ from std_msgs.msg import String
 from care_interfaces.msg import InteractionState, Person, PersonArray
 from care_interfaces.action import RegisterFace
 from care_perception.people_utils import (
+    FaceVote,
     ASKS, FER_EVERY_SEC, JUDGMENT_KEEP, REGISTER_GAP_SEC, SCENE_ACTIONS, SCENE_KEEP,
     CoverEnd, FaceBaseline, FaceDisplay, IdentityVote, ask_prompt, check_registration,
     check_cover, clip_valence, confirm_cover, deproject, face_center_depth, face_is_in_frame, final_emotion_action,
@@ -121,6 +122,7 @@ class PeopleTracker(Node):
         self.present_at = float("-inf")   # 사람이 있다고 마지막으로 확인한 시각 (얼굴 또는 Gemma 다수결)
         self.baseline = FaceBaseline()
         self.display = FaceDisplay()
+        self.face_vote, self.face_label = FaceVote(), ""
         self.next_vlm_at = 0.0
         self.last_vlm_error = float("-inf")
         self.vlm_times = []            # 장면 판단 한 번에 걸린 시간(초), 10번마다 로그로 남김
@@ -415,6 +417,7 @@ class PeopleTracker(Node):
         self.latest = (future.header, people, jpeg, now, future.frame_at)
         self.cover_end.update(future.frame_at, bool(people))
         scores = people[0]["face_scores"] if people else None
+        self.face_label = self.face_vote.update(now, scores)
         baseline_state = self.baseline.state
         delta = self.baseline.delta if baseline_state in ("평소", "밝아짐", "가라앉음") else None
         label = self.display.update(now, scores, face_present=bool(people), baseline_state=baseline_state, delta=delta)
@@ -478,7 +481,7 @@ class PeopleTracker(Node):
         max_age = float(self.get_parameter("vlm_max_age_s").value)
         judgments = self.recent_judgments(target, now)
         stable = self.current_stable(judgments)
-        emotion, action = final_emotion_action(stable, self.baseline.state)
+        emotion, action = final_emotion_action(stable, self.baseline.state, self.face_label)
         if people or (stable is not None and stable["present"]):
             self.present_at = now
         if (not people and self.get_parameter("use_vlm").value
@@ -516,6 +519,8 @@ class PeopleTracker(Node):
                 scene = {"person_id": person_id, "event": "" if unconfirmed else scene_event(judgments)}
                 if action in SCENE_ACTIONS and latest_judgment["action"] == action:
                     scene["action"] = action
+                if self.face_label == "경멸":   # Person.face_emotion에 없는 값이라 장면 설명으로 보낸다
+                    scene["expression"] = "contempt"
         self.scene_context.publish(String(data=json.dumps(scene, ensure_ascii=False)))
 
         summary = tuple((p.person_id, p.face_emotion, p.action) for p in message.people)

@@ -271,6 +271,32 @@ class UsualValence:
         return float(np.clip((valence - usual) / room, -1.0, 1.0))
 
 
+class ExpressionReply:
+    """A short answer to an expression that just appeared: startle along with a surprised face, puzzled at contempt.
+
+    It answers once when the expression appears, and only while the robot has nothing stronger to show.
+    """
+
+    REPLIES = {"surprised": ("surprised", 2.5), "contempt": ("confused", 4.0)}
+    AGAIN_SEC = 10.0
+    QUIET_FACES = frozenset({"neutral", "sleepy", "confused", "happy"})
+
+    def __init__(self) -> None:
+        self._seen = ""
+        self._reply = ""
+        self._until = 0.0
+        self._last: dict[str, float] = {}
+
+    def update(self, expression: str, face: str, now_sec: float) -> str:
+        if expression != self._seen:
+            self._seen = expression
+            due = expression in self.REPLIES and now_sec - self._last.get(expression, -1e9) >= self.AGAIN_SEC
+            if due:
+                self._reply, seconds = self.REPLIES[expression]
+                self._until, self._last[expression] = now_sec + seconds, now_sec
+        return self._reply if now_sec < self._until and face in self.QUIET_FACES else face
+
+
 class CryLimit:
     """Cry for a few seconds, then stay sad: a robot that keeps crying is a burden, not a comfort."""
 
@@ -336,6 +362,8 @@ class PolicyRuntimeAdapter:
         self._organic_sec: float = -1000.0
         self._steady_face = SteadyFace()
         self._cry_limit = CryLimit()
+        self._expression_reply = ExpressionReply()
+        self._contempt_sec = -1000.0
         self._usual_valence = UsualValence()
         self._last_known: tuple[str, float, float] | None = None  # (person_id, recognized at, still in view at)
         self._last_place: tuple[float, float] | None = None  # (x, z) in the camera frame
@@ -636,6 +664,8 @@ class PolicyRuntimeAdapter:
         """
         if not isinstance(payload, dict) or not payload:
             return
+        if payload.get("expression") == "contempt":
+            self._contempt_sec = now_sec
         pkt = parse_gemma_scene_context(payload, now_sec=now_sec)
         last = self.aggregator.gemma
         if "schema_version" not in payload and last.schema_version == GEMMA_SCHEMA_VERSION and last.stamp >= 0.0:
@@ -1027,7 +1057,12 @@ class PolicyRuntimeAdapter:
         if cmd.yielded_to_fall_response:
             self._steady_face.reset()  # fall_response.py owns the face now
         else:
-            face = self._cry_limit.update(cmd.esp32_expression, now_sec)
+            cam = self.aggregator.camera
+            expression = cam.face_emotion if cam.person_detected else ""
+            if cam.person_detected and 0.0 <= now_sec - self._contempt_sec <= 1.0:
+                expression = "contempt"
+            face = self._expression_reply.update(expression, cmd.esp32_expression, now_sec)
+            face = self._cry_limit.update(face, now_sec)
             cmd.esp32_expression = self._steady_face.update(face, now_sec)
 
         if self._prev_obs is not None and self._prev_raw_action is not None:

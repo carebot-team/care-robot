@@ -484,15 +484,47 @@ def vlm_dark_doubtful(emotion, face_state):
     return FER_STRICT
 
 
-def final_emotion_action(stable, face_state):
+class FaceVote:
+    """표정 모델이 최근 몇 초 동안 뚜렷하게 본 표정. Gemma 판단을 빨리 믿어도 되는지 확인할 때 쓴다."""
+
+    WINDOW_S = 3.0
+    MIN_SAMPLES = 6       # 얼굴 분석 초당 5번 기준 약 1.2초
+    MIN_SCORE = 0.5
+    CONTEMPT_SCORE = 0.6  # 입꼬리만 올라가도 경멸로 볼 때가 있어 더 높게
+
+    def __init__(self):
+        self.samples = deque()
+
+    def update(self, now, scores):
+        """scores: {"화남": 0~1, ...}, 얼굴이 없으면 None. 뚜렷한 표정의 이름 또는 "" """
+        if not scores:
+            self.samples.clear()
+            return ""
+        self.samples.append((now, scores))
+        while now - self.samples[0][0] > self.WINDOW_S:
+            self.samples.popleft()
+        if len(self.samples) < self.MIN_SAMPLES:
+            return ""
+        mean = {label: fmean(s.get(label, 0.0) for _, s in self.samples) for label in scores}
+        label = max(mean, key=mean.get)
+        return label if mean[label] >= (self.CONTEMPT_SCORE if label == "경멸" else self.MIN_SCORE) else ""
+
+
+FACE_LABEL = {"sad": "슬픔", "angry": "화남"}
+
+
+def final_emotion_action(stable, face_state, face_label=""):
     """Person.face_emotion, Person.action에 넣을 값.
 
     Gemma가 판단하지 못했거나(stable None·사람 없음 판단) → unknown / other
     Gemma의 슬픔·화남을 표정 모델이 뒷받침하지 않으면 → unknown
+    표정 모델도 같은 표정이 뚜렷하다고 보면(face_label) 20초를 기다리지 않고 바로 인정한다.
     """
     if stable is None or not stable["present"]:
         return "unknown", "other"
-    emotion = "unknown" if vlm_dark_doubtful(stable["emotion"], face_state) else stable["emotion"]
+    agreed = FACE_LABEL.get(stable["emotion"]) == face_label != ""
+    doubtful = not agreed and vlm_dark_doubtful(stable["emotion"], face_state)
+    emotion = "unknown" if doubtful else stable["emotion"]
     return emotion, stable["action"]
 
 

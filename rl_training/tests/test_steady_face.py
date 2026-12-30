@@ -6,7 +6,7 @@ import pytest
 from rl_training.common.safety_shield import SafetyShield
 from rl_training.common.schema import CameraPerceptionPacket, HighLevelIntent, MicInteractionPacket, PolicyAction
 from rl_training.common.state_aggregator import StateAggregator
-from rl_training.ros2_bridge.care_policy_node import CryLimit, SteadyFace, UsualValence
+from rl_training.ros2_bridge.care_policy_node import CryLimit, ExpressionReply, SteadyFace, UsualValence
 
 
 def changes(faces):
@@ -134,3 +134,19 @@ def test_cry_threshold(valence, face):
         stamp=1.0, person_detected=True, num_people=1, person_id="elder", face_match_conf=0.9,
         rel_dist_m=1.2, face_emotion="sad", valence=valence))
     assert SafetyShield().filter(PolicyAction(intent=HighLevelIntent.WAIT), agg).esp32_expression == face
+
+
+def test_a_new_expression_gets_one_short_reply():
+    reply = ExpressionReply()
+    faces = [reply.update("contempt", "neutral", t * 0.1) for t in range(200)]
+    assert faces[:40] == ["confused"] * 40 and set(faces[40:]) == {"neutral"}
+    assert reply.update("surprised", "neutral", 20.0) == "surprised"
+    assert reply.update("surprised", "worried", 20.1) == "worried"   # a stronger face is kept
+    assert reply.update("surprised", "neutral", 23.0) == "neutral"
+
+
+def test_a_flickering_expression_is_not_answered_again_at_once():
+    reply = ExpressionReply()
+    seen = ["surprised" if (t // 5) % 2 == 0 else "neutral" for t in range(90)]
+    faces = [reply.update(e, "neutral", t * 0.1) for t, e in enumerate(seen)]
+    assert faces.count("surprised") == 25

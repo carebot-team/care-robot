@@ -470,7 +470,8 @@ class SafetyShield:
         #   so two ROS 2 nodes never fight over /cmd_vel.
         # - Legacy mode (physical_safety_only=False): rule-based CAMERA_FALL_ALERT overrides intent.
         # - Pure-RL mode (physical_safety_only=True): ONLY activates urgent motion when RL ITSELF chose CHECK_FALL_AROUND!
-        elif self.delegate_confirmed_fall and visual_fall and cam.fall_level == "confirmed":
+        #   Losing sight of the person (`people=[]`) must not end the yield: fall_response.py is still working.
+        elif self.delegate_confirmed_fall and cam.fall_level == "confirmed":
             self._panic_mode = "none"
             self._hes_pause_until = -10.0
             hesitation_pause = False
@@ -600,7 +601,7 @@ class SafetyShield:
                 # ZERO floor-staring tremble & ZERO head-bowing (keep head upright monitoring surroundings!)
                 mood = "worried"
                 intensity = max(intensity, float(np.clip(org_fear_val, 0.50, 0.82)))
-                if face in ("neutral", "smile", "happy", "love"):
+                if face in ("neutral", "happy", "love"):
                     face = "worried"
                 if gesture == "cover_eyes":
                     gesture = "flinch"
@@ -722,7 +723,7 @@ class SafetyShield:
                     mood = "happy"
                 intensity = max(intensity, float(np.clip(o_happy, 0.48, 0.92)))
                 if face in ("neutral", "confused", "sleepy") and cam.qwen_action != "sleepy":
-                    face = "happy" if o_happy >= 0.62 else "smile"
+                    face = "happy"
                 if gesture == "droop":
                     gesture = "none"
             elif org_regime == "calm" and caution < 0.35:

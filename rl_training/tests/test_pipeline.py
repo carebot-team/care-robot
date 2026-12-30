@@ -674,3 +674,170 @@ def test_gemma_vlm_v2_60d_outfit_memory_and_lossless_52d_to_60d_upgrade(tmp_path
     cmd60 = ad60.step(2.1)
     assert cmd60 is not None
 
+
+def test_loud_sound_policy_step_and_valid_esp32_happiness_face(tmp_path: Path) -> None:
+    """Regression test for:
+    1) care_policy_node._update_caution_dynamics using math.exp() on loud sound without NameError.
+    2) safety_shield moderate happiness (0.48 <= o_happy < 0.62) emitting valid ESP32 face 'happy' (never 'smile')."""
+    from rl_training.common.organic_emotions import OrganicEmotionEngine
+    from rl_training.common.schema import ESP32_FACES
+
+    # 1) PolicyRuntimeAdapter handles sudden loud sound without NameError
+    cfg = StormConfig(use_depth_cnn=False, d_model=32, n_layers=1, n_heads=2, stoch_dims=4, stoch_classes=4, context_len=4)
+    wm = StormWorldModel(cfg)
+    ac = StormActorCritic(cfg)
+    ckpt = tmp_path / "mini_loud.pt"
+    torch.save({"storm_config": cfg.__dict__, "wm_state_dict": wm.state_dict(), "ac_state_dict": ac.state_dict()}, ckpt)
+    onnx_path = tmp_path / "mini_loud.onnx"
+    export_storm_onnx(onnx_path, checkpoint_path=ckpt)
+
+    adapter = PolicyRuntimeAdapter(onnx_path=onnx_path, shadow_mode=False)
+    adapter.ingest_audio_level(now_sec=5.0, level=0.92, bearing_rad=0.45)
+    assert adapter.aggregator.is_loud_sound_active(5.1) is True
+    cmd_loud = adapter.step(now_sec=5.1)
+    assert cmd_loud is not None
+    assert cmd_loud.esp32_expression in ESP32_FACES
+    assert adapter.aggregator.last_affective is not None
+    assert math.isfinite(adapter.aggregator.last_affective.caution)
+
+    # 2) Moderate happiness (0.48 <= o_happy < 0.62) must output 'happy' in ESP32_FACES, never 'smile'
+    shield = SafetyShield(seed=7)
+    agg = StateAggregator()
+    agg.reset(now_sec=0.0)
+    agg.seed_familiar_room()
+    agg.update_rpi(RpiBasePacket(stamp=1.0, min_lidar_dist_m=2.0))
+    agg.update_camera(CameraPerceptionPacket(stamp=1.0, person_detected=False))
+    agg.update_emotion(EmotionInternalState(stamp=1.0, caution=0.05, env_familiarity=0.95))
+
+    for o_happy in (0.48, 0.55, 0.61, 0.62, 0.85):
+        eng = OrganicEmotionEngine(seed=7)
+        eng.emo[:] = 0.05
+        eng.emo[7] = o_happy  # happiness
+        agg.last_organic_emotion = eng._make_snapshot()
+        shield.reset(seed=7)
+        cmd_happy = shield.filter(PolicyAction(intent=HighLevelIntent.WAIT), agg)
+        assert cmd_happy.esp32_expression == "happy"
+        assert cmd_happy.esp32_expression in ESP32_FACES
+
+
+def test_care_policy_ros_interop_guards_and_fall_recovery(tmp_path: Path) -> None:
+    """Regression tests for ROS 2 interop fixes:
+    1) /robot/expression face & gesture normalization to official 17 faces / 6 servo gestures.
+    2) /interaction/state and StateAggregator.update_mic preserving active loud-sound state.
+    3) Safe /audio/noise_event and /audio/doa JSON parsing against null/NaN/malformed payloads.
+    4) One-shot /perception/fall expiration (suspect/confirmed) + NaN position guard.
+    5) RobotAction.APPROACH target_point freshness, frame_id, and finiteness validation."""
+    from rl_training.common.schema import ESP32_FACES
+    from rl_training.ros2_bridge.care_policy_node import (
+        ROS_EXPRESSION_GESTURES,
+        can_publish_approach,
+        normalize_ros_expression_face,
+        normalize_ros_expression_gesture,
+        parse_audio_doa_payload,
+        parse_noise_event_payload,
+    )
+
+    # 1) ROS /robot/expression vocabulary normalization
+    assert ROS_EXPRESSION_GESTURES == frozenset({"none", "nod", "shake", "wave", "flap", "droop"})
+    for f in ESP32_FACES:
+        assert normalize_ros_expression_face(f) == f
+    assert normalize_ros_expression_face("smile") == "neutral"
+    assert normalize_ros_expression_face("unknown_face") == "neutral"
+
+    for g in ROS_EXPRESSION_GESTURES:
+        assert normalize_ros_expression_gesture(g) == g
+    for ext_g in ("flinch", "cover_eyes", "tremble"):
+        assert normalize_ros_expression_gesture(ext_g) == "droop"
+    assert normalize_ros_expression_gesture("unknown_gesture") == "none"
+
+    # 3) Safe JSON parsing for /audio/noise_event and /audio/doa (including AI PR #33 shapes)
+    assert parse_noise_event_payload('{"level": 0.85, "bearing_rad": -0.5}') == (0.85, -0.5)
+    assert parse_noise_event_payload('{"level": 0.85}') == (0.85, 0.0)
+    assert parse_noise_event_payload('{"level": 0.85, "bearing_rad": null}') == (0.85, 0.0)
+    assert parse_noise_event_payload('{"level": 0.85, "bearing_rad": "bad"}') == (0.85, 0.0)
+    assert parse_noise_event_payload('{"level": null}') is None
+    assert parse_noise_event_payload('{"level": "bad"}') is None
+    assert parse_noise_event_payload('{"level": NaN}') is None
+    assert parse_noise_event_payload("{not-json") is None
+
+    assert parse_audio_doa_payload('{"bearing_rad": 0.4, "kind": "voice"}') == (0.4, 0.42)
+    assert parse_audio_doa_payload('{"bearing_rad": 0.4, "level": null}') == (0.4, 0.42)
+    assert parse_audio_doa_payload('{"bearing_rad": null, "kind": "help"}') is None
+    assert parse_audio_doa_payload('{"bearing_rad": "oops"}') is None
+    assert parse_audio_doa_payload('{"bearing_rad": Infinity}') is None
+    assert parse_audio_doa_payload("{not-json") is None
+
+    # 2 & 4) Runtime adapter: loud-sound preservation across /interaction/state + fall auto-expiration
+    cfg = StormConfig(use_depth_cnn=False, d_model=32, n_layers=1, n_heads=2, stoch_dims=4, stoch_classes=4, context_len=4)
+    wm = StormWorldModel(cfg)
+    ac = StormActorCritic(cfg)
+    ckpt = tmp_path / "mini_interop.pt"
+    torch.save({"storm_config": cfg.__dict__, "wm_state_dict": wm.state_dict(), "ac_state_dict": ac.state_dict()}, ckpt)
+    onnx_path = tmp_path / "mini_interop.onnx"
+    export_storm_onnx(onnx_path, checkpoint_path=ckpt)
+
+    adapter = PolicyRuntimeAdapter(onnx_path=onnx_path, shadow_mode=False, delegate_confirmed_fall=True)
+
+    # Loud sound must survive /interaction/state transitions and direct update_mic calls
+    adapter.ingest_audio_level(now_sec=5.0, level=0.92, bearing_rad=0.45)
+    adapter.ingest_interaction_state(now_sec=5.05, state="listening")
+    assert adapter.aggregator.is_loud_sound_active(5.1) is True
+    assert adapter.aggregator.mic.sound_bearing_rad == pytest.approx(0.45)
+    adapter.aggregator.update_mic(MicInteractionPacket(stamp=5.15, interaction_state="thinking"))
+    assert adapter.aggregator.is_loud_sound_active(5.2) is True
+
+    # Confirmed fall with NaN depth must not poison position_xyz, yields while active, and auto-recovers after TTL
+    adapter.ingest_person_array(
+        now_sec=10.0,
+        frame_id="camera_color_optical_frame",
+        people=[{"person_id": "elder_01", "id_confidence": 0.95, "x": 0.1, "y": 0.0, "z": 1.6, "face_emotion": "neutral", "valence": 0.0, "action": "none"}],
+    )
+    adapter.ingest_fall_event(
+        now_sec=10.5,
+        level="confirmed",
+        confidence=1.0,
+        person_id="elder_01",
+        xyz=(math.nan, math.nan, math.nan),
+    )
+    assert all(math.isfinite(v) for v in adapter.aggregator.camera.position_xyz)
+    cmd_during = adapter.step(now_sec=12.0)
+    assert cmd_during.yielded_to_fall_response is True
+
+    # After confirmed TTL (120s), subsequent person frames and steps resume normal policy publishing
+    adapter.ingest_person_array(
+        now_sec=132.0,
+        frame_id="camera_color_optical_frame",
+        people=[{"person_id": "elder_01", "id_confidence": 0.95, "x": 0.1, "y": 0.0, "z": 1.6, "face_emotion": "happy", "valence": 0.6, "action": "none"}],
+    )
+    cmd_after = adapter.step(now_sec=132.1)
+    assert adapter.aggregator.camera.fall_level == ""
+    assert cmd_after.yielded_to_fall_response is False
+
+    # Suspect fall expires after FALL_SUSPECT_DECAY_SEC (10s), and explicit "none" clears immediately
+    adapter.ingest_fall_event(now_sec=140.0, level="suspect", confidence=0.5, person_id="elder_01", xyz=(0.0, 0.2, 1.5))
+    assert adapter.aggregator.camera.fall_level == "suspect"
+    adapter.step(now_sec=151.0)
+    assert adapter.aggregator.camera.fall_level == ""
+
+    adapter.ingest_fall_event(now_sec=155.0, level="confirmed", confidence=1.0, person_id="elder_01", xyz=(0.0, 0.2, 1.5))
+    adapter.ingest_fall_event(now_sec=156.0, level="none", confidence=0.0, person_id="elder_01", xyz=(0.0, 0.0, 0.0))
+    assert adapter.aggregator.camera.fall_level == ""
+
+    # 5) RobotAction.APPROACH target_point guard
+    cam_ok = CameraPerceptionPacket(
+        stamp=100.0, person_detected=True, frame_id="camera_color_optical_frame", position_xyz=(0.1, 0.0, 1.5)
+    )
+    assert can_publish_approach(cam_ok, now_sec=100.5) is True
+    assert can_publish_approach(cam_ok, now_sec=103.0) is False  # stale > 2.0s
+    assert can_publish_approach(
+        CameraPerceptionPacket(stamp=100.0, person_detected=False, frame_id="camera_color_optical_frame", position_xyz=(0.1, 0.0, 1.5)),
+        now_sec=100.1,
+    ) is False
+    assert can_publish_approach(
+        CameraPerceptionPacket(stamp=100.0, person_detected=True, frame_id="", position_xyz=(0.1, 0.0, 1.5)),
+        now_sec=100.1,
+    ) is False
+    assert can_publish_approach(
+        CameraPerceptionPacket(stamp=100.0, person_detected=True, frame_id="camera_color_optical_frame", position_xyz=(math.nan, 0.0, 1.5)),
+        now_sec=100.1,
+    ) is False

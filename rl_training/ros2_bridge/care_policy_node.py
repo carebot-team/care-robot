@@ -21,6 +21,7 @@ Can be imported on Windows without rclpy / care_interfaces installed to test
 from __future__ import annotations
 
 import json
+import math
 import time
 import uuid
 from pathlib import Path
@@ -34,6 +35,8 @@ from rl_training.common.organic_emotions import OrganicEmotionEngine
 from rl_training.common.safety_shield import SafetyShield
 from rl_training.common.schema import (
     DEPTH_GRID_SIZE,
+    ESP32_FACES,
+    GEMMA_SCHEMA_VERSION,
     QWEN_SCENE_ACTIONS,
     TOTAL_ACTION_DIM,
     CameraPerceptionPacket,
@@ -92,8 +95,108 @@ except ImportError:  # pragma: no cover - Windows host without rclpy
     Node = object  # type: ignore[misc, assignment]
 
 
+# Official Expression.msg / care_hardware/servo_motion.py gesture vocabulary (6 gestures)
+ROS_EXPRESSION_GESTURES = frozenset({"none", "nod", "shake", "wave", "flap", "droop"})
+_ROS_GESTURE_FALLBACK = {
+    "flinch": "droop",
+    "cover_eyes": "droop",
+    "tremble": "droop",
+}
+
+
+def normalize_ros_expression_face(face: str) -> str:
+    """Ensure /robot/expression face is always in the 17 official ESP32 expressions."""
+    return face if face in ESP32_FACES else "neutral"
+
+
+def normalize_ros_expression_gesture(gesture: str) -> str:
+    """Map RL-extended gestures to the 6 official Expression.msg / servo_node gestures."""
+    if gesture in ROS_EXPRESSION_GESTURES:
+        return gesture
+    return _ROS_GESTURE_FALLBACK.get(gesture, "none")
+
+
+def parse_noise_event_payload(raw_json: str) -> tuple[float, float] | None:
+    """Parse /audio/noise_event JSON safely; returns (level, bearing_rad) or None if invalid."""
+    try:
+        payload = json.loads(raw_json)
+    except (json.JSONDecodeError, TypeError):
+        return None
+    if not isinstance(payload, dict) or "level" not in payload:
+        return None
+    try:
+        level = float(payload["level"])
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(level):
+        return None
+    raw_bearing = payload.get("bearing_rad", 0.0)
+    if raw_bearing is None:
+        bearing_rad = 0.0
+    else:
+        try:
+            bearing_rad = float(raw_bearing)
+        except (TypeError, ValueError):
+            bearing_rad = 0.0
+        if not math.isfinite(bearing_rad):
+            bearing_rad = 0.0
+    return level, bearing_rad
+
+
+def parse_audio_doa_payload(raw_json: str) -> tuple[float, float] | None:
+    """Parse /audio/doa JSON safely; returns (bearing_rad, noise_level) or None if invalid."""
+    try:
+        payload = json.loads(raw_json)
+    except (json.JSONDecodeError, TypeError):
+        return None
+    if not isinstance(payload, dict) or "bearing_rad" not in payload:
+        return None
+    try:
+        bearing_rad = float(payload["bearing_rad"])
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(bearing_rad):
+        return None
+    raw_level = payload.get("level", 0.42)
+    if raw_level is None:
+        noise_level = 0.42
+    else:
+        try:
+            noise_level = float(raw_level)
+        except (TypeError, ValueError):
+            noise_level = 0.42
+        if not math.isfinite(noise_level):
+            noise_level = 0.42
+    return bearing_rad, noise_level
+
+
+def can_publish_approach(
+    cam: CameraPerceptionPacket, now_sec: float, max_age_sec: float = 2.0
+) -> bool:
+    """Check whether camera person pose is fresh and finite for care_navigation/person_approach."""
+    if not cam.person_detected or not cam.frame_id or cam.position_xyz is None:
+        return False
+    if len(cam.position_xyz) != 3:
+        return False
+    try:
+        coords = tuple(float(v) for v in cam.position_xyz)
+    except (TypeError, ValueError):
+        return False
+    if not all(math.isfinite(v) for v in coords):
+        return False
+    age = now_sec - cam.stamp
+    return -0.25 <= age <= max_age_sec
+
+
 class PolicyRuntimeAdapter:
     """Framework-agnostic 10 Hz inference + Shadow Mode + RLPD transition logger."""
+
+    FALL_SUSPECT_DECAY_SEC = 10.0
+    # Last-resort limit. fall_response.py can take 112 s (approach 60 + check-on 20 + speaking 20 + reply 12),
+    # so keep this >= that; matches touch_emotion.py fall_pause_s.
+    FALL_CONFIRMED_DECAY_SEC = 120.0
+    SITTING_TORSO_DEG = 20.0
+    REACTION_HOLD_SEC = 6.0  # how long a touch, words or a tilt shows on the face (touch_rules.py: 3-8 s)
 
     def __init__(
         self,
@@ -115,6 +218,10 @@ class PolicyRuntimeAdapter:
         self._last_mismatch_stamp: float = -100.0
         self._last_mismatch_from: str = ""
         self._latest_doa_bearing: tuple[float, float] | None = None  # (bearing_rad, stamp)
+        self._fall_event_stamp: float = -1000.0
+        self._body_touch_sec: float = -1000.0
+        self._tilt_sec: float = -1000.0
+        self._organic_sec: float = -1000.0
         self.shadow_mode = shadow_mode
         self.log_dir = log_dir
 
@@ -150,12 +257,49 @@ class PolicyRuntimeAdapter:
         self._prev_raw_action: np.ndarray | None = None
         self._last_chat_time_sec: float = -3600.0
         self._scene_context: tuple[float, str, str] | None = None  # (stamp, person_id, action)
+        self._torso: tuple[float, float] | None = None  # (stamp, torso angle in deg from the pose model)
+        self._posture: tuple[float, str] | None = None  # (stamp, "standing"/"sitting"/"lying" from Gemma)
         self._transitions: dict[str, list[np.ndarray | float]] = {
             "obs": [],
             "action": [],
             "reward_proxy": [],
             "next_obs": [],
         }
+
+    def _expire_stale_fall(self, now_sec: float) -> None:
+        """Auto-expire one-shot /perception/fall events so policy publishing resumes after fall handling."""
+        cam = self.aggregator.camera
+        if cam.fall_level not in ("suspect", "confirmed"):
+            return
+        if self._fall_event_stamp < -500.0:
+            return
+        ttl = self.FALL_CONFIRMED_DECAY_SEC if cam.fall_level == "confirmed" else self.FALL_SUSPECT_DECAY_SEC
+        elapsed = now_sec - self._fall_event_stamp
+        if elapsed < -0.05 or elapsed > ttl:
+            cam.fall_level = ""
+            cam.fall_prob = 0.0
+            cam.fall_hold_sec = 0.0
+            self._fall_event_stamp = -1000.0
+
+    def _settle_reactions(self, now_sec: float, dt: float) -> None:
+        """Let one-shot reactions fade, so the face returns to normal after a touch or an utterance."""
+        agg = self.aggregator
+        if agg.esp32.head_touch and now_sec - agg.esp32.stamp > self.REACTION_HOLD_SEC:
+            agg.esp32.head_touch = False
+            agg.esp32.touch_gesture = "none"
+        if agg.stm32.body_touch and now_sec - self._body_touch_sec > self.REACTION_HOLD_SEC:
+            agg.stm32.body_touch = False
+            agg.stm32.touch_gesture = "none"
+        if now_sec - agg.mic.utterance_stamp > agg.UTTERANCE_DECAY_SEC:
+            agg.mic.utterance_sentiment = 0.0
+        if agg.last_organic_emotion is not None and now_sec - self._organic_sec > self.REACTION_HOLD_SEC:
+            # Nothing steps this engine here, so its values would never decay by themselves
+            self.organic_emotions.reset()
+            agg.last_organic_emotion = None
+        rest = EmotionInternalState()
+        keep = math.exp(-dt / self.REACTION_HOLD_SEC)
+        agg.emotion.joy = rest.joy + (agg.emotion.joy - rest.joy) * keep
+        agg.emotion.gloom = rest.gloom + (agg.emotion.gloom - rest.gloom) * keep
 
     def ingest_person_array(
         self,
@@ -164,6 +308,7 @@ class PolicyRuntimeAdapter:
         people: list[dict[str, Any]],
     ) -> None:
         """Convert care_interfaces/PersonArray fields into CameraPerceptionPacket."""
+        self._expire_stale_fall(now_sec)
         prev = self.aggregator.camera
         if not people:
             self._latest_people_cues = []
@@ -304,6 +449,7 @@ class PolicyRuntimeAdapter:
                 fall_prob=prev.fall_prob,
                 fall_level=prev.fall_level,
                 fall_hold_sec=prev.fall_hold_sec,
+                torso_angle_deg=self._torso_angle(now_sec),
                 appearance_sig=app_sig,
                 identity_source=identity_source,
                 identity_mismatch=identity_mismatch,
@@ -311,6 +457,22 @@ class PolicyRuntimeAdapter:
                 depth_grid=prev.depth_grid,
             )
         )
+
+    def ingest_posture(self, now_sec: float, torso_angle_deg: float) -> None:
+        """Ingest `/perception/posture` (5 Hz torso tilt: 0 = upright, 90 = lying) for obs[9]."""
+        if not np.isfinite(torso_angle_deg):
+            return
+        self._torso = (now_sec, float(np.clip(torso_angle_deg, 0.0, 90.0)))
+        if self.aggregator.camera.person_detected:
+            self.aggregator.camera.torso_angle_deg = self._torso_angle(now_sec)
+
+    def _torso_angle(self, now_sec: float) -> float:
+        """Measured torso tilt (at most 1 s old). A person sitting toward the camera also measures ~0 deg,
+        so a recent Gemma "sitting" raises it to SITTING_TORSO_DEG, far below the fall range (~80 deg)."""
+        angle = self._torso[1] if self._torso is not None and now_sec - self._torso[0] <= 1.0 else 0.0
+        if self._posture is not None and self._posture[1] == "sitting" and now_sec - self._posture[0] <= 12.0:
+            angle = max(angle, self.SITTING_TORSO_DEG)
+        return angle
 
     def ingest_scene_context(self, now_sec: float, payload: dict[str, Any]) -> None:
         """Ingest `/perception/scene_context` (or `/perception/gemma_context`) JSON.
@@ -322,7 +484,14 @@ class PolicyRuntimeAdapter:
         if not isinstance(payload, dict) or not payload:
             return
         pkt = parse_gemma_scene_context(payload, now_sec=now_sec)
-        vlm_res = self.aggregator.update_gemma_vlm(pkt, now_sec=now_sec)
+        last = self.aggregator.gemma
+        if "schema_version" not in payload and last.schema_version == GEMMA_SCHEMA_VERSION and last.stamp >= 0.0:
+            # The legacy message repeats at 5 Hz without obs[53..59]; it must not erase the last gemma_scene_v2 values.
+            vlm_res = {"filtered_non_real": False}
+        else:
+            vlm_res = self.aggregator.update_gemma_vlm(pkt, now_sec=now_sec)
+        if "posture" in payload:
+            self._posture = (now_sec, str(payload["posture"]))
 
         pid = pkt.person_id
         act = pkt.action
@@ -364,21 +533,34 @@ class PolicyRuntimeAdapter:
     def ingest_fall_event(
         self, now_sec: float, level: str, confidence: float, person_id: str, xyz: tuple[float, float, float]
     ) -> None:
+        self._expire_stale_fall(now_sec)
         cam = self.aggregator.camera
-        cam.stamp = now_sec
+        if level in ("", "none"):
+            cam.fall_level = ""
+            cam.fall_prob = 0.0
+            cam.fall_hold_sec = 0.0
+            self._fall_event_stamp = -1000.0
+            return
+        if level == "suspect" and cam.fall_level == "confirmed":
+            return  # a weaker event must not end the yield to fall_response.py
         if level in ("suspect", "confirmed"):
             cam.person_detected = True
+            self._fall_event_stamp = now_sec
         cam.fall_level = level
-        cam.fall_prob = max(float(confidence), 0.9 if level == "confirmed" else 0.75)
+        conf_val = float(confidence) if math.isfinite(float(confidence)) else 0.0
+        cam.fall_prob = max(conf_val, 0.9 if level == "confirmed" else 0.75)
         cam.fall_hold_sec = 2.0 if level == "confirmed" else 0.4
         if person_id:
             cam.person_id = person_id
-        cam.position_xyz = xyz
+        if len(xyz) == 3 and all(math.isfinite(float(v)) for v in xyz):
+            cam.position_xyz = (float(xyz[0]), float(xyz[1]), float(xyz[2]))
+            cam.stamp = now_sec  # only a new position is fresh for can_publish_approach()
 
     def ingest_touch(self, now_sec: float, part: str, gesture: str) -> None:
         if part == "head":
             self.aggregator.update_esp32(Esp32FacePacket(stamp=now_sec, head_touch=True, touch_gesture=gesture))
         else:
+            self._body_touch_sec = now_sec
             prev = self.aggregator.stm32
             self.aggregator.update_stm32(
                 Stm32BodyPacket(
@@ -409,6 +591,8 @@ class PolicyRuntimeAdapter:
 
     def ingest_body_event(self, now_sec: float, kind: str) -> None:
         prev = self.aggregator.stm32
+        if kind == "tilted":
+            self._tilt_sec = now_sec
         is_lifted = True if kind == "lifted" else (False if kind == "put_down" else prev.is_lifted)
         tilt_deg = 45.0 if kind == "tilted" else (0.0 if kind == "put_down" else prev.tilt_deg)
         self.aggregator.update_stm32(
@@ -426,6 +610,7 @@ class PolicyRuntimeAdapter:
         if state == "speaking":
             self._last_chat_time_sec = now_sec
         since_min = max(0.0, (now_sec - self._last_chat_time_sec) / 60.0)
+        self.aggregator.expire_loud_sound(now_sec)
         prev = self.aggregator.mic
         self.aggregator.update_mic(
             MicInteractionPacket(
@@ -437,6 +622,15 @@ class PolicyRuntimeAdapter:
                 last_utterance_text=prev.last_utterance_text,
                 utterance_sentiment=prev.utterance_sentiment,
                 utterance_stamp=prev.utterance_stamp,
+                # Only an active bang outlives a state change; a name call is covered by build_observation()
+                ambient_noise_level=prev.ambient_noise_level if prev.sudden_loud_sound else 0.0,
+                sudden_loud_sound=prev.sudden_loud_sound,
+                sound_bearing_rad=prev.sound_bearing_rad,
+                loud_sound_stamp=prev.loud_sound_stamp,
+                name_call_active=prev.name_call_active,
+                name_call_bearing_rad=prev.name_call_bearing_rad,
+                name_call_stamp=prev.name_call_stamp,
+                caller_hint_id=prev.caller_hint_id,
             )
         )
 
@@ -454,6 +648,7 @@ class PolicyRuntimeAdapter:
     ) -> None:
         self._last_chat_time_sec = now_sec
         sentiment, social_kind = classify_social_feedback(text)
+        self.aggregator.expire_loud_sound(now_sec)
         prev = self.aggregator.mic
         self.aggregator.update_mic(
             MicInteractionPacket(
@@ -501,13 +696,19 @@ class PolicyRuntimeAdapter:
                 emo.intimacy = intimacy
                 emo.person_familiarity = p_fam
             emo.caution = float(np.clip(emo.caution + imp, 0.0, 1.0))
+        reacted = True
         if social_kind == "verbal_abuse":
             self.organic_emotions.record_verbal_abuse(
                 speaker_intimacy=sp_intimacy,
                 env_familiarity=emo.env_familiarity,
                 crowd_size=max(1, len(self._latest_people_ids)),
             )
+            # Without step(), happiness would stay the strongest emotion and an insult would show a happy face
+            happy = self.organic_emotions.IDX_HAPPINESS
+            self.organic_emotions.emo[happy] = min(float(self.organic_emotions.emo[happy]), 0.20)
+            self.organic_emotions.last_snapshot = self.organic_emotions._make_snapshot()  # record_*() leaves it old
         elif social_kind == "warm_talk":
+            self.organic_emotions.reset()  # praise right after an insult must not keep the hurt face
             self.organic_emotions.record_praise_or_pet(1.0)
         elif cmd_info["is_command"] or cmd_info["unclear"] or cmd_info["is_unsafe_request"] or cmd_info["condition_count"] >= 3:
             self.organic_emotions.evaluate_command_stance(
@@ -518,7 +719,11 @@ class PolicyRuntimeAdapter:
                 unclear=bool(cmd_info["unclear"]),
                 stochastic=True,
             )
-        self.aggregator.last_organic_emotion = self.organic_emotions.last_snapshot
+        else:
+            reacted = False
+        if reacted:
+            self.aggregator.last_organic_emotion = self.organic_emotions.last_snapshot
+            self._organic_sec = now_sec
         if sentiment > 0.2:
             emo.joy = min(1.0, emo.joy + 0.12)
             emo.gloom = max(0.0, emo.gloom - 0.08)
@@ -601,6 +806,7 @@ class PolicyRuntimeAdapter:
 
         dt = 0.1 if self._last_aff_sec is None else float(np.clip(now_sec - self._last_aff_sec, 0.02, 0.5))
         self._last_aff_sec = now_sec
+        self._settle_reactions(now_sec, dt)
 
         # Sync affective latent state if caller explicitly reset/overrode emo.caution externally
         if abs(emo.caution - self.affective.last_snapshot.caution) > 0.25:
@@ -626,6 +832,8 @@ class PolicyRuntimeAdapter:
     def step(self, now_sec: float) -> RobotCommand:
         """Run one 10 Hz whiteboard snapshot -> ONNX inference -> SafetyShield cycle."""
         self._tick_count += 1
+        self._expire_stale_fall(now_sec)
+        self.aggregator.expire_loud_sound(now_sec)
         # Keep since_last_chat_min & caution dynamics fresh continuously
         self.aggregator.mic.since_last_chat_min = max(0.0, (now_sec - self._last_chat_time_sec) / 60.0)
         self._update_caution_dynamics(now_sec)
@@ -658,6 +866,10 @@ class PolicyRuntimeAdapter:
 
         policy_action = decode_raw_action(raw_action)
         cmd = self.shield.filter(policy_action, self.aggregator)
+        stm32 = self.aggregator.stm32
+        if stm32.body_event_kind == "tilted" and not stm32.is_lifted and now_sec - self._tilt_sec > self.REACTION_HOLD_SEC:
+            # Only the face settles: wheels and servo torque stay off until put_down
+            cmd.esp32_expression, cmd.emotion_mood, cmd.emotion_intensity = "neutral", "neutral", 0.35
 
         if self._prev_obs is not None and self._prev_raw_action is not None:
             self._transitions["obs"].append(self._prev_obs)
@@ -746,6 +958,7 @@ class CarePolicyNode(Node):  # pragma: no cover - requires ROS 2 Jazzy + care_in
         self.create_subscription(PersonArray, "/perception/people", self._on_people, 10)
         self.create_subscription(String, "/perception/scene_context", self._on_scene_context, 1)
         self.create_subscription(String, "/perception/gemma_context", self._on_scene_context, 1)
+        self.create_subscription(String, "/perception/posture", self._on_posture, 1)
         self.create_subscription(FallEvent, "/perception/fall", self._on_fall, 10)
         self.create_subscription(Touch, "/hardware/touch", self._on_touch, 10)
         self.create_subscription(BodyEvent, "/hardware/body", self._on_body, 10)
@@ -814,6 +1027,13 @@ class CarePolicyNode(Node):  # pragma: no cover - requires ROS 2 Jazzy + care_in
         if isinstance(payload, dict):
             self.adapter.ingest_scene_context(self._now_sec(), payload)
 
+    def _on_posture(self, msg: Any) -> None:
+        try:
+            angle = float(json.loads(msg.data)["torso_angle_deg"])
+        except (ValueError, KeyError, TypeError):
+            return
+        self.adapter.ingest_posture(self._now_sec(), angle)
+
     def _on_fall(self, msg: Any) -> None:
         self.adapter.ingest_fall_event(
             self._now_sec(),
@@ -833,31 +1053,30 @@ class CarePolicyNode(Node):  # pragma: no cover - requires ROS 2 Jazzy + care_in
         self.adapter.ingest_interaction_state(self._now_sec(), state=msg.state)
 
     def _on_heard(self, msg: Any) -> None:
-        self.adapter.ingest_utterance(self._now_sec(), text=msg.text)
+        caller_id = getattr(msg, "person_id", "") or Person.UNKNOWN_ID
+        self.adapter.ingest_utterance(self._now_sec(), text=msg.text, caller_hint_id=caller_id)
 
     def _on_noise_event(self, msg: Any) -> None:
-        try:
-            payload = json.loads(msg.data)
-        except json.JSONDecodeError:
+        parsed = parse_noise_event_payload(msg.data)
+        if parsed is None:
             return
-        if isinstance(payload, dict) and "level" in payload:
-            self.adapter.ingest_audio_level(
-                self._now_sec(),
-                level=float(payload.get("level", 0.0)),
-                bearing_rad=float(payload.get("bearing_rad", 0.0)),
-            )
+        level, bearing_rad = parsed
+        self.adapter.ingest_audio_level(
+            self._now_sec(),
+            level=level,
+            bearing_rad=bearing_rad,
+        )
 
     def _on_audio_doa(self, msg: Any) -> None:
-        try:
-            payload = json.loads(msg.data)
-        except json.JSONDecodeError:
+        parsed = parse_audio_doa_payload(msg.data)
+        if parsed is None:
             return
-        if isinstance(payload, dict) and "bearing_rad" in payload:
-            self.adapter.ingest_audio_doa(
-                self._now_sec(),
-                bearing_rad=float(payload.get("bearing_rad", 0.0)),
-                noise_level=float(payload.get("level", 0.42)),
-            )
+        bearing_rad, noise_level = parsed
+        self.adapter.ingest_audio_doa(
+            self._now_sec(),
+            bearing_rad=bearing_rad,
+            noise_level=noise_level,
+        )
 
     def _on_nav_result(self, msg: Any) -> None:
         self.adapter.ingest_navigation_result(self._now_sec(), result=msg.result)
@@ -916,7 +1135,12 @@ class CarePolicyNode(Node):  # pragma: no cover - requires ROS 2 Jazzy + care_in
         )
         self.pub_shadow.publish(shadow)
 
-        if self.adapter.shadow_mode or cmd.yielded_to_fall_response:
+        if cmd.yielded_to_fall_response:
+            # fall_response.py changes the face and action meanwhile, so publish both again after the yield
+            self._last_expr_key = None
+            self._last_action_type = ""
+            return
+        if self.adapter.shadow_mode:
             return
 
         # 0) Optional Nav2 /speed_limit modulation (percentage of max speed for cautious/eager style)
@@ -944,13 +1168,15 @@ class CarePolicyNode(Node):  # pragma: no cover - requires ROS 2 Jazzy + care_in
             self._last_emotion_pub_sec = now_sec
 
         # 2) /robot/expression: publish on change (transient_local)
+        expr_face = normalize_ros_expression_face(cmd.esp32_expression)
+        expr_gesture = normalize_ros_expression_gesture(cmd.robot_gesture)
         expr_target = "" if cmd.target_person_id == "unknown" else cmd.target_person_id
-        expr_key = (cmd.esp32_expression, cmd.robot_gesture, cmd.robot_gaze, expr_target)
+        expr_key = (expr_face, expr_gesture, cmd.robot_gaze, expr_target)
         if expr_key != self._last_expr_key:
             expr_msg = Expression()
             expr_msg.header.stamp = stamp
-            expr_msg.face = cmd.esp32_expression
-            expr_msg.gesture = cmd.robot_gesture
+            expr_msg.face = expr_face
+            expr_msg.gesture = expr_gesture
             expr_msg.gaze = cmd.robot_gaze
             expr_msg.target_person_id = expr_target
             self.pub_expression.publish(expr_msg)
@@ -958,17 +1184,23 @@ class CarePolicyNode(Node):  # pragma: no cover - requires ROS 2 Jazzy + care_in
 
         # 3) /emotion/action: publish when action type changes (avoid spamming Nav2 / Kanana)
         if cmd.robot_action_type and cmd.robot_action_type != self._last_action_type:
+            cam = self.adapter.aggregator.camera
+            if cmd.robot_action_type == RobotAction.APPROACH and not can_publish_approach(cam, now_sec):
+                return
             act_msg = RobotAction()
             act_msg.header.stamp = stamp
             act_msg.action_id = (uuid.uuid4().int & 0xFFFFFFFF) or 1
             act_msg.type = cmd.robot_action_type
             act_msg.target_person_id = cmd.target_person_id
-            cam = self.adapter.aggregator.camera
             if cmd.robot_action_type == RobotAction.APPROACH and cam.position_xyz is not None:
                 pt = PointStamped()
                 pt.header.stamp = stamp
                 pt.header.frame_id = cam.frame_id
-                pt.point.x, pt.point.y, pt.point.z = cam.position_xyz
+                pt.point.x, pt.point.y, pt.point.z = (
+                    float(cam.position_xyz[0]),
+                    float(cam.position_xyz[1]),
+                    float(cam.position_xyz[2]),
+                )
                 act_msg.target_point = pt
             self.pub_action.publish(act_msg)
             self._last_action_type = cmd.robot_action_type

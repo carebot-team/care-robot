@@ -85,6 +85,7 @@ class PeopleTracker(Node):
         import face_emotion
         import face_identity
 
+        cv2.setNumThreads(face_emotion.THREADS)    # 얼굴 찾기·얼굴 ID도 코어를 다 쓰지 않게
         self.cv2, self.np = cv2, np
         self.face_emotion = face_emotion
         self.normalize = face_identity._normalize

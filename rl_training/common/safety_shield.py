@@ -799,9 +799,10 @@ class SafetyShield:
         alarmed = self._wary(emo.caution, self.ALARMED_CAUTION)
         friendly = cam.qwen_action in ("wave", "smile", "clap", "hug")
         wary = alarmed or (self._wary(emo.caution, self.FROWN_CAUTION) and not friendly)
-        # Looking down (reading, using a phone) is not sadness by itself: it needs a sad face or sad words too
+        # A hidden face (turned away) or looking down (reading, a phone) means nothing by itself.
+        # Together with a sad face or sad words it is a reason to worry.
         looks_sad = cam.face_emotion == "sad" or cam.valence <= -0.4 or mic.utterance_sentiment < -0.2
-        head_down = cam.qwen_action == "head_down"
+        looks_down_sad = looks_sad and cam.qwen_action in ("head_down", "cover_face")
 
         # 1) Determine EmotionState.mood (6 official values matching ROBOT_MOOD_KO)
         if cam.person_detected and cam.qwen_action == "sleepy":
@@ -809,11 +810,11 @@ class SafetyShield:
         elif wary or emo.worry >= 0.60 or cam.face_emotion == "angry":
             mood = "worried"
             intensity = float(np.clip(max(emo.caution, emo.worry, abs(cam.valence)), 0.50, 1.0))
-        elif cam.qwen_action == "cover_face" or cam.face_emotion == "sad" or (head_down and looks_sad):
+        elif looks_down_sad:
+            mood, intensity = "worried", 0.60
+        elif cam.face_emotion == "sad":
             mood = "sad"
             intensity = float(np.clip(max(abs(cam.valence), emo.worry, 0.55), 0.4, 1.0))
-        elif head_down:
-            mood, intensity = "worried", 0.50
         elif emo.gloom >= 0.55 or mic.utterance_sentiment < -0.5:
             mood = "sulky"
             intensity = float(np.clip(max(emo.gloom, 0.5), 0.3, 1.0))

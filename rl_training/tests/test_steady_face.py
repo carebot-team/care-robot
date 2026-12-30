@@ -21,17 +21,23 @@ def face_for(action="none", emotion="neutral", sentiment=0.0):
             rel_dist_m=1.2, face_emotion=emotion, qwen_action=action,
         )
     )
-    agg.update_mic(MicInteractionPacket(stamp=1.0, utterance_sentiment=sentiment))
+    agg.update_mic(MicInteractionPacket(stamp=1.0, utterance_sentiment=sentiment, since_last_chat_min=1.0))
     return SafetyShield().filter(PolicyAction(intent=HighLevelIntent.WAIT), agg).esp32_expression
 
 
-def test_looking_down_alone_is_worried_not_crying():
-    assert face_for("head_down") == "worried"
+@pytest.mark.parametrize("action", ["head_down", "cover_face"])
+def test_looking_down_or_a_hidden_face_alone_keeps_the_usual_face(action):
+    assert face_for(action) == "neutral"
 
 
+@pytest.mark.parametrize("action", ["head_down", "cover_face"])
 @pytest.mark.parametrize("kwargs", [{"emotion": "sad"}, {"sentiment": -0.4}])
-def test_looking_down_with_a_sad_sign_is_sad(kwargs):
-    assert face_for("head_down", **kwargs) in ("sad", "cry")
+def test_with_a_sad_sign_it_is_worried(action, kwargs):
+    assert face_for(action, **kwargs) == "worried"
+
+
+def test_a_sad_face_is_still_answered_with_sadness():
+    assert face_for(emotion="sad") == "sad"
 
 
 def test_a_waving_stranger_is_welcome_unless_alarmed():
@@ -42,10 +48,6 @@ def test_a_waving_stranger_is_welcome_unless_alarmed():
         agg.emotion.caution = caution
         faces.append(SafetyShield().filter(PolicyAction(intent=HighLevelIntent.WAIT), agg).esp32_expression)
     assert faces == ["excited", "worried"]
-
-
-def test_covering_the_face_is_still_sad():
-    assert face_for("cover_face") in ("sad", "cry")
 
 
 def test_frown_starts_at_065_and_stops_below_045():

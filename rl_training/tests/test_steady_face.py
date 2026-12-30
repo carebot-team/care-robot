@@ -79,3 +79,12 @@ def test_reactions_are_not_late():
         steady.update("neutral", tick * 0.1)
     assert steady.update("happy", 3.0) == "happy"
     assert steady.update("surprised", 3.1) == "surprised"  # does not wait for the hold
+
+
+def test_a_touch_does_not_wait_for_the_hold():
+    steady = SteadyFace()
+    steady.update("worried", 0.0)
+    assert steady.update("love", 0.1) == "worried"
+    steady.release()
+    assert steady.update("love", 0.2) == "love"
+    assert steady.update("worried", 0.3) == "love"  # only one change is let through

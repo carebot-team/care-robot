@@ -211,6 +211,11 @@ class SteadyFace:
         self._face: str | None = None
         self._since = 0.0
         self._last_chosen = 0.0
+        self._released = False
+
+    def release(self) -> None:
+        """Let the next different face through at once (a touch must be answered without waiting for the hold)."""
+        self._released = True
 
     def update(self, face: str, now_sec: float) -> str:
         if self._recent and now_sec < self._recent[-1][0]:
@@ -218,7 +223,8 @@ class SteadyFace:
         self._recent.append((now_sec, face))
         while now_sec - self._recent[0][0] > self.WINDOW_SEC:
             self._recent.popleft()
-        if self._face is None or (face in self.URGENT and face != self._face):
+        released, self._released = self._released, False
+        if self._face is None or (face != self._face and (released or face in self.URGENT)):
             return self._show(face, now_sec)
         if face == self._face:
             self._last_chosen = now_sec
@@ -253,6 +259,7 @@ class PolicyRuntimeAdapter:
         delegate_confirmed_fall: bool = True,
         log_dir: Path | None = None,
         providers: list[str] | None = None,
+        num_threads: int = 2,
     ) -> None:
         self.aggregator = StateAggregator()
         self.shield = SafetyShield(delegate_confirmed_fall=delegate_confirmed_fall)
@@ -280,7 +287,12 @@ class PolicyRuntimeAdapter:
             if "CUDAExecutionProvider" in avail
             else ["CPUExecutionProvider"]
         )
-        self.session = ort.InferenceSession(onnx_path.as_posix(), providers=chosen)
+        # By default ONNX Runtime takes every core and busy-waits between ticks (357 % CPU on the Orin Nano),
+        # which starves the camera, face and conversation nodes.
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = max(1, int(num_threads))
+        options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+        self.session = ort.InferenceSession(onnx_path.as_posix(), sess_options=options, providers=chosen)
         self.input_names = {inp.name: inp.shape for inp in self.session.get_inputs()}
         state_shape = self.input_names.get("state")
         self.expected_state_dim = (
@@ -606,6 +618,7 @@ class PolicyRuntimeAdapter:
             cam.stamp = now_sec  # only a new position is fresh for can_publish_approach()
 
     def ingest_touch(self, now_sec: float, part: str, gesture: str) -> None:
+        self._steady_face.release()
         if part == "head":
             self.aggregator.update_esp32(Esp32FacePacket(stamp=now_sec, head_touch=True, touch_gesture=gesture))
         else:
@@ -983,6 +996,7 @@ class CarePolicyNode(Node):  # pragma: no cover - requires ROS 2 Jazzy + care_in
         self.declare_parameter("delegate_confirmed_fall", True)
         self.declare_parameter("rlpd_log_dir", "logs/rlpd")
         self.declare_parameter("tick_hz", 10.0)
+        self.declare_parameter("onnx_threads", 2)
         self.declare_parameter("scan_topic", "/scan")
 
         onnx_path = Path(str(self.get_parameter("onnx_path").value))
@@ -997,6 +1011,7 @@ class CarePolicyNode(Node):  # pragma: no cover - requires ROS 2 Jazzy + care_in
             shadow_mode=shadow_mode,
             delegate_confirmed_fall=delegate_fall,
             log_dir=log_dir,
+            num_threads=int(self.get_parameter("onnx_threads").value),
         )
 
         # Exact QoS per docs/architecture.md 4.2 (default depth=10; transient_local ONLY for expression & interaction/state)

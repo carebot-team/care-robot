@@ -189,7 +189,7 @@ HINTS = [
     (("뭐 했", "뭐했", "뭘 했", "뭐 하였"),                   # 12/30 "오늘 실내에서 휴식을 취하셨어요"라고 지어냄
      "앞 대화나 [기억]에 있는 것만 말해. 없으면 지어내지 말고 '저는 잘 모르겠어요. 오늘 뭐 하셨어요?'처럼 물어봐."),
     # 짧은 말의 뜻을 놓치고 딴소리를 해서 넣음 (12/30 "바보야" → "저녁 식사로 따뜻한 국을 드릴까요?")
-    (("바보", "멍청", "꺼져", "닥쳐", "쓸모없"),
+    (("바보", "파보", "빠보", "멍청", "꺼져", "닥쳐", "쓸모없"),
      "너에게 나쁜 말을 한 거야. 화내지 말고 '그렇게 말씀하시면 조금 속상해요'처럼 네 마음만 짧게 말해. 다른 이야기는 하지 마."),
     (("미안해", "미안하다", "미안합니다", "화 풀", "삐지지", "삐치지"),
      "너에게 사과한 거야. '괜찮아요, 말씀해 주셔서 고마워요'처럼 다정하게 받아줘. 다른 이야기는 하지 마."),
@@ -1527,6 +1527,19 @@ ASK_ABILITY = re.compile(r"(?:너|넌|네가|니가|모비)[^.?!]{0,6}(?:뭘|뭐
 ABILITY_REPLY = "저는 말동무를 해 드리고, 날씨와 시간도 알려 드려요. 넘어지시면 괜찮으신지 여쭤보기도 해요."
 
 
+# 못 들었다는 말에는 방금 한 말을 다시 한다 (12/30 "응?" → "제가 인사를 해 드릴까요?"). "응", "네"처럼 물음표가 없으면 대답이다
+SAY_AGAIN = re.compile(r"\W*(?:(?:응|어|엥|네|예|뭐|뭐야|뭐지|뭐요)\?+|(?:뭐라고|뭐라구|뭐라는 거야|방금 뭐라고)(?: ?(?:했어|그랬어|하셨어|한 거야))?요?|"
+                       r"다시 (?:한 ?번 ?)?(?:말해|얘기해) ?(?:줘|봐|줄래|주세요)|못 들었어요?|(?:잘 )?안 들려요?)\W*")
+AGAIN = "다시 말씀드릴게요. "
+
+
+def again_answer(text, history):
+    last = next((m["content"] for m in reversed(history) if m["role"] == "assistant"), "")
+    if not last or not SAY_AGAIN.fullmatch(text or ""):
+        return None
+    return AGAIN + last.removeprefix(AGAIN)
+
+
 def ability_answer(text):
     return ABILITY_REPLY if text and ASK_ABILITY.search(text) else None
 
@@ -1746,13 +1759,15 @@ _idea_count = 0
 # 권할 것의 목록은 주지 않는다. 주면 그 안에서만 고른다 (12/30 가빈). 대신 온도를 높이고 최근에 권한 말을 알려 주며 다른 것을 고르게 한다
 IDEA_TEMPERATURE = 0.8
 # 하나만 고르라고 하면 늘 제일 뻔한 것(된장찌개, 차)이 나온다. 여러 개를 말하게 하고 거르기를 통과한 것 중에서 뽑는다
-MANY_HINT = "[참고] 이번 대답만 서로 전혀 다른 네 가지를 한 줄에 하나씩, 줄마다 짧은 한 문장으로 써."
-_suggested = deque(maxlen=5)
+MANY_HINT = "[참고] 이번 대답만 종류가 서로 전혀 다른 다섯 가지를 한 줄에 하나씩, 줄마다 짧은 한 문장으로 써. 흔한 것 말고 재미있는 것도 섞어."
+_suggested = deque(maxlen=8)
 
 
 def pick_idea(raw, passed):
     """여러 줄로 권한 말에서 거르기를 통과하고 최근에 권한 것과 덜 비슷한 하나. 없으면 ''"""
     rows = re.split(r"\n+|(?<=[.?!])\s+(?=\d[.)]\s)", raw)
+    if len(rows) > 1 and not re.search(r"[.?!요]\W*$", rows[-1]):
+        rows.pop()                            # 글자 수 한도에서 끊긴 마지막 줄
     rows = [passed(re.sub(r"^\s*(?:[-*•]|\d+[.)])\s*", "", row)) for row in rows]
     rows = [row for row in rows if row]
     fresh = [row for row in rows if not any(SequenceMatcher(None, row, old).ratio() >= 0.7 for old in _suggested)]
@@ -1761,7 +1776,7 @@ def pick_idea(raw, passed):
 
 def other_than():
     """최근에 권한 말과 겹치지 않게 하는 [참고] 줄. 아직 없으면 None"""
-    return f"[참고] 이미 권한 말: {' / '.join(_suggested)} 이것들과 전혀 다른 종류로 골라." if _suggested else None
+    return f"[참고] 이미 권한 말: {' / '.join(s[:25] for s in _suggested)}. 이것들과 전혀 다른 종류로 골라." if _suggested else None
 
 
 
@@ -1840,6 +1855,8 @@ def robot_emotion_hint(st):
         return None
     mood, intensity, intimacy = emotion
     label = ROBOT_MOOD_KO.get(mood)
+    if mood == "neutral":                     # 평온할 때는 말투에 보탤 것이 없어 뺀다. 작은 모델은 줄이 많을수록 어르신 말을 놓친다
+        return None
     if label is None or not (0.0 <= intensity <= 1.0 and 0.0 <= intimacy <= 1.0):
         return None
     return (f"[참고] 모비의 기분: {label}, 감정 강도: {intensity:.1f}/1, 친밀도: {intimacy:.1f}/1. "
@@ -1899,6 +1916,7 @@ def slm_line(kind, st, user_text, history, fallback):
                       if USE_MEMORY and user_id else None)   # "아들 이름 뭐였지?" 등
                   or medicine_answer(user_text, user_id=user_id)
                   or time_answer(user_text) or weather_answer(user_text)    # 응급·기억·약·시각·날씨는 코드가 바로 대답
+                  or again_answer(user_text, history)
                   or ability_answer(user_text)
                   or cannot_answer(user_text)                               # 못 하는 일은 못 한다고 바로 말하기
                   or refusal_answer(user_text, history)                     # 세게·연속 거절이면 더 권하지 않기

@@ -18,7 +18,7 @@ class BoredReply(unittest.TestCase):
             change.start()
             self.addCleanup(change.stop)
 
-    def reply(self, said, *answers, st=None):
+    def reply(self, said, *answers, st=None, history=()):
         self.asked, left = [], list(answers)
 
         def chat(messages, temperature):
@@ -26,7 +26,7 @@ class BoredReply(unittest.TestCase):
             return left.pop(0)
 
         with patch.object(rr, "slm_chat_fit", chat):
-            return rr.slm_line("reply", st, said, [], "네, 듣고 있어요.")
+            return rr.slm_line("reply", st, said, list(history), "네, 듣고 있어요.")
 
     def test_bored_words(self):   # 앞의 네 개는 2026-12-30 실제로 한 말
         for said in ("아니 오늘 뭐 할까?", "오늘 뭐 할까?", "심심해", "심심하다고.", "뭐 하지?", "할 일이 없네", "나랑 놀아줘"):
@@ -107,6 +107,22 @@ class BoredReply(unittest.TestCase):
             self.assertEqual(self.reply(said), rr.REST_REPLY, said)
         for said in ("밥 차리기 귀찮아", "귀찮아도 운동해야지", "병원 가기 귀찮은데"):
             self.assertIsNone(rr.refusal_answer(said, []), said)
+
+    def test_says_it_again(self):
+        history = [{"role": "user", "content": "심심해"}, {"role": "assistant", "content": "종이접기 해 보실래요?"}]
+        for said in ("응?", "뭐?", "뭐라고?", "뭐라고 했어?", "다시 말해줘", "못 들었어", "뭐지?"):
+            self.assertEqual(self.reply(said, history=history), "다시 말씀드릴게요. 종이접기 해 보실래요?", said)
+        for said in ("응", "네.", "뭐 먹을까?", "이거 뭐야?"):
+            self.assertIsNone(rr.again_answer(said, history), said)
+        self.assertIsNone(rr.again_answer("응?", []))
+
+    def test_cut_off_last_idea_is_dropped(self):
+        for _ in range(20):
+            self.assertEqual(self.reply("심심해", "종이접기 해 보실래요?\n박수를 치면서 노"), "종이접기 해 보실래요?")
+
+    def test_calm_robot_mood_is_not_sent(self):
+        self.assertIsNone(rr.robot_emotion_hint({"robot_emotion": ("neutral", 0.3, 0.5)}))
+        self.assertIn("걱정", rr.robot_emotion_hint({"robot_emotion": ("worried", 0.8, 0.5)}))
 
     def test_first_refusal_is_received_warmly(self):
         rr._last_refusal_t = 0.0

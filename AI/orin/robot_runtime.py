@@ -184,6 +184,8 @@ HINTS = [
      "'무서우시겠어요'처럼 공감하고, 뭐가 무서운지 부드럽게 한 가지만 물어봐."),
     (("아까 내가", "내가 뭐라", "내가 말한", "내가 말했", "기억나", "기억해", "기억하니"),     # 11/19 v5: 없는 "따님"을 지어냄
      "앞 대화나 [기억]에 있는 것만 말해. 없으면 지어내지 말고 '제가 그건 못 들었어요. 다시 말씀해 주실래요?'처럼 말해."),
+    (("뭐 했", "뭐했", "뭘 했", "뭐 하였"),                   # 12/30 "오늘 실내에서 휴식을 취하셨어요"라고 지어냄
+     "앞 대화나 [기억]에 있는 것만 말해. 없으면 지어내지 말고 '저는 잘 모르겠어요. 오늘 뭐 하셨어요?'처럼 물어봐."),
     # 짧은 말의 뜻을 놓치고 딴소리를 해서 넣음 (12/30 "바보야" → "저녁 식사로 따뜻한 국을 드릴까요?")
     (("바보", "멍청", "꺼져", "닥쳐", "쓸모없"),
      "너에게 나쁜 말을 한 거야. 화내지 말고 '그렇게 말씀하시면 조금 속상해요'처럼 네 마음만 짧게 말해. 다른 이야기는 하지 마."),
@@ -1679,6 +1681,30 @@ def vague_answer(user_text):
     return VAGUE_REPLY if user_text and VAGUE_ONLY.fullmatch(user_text) else None
 
 
+# 심심하다거나 뭘 할지 물으면 권할 것을 하나씩 돌아가며 준다 (12/30 "심심해" → "조용히 계시네요", "오늘 뭐 할까?" → "잘 모르겠어요")
+BORED = re.compile(r"심심|지루|무료해|(?:뭐|뭘|무얼|무엇을) ?(?:할까|하지(?! ?마)|하면 좋|하고 놀)|할 ?(?:일|게|거)(?:이|가|도)? ?없|놀아 ?줘|놀자")
+IDEAS = ["어릴 적 이야기를 저한테 들려주시는 건", "어깨를 천천히 돌리면서 스트레칭해 보시는 건", "좋아하시는 노래를 한 곡 불러 보시는 건",
+         "가족분께 안부 전화를 해 보시는 건", "창밖을 보면서 잠깐 쉬시는 건", "좋아하시는 음식 이야기를 같이 나누는 건",
+         "종이에 그림을 그려 보시는 건"]
+_idea_count = 0
+
+
+def next_idea():
+    """권할 것 하나. 거절한 활동은 건너뛴다"""
+    global _idea_count
+    refused = set(refused_now())
+    for _ in IDEAS:
+        idea = IDEAS[_idea_count % len(IDEAS)]
+        _idea_count += 1
+        if not refused & set(activities_in(idea)):
+            return idea
+    return "저랑 이야기 나누시는 건"
+
+
+RETRY_HINT = ("[참고] 방금 하려던 말은 네가 못 하는 일이거나, 확인하지 않은 말이거나, 했던 말이라 버렸어. "
+              "어르신의 말에 맞게 다른 말로 짧게 대답해.")
+
+
 def fallback_for(kind, user_text, fallback):
     """대화 모델 대답이 비었거나 서버가 안 될 때: 거절·질문이면 그에 맞는 문장, 아니면 원래 고정 문장"""
     if kind == "reply" and is_refusal(user_text):
@@ -1817,6 +1843,9 @@ def slm_line(kind, st, user_text, history, fallback):
         lines.append(f"[어르신의 말] {user_text}")
         lines += [f"[참고] {h}" for h in hints_for(user_text)]
         note_refusal(user_text, history)
+    idea = next_idea() if kind == "reply" and BORED.search(user_text or "") else None
+    if idea:
+        lines.append(f"[참고] 심심하시거나 할 일을 찾으시는 거야. '{idea} 어떠세요?'처럼 이것 하나만 다정하게 권해.")
     if refused_now():
         lines.append(f"[참고] 어르신이 거절한 것: {', '.join(refused_now())}. 이건 다시 권하지 말고 다른 종류로 제안해.")
     robot_hint = robot_emotion_hint(st)
@@ -1849,9 +1878,12 @@ def slm_line(kind, st, user_text, history, fallback):
         line = drop_wrong_time(line, user_text)   # 시각과 안 맞는 인사 삭제 ("오후 4시에 점심시간이네요")
         if line and not any(SequenceMatcher(None, line, r).ratio() >= SIMILAR_RATIO for r in recent):
             break
-        if SHOW_RAW:
-            print(f"  [반복 감지] {line}")
+        print(f"  [대답 버림] {raw}")              # "잘 모르겠어요"가 나왔을 때 무엇이 걸러졌는지 보려고 남김
         line = ""
+        if temp is None:
+            messages[-1]["content"] += "\n" + RETRY_HINT
+    if idea and (not line or HANJA.search(line)):
+        return f"{idea} 어떠세요?"
     if not line or HANJA.search(line):
         return fallback_for(kind, user_text, fallback)
     return line

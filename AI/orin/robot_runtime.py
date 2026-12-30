@@ -174,7 +174,7 @@ TIME_ASK = ("몇 시", "몇시", "무슨 요일", "며칠이", "몇 월", "오�
 WEATHER_SAY = re.compile("맑|흐리|흐림|화창|햇볕|햇살|쌀쌀|추운|추워|추우|더운|더워|덥|비가|비 오|눈이 오|눈 오|"
                          "바람이|선선|포근|따뜻한 날|날씨가 좋|날씨도 좋|날씨가 좀|날씨가 참")
 WEEKDAY = "월화수목금토일"
-MENU_ASK = ("뭐 먹", "뭘 먹", "배고", "배 고", "메뉴", "다른 거 먹", "다른 음식")
+MENU_ASK = ("뭐 먹", "뭘 먹", "배고", "배 고", "입맛", "메뉴", "다른 거 먹", "다른 음식")
 MENU_HINT = "너는 음식을 만들거나 가져다줄 수 없어. 메뉴를 하나만 골라 '○○ 어떠세요?'처럼 권하기만 해."
 # 예시 문장을 적으면 매번 그 말만 해서 뜻만 알려 준다 (12/30 가빈)
 INSULT_HINT = "너에게 나쁜 말을 한 거야. 화내거나 되갚지 말고 속상하거나 서운한 네 마음을 귀엽고 짧게 말해. 다른 이야기는 하지 마."
@@ -1536,6 +1536,7 @@ def beyond_words(end):
 
 PROMISE_CANNOT = beyond_words(WILL)
 PROMISE_STORY = re.compile(r"(?:이야기|얘기)(?:를|을)?(?: ?하나)? ?해" + WILL + "|"
+                           r"(?:놀이|게임|(?:이야기|얘기)(?:나|랑)[^.?!]{0,10})(?:를|을)? ?해" + WILL + "|"      # 12/31 "무슨 놀이를 해 드릴까요?"
                            r"(?:옛날 ?|옛 ?|재미있는 |재밌는 )(?:이야기|얘기)(?:를|을)?(?: ?하나)? ?(?:한 ?번 ?)?(?:들어 ?(?:보|볼)|들을까요)")   # "무슨 일인지 얘기해 줘"는 부탁이 아니라 따로 둔다
 
 # 못 하는 일을 시키면 Gemma에게 묻지 않고 못 한다고 바로 말한다 (12/30 가빈: 돌려 말하지 말고 할 수 없다고 하기)
@@ -1550,6 +1551,9 @@ ASK_LIFT = re.compile(r"(?:일으켜|부축해|업어|잡아)" + ASK)
 ASK_HUG = re.compile(r"안아" + ASK)
 LIFT_REPLY = "제가 일으켜 드릴 수 없어요. 가까운 분을 불러 주시고, 급하면 119에 전화해 주세요."
 HUG_REPLY = "제가 안아 드릴 수는 없지만, 옆에 있을게요."
+# 말로는 모비를 움직일 수 없다. 다가가는 것은 정책이 정한다 (12/31 "이리 와 봐" → "어디로 와 드릴까요?")
+ASK_COME = re.compile(r"\W*(?:모비야\W*)?(?:이리|이쪽으로|여기로|일로|(?:내|나|할머니|할아버지) ?(?:옆|곁)(?:으로|에)|나한테|가까이|따라) ?(?:좀 ?)?(?:와|오너라|오렴)(?: ?(?:봐|줘|줄래))?요?\W*")
+COME_REPLY = "제가 마음대로 움직일 수는 없어요. 여기서 듣고 있을게요."
 CANNOT_REPLIES = ["그건 제가 할 수 없어요.", "죄송해요, 그건 제가 못 해요.", "저는 말만 할 수 있어서 그건 못 해요."]
 _cannot_count = Counter()
 
@@ -1557,6 +1561,7 @@ _cannot_count = Counter()
 # "너는 뭘 할 수 있어?"에 학습 전후 모델 모두 "노래를 틀어 드린다"고 지어내서(12/30) 실제로 되는 것만 코드가 말한다. 기능이 바뀌면 고친다
 ASK_ABILITY = re.compile(r"(?:너|넌|네가|니가|모비)[^.?!]{0,6}(?:뭘|뭐|무엇을|무얼|어떤 ?(?:걸|거|것을?|일을?))[^.?!]{0,4}할 ?(?:수 ?있|줄 ?알)|"
                          r"^\W*(?:뭘|뭐|무엇을|무얼) ?할 ?(?:수 ?있|줄 ?알)")
+CAN_DO = "저는 말동무를 해 드리고, 날씨와 시간도 알려 드려요."
 ABILITY_REPLY = "저는 말동무를 해 드리고, 날씨와 시간도 알려 드려요. 넘어지시면 괜찮으신지 여쭤보기도 해요."
 
 
@@ -1599,6 +1604,8 @@ def cannot_answer(text):
         return LIFT_REPLY
     if ASK_HUG.search(text):
         return HUG_REPLY
+    if ASK_COME.fullmatch(text):
+        return COME_REPLY
     if not (ASK_CANNOT.search(text) or ASK_BODY.search(text)):
         return None
     _cannot_count["못 함"] += 1
@@ -2111,6 +2118,31 @@ def idea_topic(user_text):
 PC_TEMPERATURE = 0.0         # PC 버전과 같음
 PC_PAIRS, PC_HISTORY_CHARS = 3, 550      # gemma/dialogue/dialogue.py와 같음
 DANGER_TALK = re.compile(r"아프|아파|아픈|통증|숨|호흡|어지|쓰러|넘어|다쳤|다친|피가|피를|토할|토했|열이|가슴|의식|마비|저리|저려|떨려|못 일어|약|병원|119|응급|연기|가스|불이|타는|살려|도와|죽")
+# 아래 문장들은 로봇에서 시험하다 PC 버전 지시만으로 어긋난 말에만 붙인다 (12/31 talk_check)
+LISTEN_NOTE = True           # 들려주신 이야기를 따라 말하기만 하지 않게 함. talk_check가 켠 것과 끈 것을 비교한다
+LISTEN = "[참고] 이야기를 들려준 것입니다. 들은 말을 그대로 되풀이하지 말고, 마음을 알아주거나 그 이야기를 자연스럽게 이어 가세요. 두 문장 이내로 말하세요."
+MISSING = "[참고] 그리운 마음을 말한 것입니다. 세상을 떠난 분일 수도 있으니 어디 있는지 묻지 마세요."
+MISSING_SAY = re.compile(r"보고 ?싶(?:네|다|어|구|은데)|그립|그리워|그리운")
+TOGETHER = " 모비는 말로만 함께할 수 있으니 무엇을 해 주겠다고 하지 마세요."
+DISLIKED = " 방금 권한 것이 싫다는 뜻이니 '에이, 그럼'처럼 가볍게 받아주고 전혀 다른 것을 권하세요."
+ACCEPT = re.compile(r"\W*(?:(?:응|네|예|그래|어|오|와|아|모비야|그럼|진짜|아주|나|나도)\W*)*(?:좋아|좋지|좋네|좋다|좋겠다|그래|그러자|그럴까|그러지 ?뭐|(?:그거|그걸로|그것|이거)?(?:를|로)? ?(?:한번 ?)?(?:하자|할래|할게|해 ?보자|해 ?볼까|해 ?볼래|먹자|먹을래|먹을게|먹어야겠다))요?"
+                    r"(?:\W*(?:그거|그걸로|그렇게)?(?:로)? ?(?:한번 ?)?(?:하자|할래|할게|해 ?보자|해 ?볼까|해 ?볼래|먹자|먹을래|먹을게|먹어야겠다)요?)?\W*")
+ASK_ATE = re.compile(r"\W*(?:모비야?\W*)?(?:너는?|넌|너도|모비는|모비도)? ?(?:밥|아침|점심|저녁)(?:은|을|도)? ?(?:먹었어|먹었니|먹었냐|드셨어)요?\W*")
+ATE = "[참고] 모비가 밥을 먹었는지 묻는 말입니다. 모비는 로봇이라 밥을 먹지 않는다고 먼저 대답하세요."
+SMALL_TALK = re.compile(r"안녕|잘 ?자|고마|고맙|감사|사랑|반가|괜찮|아니|그게|이걸|그걸|그냥|줘|주세요|알려|말해|[.…]{2,}\s*$")
+
+
+def is_story(text):
+    """질문이나 부탁이 아니라 있었던 일이나 기분을 들려주는 말인지"""
+    return len(re.findall(r"[가-힣]", text)) >= 5 and not QUESTION.search(text) and not SMALL_TALK.search(text)
+
+
+def accepts_idea(text, history):
+    """모비가 방금 권한 것을 하시겠다는 말인지"""
+    last = next((m["content"] for m in reversed(history) if m["role"] == "assistant"), None)
+    return bool(last and _suggested and _suggested[-1] == last and ACCEPT.fullmatch(text))
+
+
 _pc = None
 
 
@@ -2150,14 +2182,26 @@ def pc_history(history):
 def pc_line(st, user_text, history, user_id, fallback):
     prompts, guide, unused_topics = pc_dialogue()
     note_refusal(user_text, history)
+    accepted, was_food = accepts_idea(user_text, history), _talking_food
     bored, refusing, food = idea_topic(user_text)
-    choosing = bored or refusing or food
+    choosing = (bored or refusing or food) and not accepted
     looking = bool(ASK_SEE.search(user_text)) and bool(st)
     recent = pc_history(history)
     context = observation_ko(st, include_scene=True) if looking else ""
     system, prompt, turns = prompts.dialogue_request(user_text, recent, context, scene=looking or None, intro_index=_reply_count["소개"])
     if system == prompts.IDENTITY:
         _reply_count["소개"] += 1
+    danger = bool(DANGER_TALK.search(user_text))
+    ate, story = bool(ASK_ATE.fullmatch(user_text)), LISTEN_NOTE and not (choosing or accepted or looking or danger) and is_story(user_text)
+    other = refusing or bool(WANT_OTHER.search(user_text))
+    if choosing and not looking and (other or prompts.request_kind(user_text) not in ("food", "activity")):
+        # "심심해", "싫어", "배고파"도 PC 버전의 "오늘 뭐 할까?"처럼 되묻지 않고 권한다 (12/31 "싫어" → "다른 것을 해드릴까요?")
+        ask = (prompts.SUGGEST.replace("활동", "메뉴").replace("할 일을", "메뉴를") if food else prompts.SUGGEST) + TOGETHER
+        if other:
+            ask += DISLIKED
+        prompt = f"{prompts.spoken_prompt('').split(chr(10))[0]}{ask}\n질문: {user_text}"
+    elif accepted or ate or story:
+        prompt = prompt.replace(prompts.SUGGEST, "")
     if any(DANGER_TALK.search(text) for text in [user_text, *(m["content"] for m in turns[-2:] if m["role"] == "user")]):
         system += SLM_EMERGENCY_GUIDANCE
 
@@ -2170,6 +2214,15 @@ def pc_line(st, user_text, history, user_id, fallback):
     before = said_before(user_text, history, sum(m["role"] == "assistant" for m in recent))
     dark = st and st.get("emotion") in ("sad", "angry") and not looking
     notes += [line for line in (memory, before, observation_ko(st, include_scene=False) if dark else None) if line]
+    if accepted:
+        notes.append("[참고] 방금 권한 것이 좋다는 뜻입니다. 새로 권하거나 되묻지 말고 반갑게 받아준 뒤, "
+                     + ("맛있게 드시라고 말하세요." if was_food else "바로 시작할 수 있게 첫 단계를 하나만 말해 주세요."))
+    elif ate:
+        notes.append(ATE)
+    elif MISSING_SAY.search(user_text) and is_story(user_text):
+        notes.append(MISSING)
+    if story and not feeling and system != prompts.IDENTITY:
+        notes.append(LISTEN)
     if choosing:
         _suggested.load()
         if _suggested:
@@ -2184,11 +2237,15 @@ def pc_line(st, user_text, history, user_id, fallback):
         said = clean_reply(text, 20, 1000)
         if said and not re.search(r"[.!?。]$", said):         # 토큰 한도에서 끊긴 마지막 문장
             said = said[:max(said.rfind(mark) for mark in ".!?") + 1] or said
-        said = drop_weather_talk(said)
+        said = drop_weather_talk(said).replace("알겠습니다", "알겠어요")
         if not looking:
             said = drop_unseen(said)
         return drop_refused(drop_unwanted(offer_only(said), user_text, "tea"))   # "tea": 직접 드시라고 권하는 차는 둔다
 
+    if WHAT_TO_SAY.fullmatch(user_text.strip(" .?!…~,")) and not guide.eligible(user_text, prompts.request_kind(user_text)):
+        guide.previous = guide.last_was_opening = True         # "할 말이 없네"도 "뭘 물어봐야 하지?"처럼
+        return starter_answer(user_text)
+    more = guide.previous
     guide.previous = not prompts.needs_local_evidence(user_text) and guide.eligible(user_text, prompts.request_kind(user_text))
     if guide.previous:
         def infer(ask, images=(), schema=None, max_tokens=None):
@@ -2198,7 +2255,15 @@ def pc_line(st, user_text, history, user_id, fallback):
         try:
             if len(guide.used) >= 12:                          # 소개를 다 했으면 처음부터
                 guide.used = set(sorted(guide.used)[-unused_topics:])
-            line = passed(guide.generate(user_text, infer)["text"])
+            made = guide.generate(user_text, infer)["text"]
+            if guide.last_was_opening:
+                line = passed(made)
+            else:                                              # 역할부터 말하고, Gemma가 만든 질문 예시를 하나 붙인다
+                example = re.search(r'["“]([^"”]{4,40})["”]', made)
+                line = "" if more and not ASK_ABILITY.search(user_text) else CAN_DO
+                if example and not cannot_answer(example[1]) and not cannot_do(made):
+                    line = f"{line} \"{example[1].strip()}\"처럼 물어보셔도 좋아요.".strip()
+                line = line or ABILITY_REPLY
             if line:
                 return line
         except Exception as error:

@@ -44,10 +44,11 @@ class PcDialogue(unittest.TestCase):
     def test_sends_exactly_what_the_pc_version_sends(self):
         calm = {"present": True, "emotion": "neutral", "action": "none", "event": "A person holding a cup", "qwen_scene": True,
                 "robot_emotion": ("happy", 0.5, 0.9)}
-        for said in ("오늘 좀 외롭네", "손주가 상 받았대", "그걸로 뭐 만들까?", "너 이름이 뭐야?", "심심해", "오늘 뭐 할까?", "저녁 뭐 먹을까?"):
+        for said in ("오늘 좀 외롭네", "손주가 상 받았대", "그걸로 뭐 만들까?", "너 이름이 뭐야?", "오늘 뭐 할까?", "저녁 뭐 먹을까?"):
             rr._suggested.clear()
             rr._reply_count.clear()
-            self.reply(said, "그러셨군요. 이야기 더 들려주세요.", history=ROBOT, st=calm)
+            with patch.object(rr, "LISTEN_NOTE", False):
+                self.reply(said, "그러셨군요. 이야기 더 들려주세요.", history=ROBOT, st=calm)
             system, prompt, turns = dialogue_request(said, PC)
             self.assertEqual(self.asked[0], [{"role": "system", "content": system}, *turns, {"role": "user", "content": prompt}], said)
 
@@ -95,6 +96,59 @@ class PcDialogue(unittest.TestCase):
         self.assertIn(rr.INSULT_HINT, self.asked[0][-1]["content"])
         self.assertEqual(self.reply("미안해", "헤헤, 벌써 다 풀렸어요!"), "헤헤, 벌써 다 풀렸어요!")
         self.assertEqual(self.reply("미안해", *["헤헤, 벌써 다 풀렸어요!"] * 3), "헤헤, 벌써 다 풀렸어요!")   # 계속 같아도 대답은 한다
+
+    def test_bored_or_refusing_gets_an_idea_not_a_question(self):
+        for said in ("심심해", "나랑 놀아줘", "할 일이 없네"):
+            rr._suggested.clear()
+            self.assertEqual(self.reply(said, "무슨 놀이를 해 드릴까요?", "끝말잇기 어떠세요?"), "끝말잇기 어떠세요?")
+            self.assertIn("되묻지 말고", self.asked[0][-1]["content"])
+        self.assertIn("전혀 다른 것", self.reply("싫어", "에이, 그럼 종이접기 어떠세요?") and self.asked[0][-1]["content"])
+        self.reply("배고파", "잔치국수 어떠세요?")
+        self.assertIn("메뉴를 구체적으로", self.asked[0][-1]["content"])
+
+    def test_yes_continues_with_the_same_idea(self):
+        for ask, idea, yes, word in (("심심해", "종이접기 어떠세요?", "좋아 그거 하자", "첫 단계"), ("저녁 뭐 먹을까?", "비빔밥 어떠세요?", "좋아", "맛있게")):
+            rr._suggested.clear()
+            self.reply(ask, idea)
+            history = [{"role": "user", "content": ask}, {"role": "assistant", "content": idea}]
+            self.assertEqual(self.reply(yes, "좋아요! 같이 해 봐요.", history=history), "좋아요! 같이 해 봐요.")
+            self.assertIn(word, self.asked[0][-1]["content"])
+            self.assertNotIn("이미 권한 것", self.asked[0][-1]["content"])
+            self.assertEqual(self.asked[0][-2]["content"], idea)
+        self.assertFalse(rr.accepts_idea("좋아", [{"role": "assistant", "content": "날씨가 좋네요."}]))
+        for said in ("좋아하는 노래 있어?", "그거 말고", "그래서 뭐?", "기분이 좋아"):
+            self.assertIsNone(rr.ACCEPT.fullmatch(said), said)
+        for said in ("응", "좋아요", "그래 해보자", "그거 하자", "그럴까?", "응 좋아", "그걸로 먹을래"):
+            self.assertEqual(bool(rr.ACCEPT.fullmatch(said)), said != "응", said)
+
+    def test_stories_are_not_just_repeated(self):
+        for said in ("나 오늘 시장 다녀왔어", "손주가 상 받았대", "오늘 좀 외롭네", "나 방금 밥 먹었어"):
+            self.reply(said, "그러셨어요? 좋으셨겠어요.")
+            self.assertIn(rr.LISTEN, self.asked[0][-1]["content"], said)
+            self.assertNotIn("활동 추천을 요청하면", self.asked[0][-1]["content"], said)
+        for said in ("내가 어디 갔다고 했지?", "안녕", "이걸로는...", "아니 그게 아니고", "허리가 아파", "너 이름이 뭐야?", "대통령이 누구야?"):
+            self.reply(said, *["말씀해 주세요."] * 2)
+            self.assertFalse(self.asked and rr.LISTEN in self.asked[0][-1]["content"], said)
+        self.reply("영감이 보고 싶네", "많이 그리우시죠.")
+        self.assertIn(rr.MISSING, self.asked[0][-1]["content"])
+        self.reply("밥은 먹었어?", "저는 로봇이라 밥은 안 먹어요.")
+        self.assertIn(rr.ATE, self.asked[0][-1]["content"])
+
+    def test_ability_come_here_and_nothing_to_say(self):
+        made = '남은 재료로 만들 요리법을 제안해 드려요. "두부랑 양파로 뭘 만들까?"'
+        self.assertEqual(self.reply("너는 뭘 할 수 있어?", made), rr.CAN_DO + ' "두부랑 양파로 뭘 만들까?"처럼 물어보셔도 좋아요.')
+        self.assertFalse(self.reply("또 뭐 있어?", '쉬운 동물 퀴즈를 내 드려요. "동물 퀴즈 하나 내 볼래?"').startswith(rr.CAN_DO))
+        for said in ("이리 와 봐", "모비야 이리 와", "내 옆에 와줘"):
+            self.assertEqual(self.reply(said), rr.COME_REPLY)
+        self.assertNotEqual(self.reply("아들이 이리 와서 좋았어", "반가우셨겠어요."), rr.COME_REPLY)
+        self.assertTrue(self.reply("할 말이 없네", "요즘 어떤 노래를 들으세요?").endswith("요즘 어떤 노래를 들으세요?"))
+        self.assertEqual(self.reply("그래서 말이야", "네, 알겠습니다."), "네, 알겠어요.")
+
+    def test_umbrella(self):
+        now = dict(sky="구름 조금", temp=-2, feels=-5, humid=87, rain=0, pop=60, tmin=-4, tmax=3, wind="약함")
+        with patch.object(rr.weather, "get_weather", lambda: now):
+            self.assertEqual(rr.weather.weather_sentence(True), "네, 지금은 안 오지만 오늘 눈이나 비 올 확률이 60%예요. 우산 챙기세요.")
+            self.assertIn("확률이 60%라 우산도", rr.weather.weather_sentence())
 
     def test_server_error_still_answers(self):
         self.assertTrue(self.reply("외롭네", OSError("꺼짐"), OSError("꺼짐")))

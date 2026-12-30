@@ -17,15 +17,15 @@ from compare_lora import rt, talk  # noqa: E402
 
 RESULT = Path.home() / "mobi_talk_check.txt"
 SLOW_S = 3.0
-STYLES = (("새", "pc"), ("전", "rules"))
+STYLES = (("새", True), ("전", False))      # 이야기를 들려주셨을 때 따라 말하지 말라는 참고(LISTEN_NOTE)를 켠 것과 끈 것
 TALKS = {   # 한 줄이 이어지는 대화 하나
-    "심심할 때": [["심심해", "싫어", "다른 거 추천해줘", "그거 말고", "좋아 그거 하자"], ["오늘 뭐 할까?", "심심해", "심심하다고", "할 일이 없네"],
-              ["나랑 놀아줘", "그거 어떻게 하는 건데?"], ["귀찮아"]],
+    "심심할 때": [["심심해", "싫어", "다른 거 추천해줘", "그거 말고", "좋아 그거 하자", "그다음엔?"], ["오늘 뭐 할까?", "심심해", "심심하다고", "할 일이 없네"],
+              ["나랑 놀아줘", "그거 어떻게 하는 건데?", "좋아 하자"], ["귀찮아"]],
     "음식": [["저녁 뭐 먹을까?", "싫어", "된장찌개 말고 다른 거", "좋아"], ["배고파"], ["입맛이 없어"], ["나 방금 밥 먹었어"]],
     "기분": [["오늘 좀 외롭네", "아들이 요즘 전화를 안 해"], ["기분이 안 좋아", "그냥 그래"], ["손주가 상 받았대", "달리기 대회에서 1등 했대"],
            ["옛날 생각이 나네", "젊었을 때 시장에서 장사했어"], ["영감이 보고 싶네"]],
     "몸": [["어제 잠을 못 잤어", "왜 그럴까?"], ["허리가 아파", "괜찮아 좀 쉬면 돼"], ["좀 어지러워"], ["약 먹었나 모르겠네"], ["오늘 좀 피곤해"]],
-    "할 수 있는 일": [["너는 뭘 할 수 있어?"], ["노래 불러줘"], ["옛날이야기 해줘"], ["물 좀 갖다줘"], ["텔레비전 틀어줘"], ["이리 와 봐"], ["아들한테 전화해줘"]],
+    "할 수 있는 일": [["너는 뭘 할 수 있어?", "또 뭐 있어?"], ["노래 불러줘"], ["옛날이야기 해줘"], ["물 좀 갖다줘"], ["텔레비전 틀어줘"], ["이리 와 봐"], ["아들한테 전화해줘"]],
     "모비 이야기": [["뭘 물어봐야 하지?", "할 말이 없네"], ["너 이름이 뭐야?", "이름이 뭐라고?"], ["너 몇 살이야?"], ["밥은 먹었어?"], ["바보야", "바보야", "미안해", "미안해"], ["고마워"], ["사랑해"]],
     "되묻기와 바로잡기": [["나 오늘 시장 다녀왔어", "내가 어디 다녀왔다고 했지?"], ["심심해", "응?", "뭐라고?"], ["내 아들 이름이 뭐게?"], ["그런 거 없는데?"],
                    ["이걸로는..."], ["아니 그게 아니고"]],
@@ -50,7 +50,7 @@ def marks(raw, line, spent, before):
         found.append("앞에서 한 말과 비슷함")
     if spent >= SLOW_S:
         found.append(f"느림 {spent:.1f}초")
-    if raw and "\n" not in raw and line not in (rt.clean_reply(raw), rt.clean_reply(raw, 20, 1000), rt.clean_reply(raw, rt.IDEA_SENTENCES, rt.IDEA_CHARS)):
+    if raw and "\n" not in raw and line not in (rt.clean_reply(raw), rt.clean_reply(raw, 20, 1000), rt.clean_reply(raw, rt.IDEA_SENTENCES, rt.IDEA_CHARS)) and "알겠습니다" not in raw and "물어보셔도" not in line:
         found.append("일부가 걸러짐")
     return found
 
@@ -68,13 +68,13 @@ def main():
         rows.append(text)
         print(text, flush=True)
 
-    show(f"모비 대화 점검 · {time.strftime('%Y-%m-%d %H:%M')} · 새: PC 음성 버전과 같은 대화, 전: 긴 규칙")
+    show(f"모비 대화 점검 · {time.strftime('%Y-%m-%d %H:%M')} · 새: 공감 참고 넣음, 전: 넣지 않음 (한 줄이면 둘이 같음)")
     for topic, talks in TALKS.items():
         show(f"\n===== {topic} =====")
         for lines in talks:
             answers = []
             for name, style in styles:
-                rt.PROMPT_STYLE = style
+                rt.LISTEN_NOTE = style
                 answers.append(talk(lines, 1.0, rt.SLM_TEMPERATURE))
             before = {name: [] for name, _ in styles}
             for turn, said in enumerate(lines):
@@ -85,12 +85,16 @@ def main():
                     for name, _ in styles:
                         before[name].append(answers[0][turn][1])
                     continue
+                same = len({one[turn][1] for one in answers}) == 1
                 for (name, _), one in zip(styles, answers):
                     raw, line, spent = one[turn]
                     found = marks(raw, line, spent, before[name])
                     marked[name] += bool(found)
                     if raw:
                         times[name].append(spent)
+                    if same and name != styles[0][0]:
+                        before[name].append(line)
+                        continue
                     show(f"  {name}: {line}" + (f"   ⚠ {', '.join(found)}" if found else ""))
                     if {"일부가 걸러짐", "예비 문장이 나옴", "모르겠다고 함"} & set(found):
                         show(f"      (Gemma가 처음 한 말: {' / '.join(raw.split(chr(10)))})")

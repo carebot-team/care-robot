@@ -207,12 +207,16 @@ def weather_sentence(ask_rain=False):
     w = get_weather()
     if w is None:
         return None
+    if ask_rain and w["rain"] == 0 and w["pop"] >= 50:      # 우산을 물었는데 기온과 옷부터 말하지 않게
+        return f"네, 지금은 안 오지만 오늘 {'눈이나 비' if w['tmin'] <= 2 else '비'} 올 확률이 {w['pop']}%예요. 우산 챙기세요."
     f = w["feels"]
     clothes = ("두꺼운 외투랑 장갑" if f < 0 else "따뜻한 외투" if f < 10 else "얇은 겉옷" if f < 17
                else "가벼운 옷" if f < 23 else "시원한 옷")
     extra = ""                                   # 덧붙일 말은 하나만 (우선순위: 비 > 바람 > 일교차 > 습도)
-    if w["rain"] > 0 or w["pop"] >= 50:
+    if w["rain"] > 0:
         extra = " 우산도 꼭 챙기세요."
+    elif w["pop"] >= 50:                         # 맑은데 우산 이야기만 하면 엉뚱하게 들린다
+        extra = f" 오늘 {'눈이나 비' if w['tmin'] <= 2 else '비'} 올 확률이 {w['pop']}%라 우산도 챙기세요."
     elif ask_rain:
         extra = f" 오늘 비 소식은 없어요(강수확률 {w['pop']}%)."
     elif w["wind"] == "강함":

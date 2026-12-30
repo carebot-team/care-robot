@@ -276,3 +276,13 @@ def test_a_tap_smiles_and_a_stroke_gives_hearts(adapter):
     assert face(17.0, "tap") == "love"       # a tap in the middle of stroking
     _wait(adapter, 17.2, 12)
     assert face(30.0, "tap") == "happy"
+
+
+def test_a_touch_ends_the_reaction_to_a_sound(adapter):
+    _wait(adapter, 1.0, 2)
+    adapter.ingest_audio_level(3.0, level=0.9)
+    assert _face(adapter, 3.1) in ("confused", "surprised")
+    adapter.ingest_touch(3.5, part="head", gesture="tap")
+    assert _face(adapter, 3.6) == "happy"
+    adapter.ingest_audio_level(4.0, level=0.9)       # the sound of the tap itself
+    assert _face(adapter, 4.1) == "happy"

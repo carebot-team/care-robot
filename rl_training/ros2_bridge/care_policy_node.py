@@ -333,6 +333,7 @@ class PolicyRuntimeAdapter:
 
     FALL_SUSPECT_DECAY_SEC = 10.0
     STROKE_KEEP_SEC = 3.0
+    TOUCH_NOISE_SEC = 1.5  # patting the head is loud for the microphone next to it
     CROWDING_ONCE_SEC = 5.0  # one rush toward the robot spans several camera frames; count it once
     FALL_TAKEN_SEC = 2.0  # fall_response.py shows its worried face at once when it takes a fall
     # Last-resort limit. fall_response.py can take 112 s (approach 60 + check-on 20 + speaking 20 + reply 12),
@@ -424,6 +425,7 @@ class PolicyRuntimeAdapter:
         self._last_chat_time_sec: float = -3600.0
         self._last_crowding_sec: float = -1000.0
         self._stroke_sec: float = -1000.0
+        self._touch_sec: float = -1000.0
         self._hurt: dict[str, tuple[float, float]] = {}  # person_id -> (intimacy, trust) before the first insult
         self._scene_context: tuple[float, str, str] | None = None  # (stamp, person_id, action)
         self._torso: tuple[float, float] | None = None  # (stamp, torso angle in deg from the pose model)
@@ -805,6 +807,9 @@ class PolicyRuntimeAdapter:
     def ingest_touch(self, now_sec: float, part: str, gesture: str) -> None:
         self._steady_face.release()
         self._make_up(self.aggregator.camera.person_id)
+        self._touch_sec = now_sec
+        self.aggregator.mic.sudden_loud_sound = False  # a touch matters more than a sound a moment ago
+        self.aggregator.mic.ambient_noise_level = 0.0
         if gesture == "stroke":
             self._stroke_sec = now_sec
         elif gesture == "tap" and now_sec - self._stroke_sec <= self.STROKE_KEEP_SEC:
@@ -1051,6 +1056,8 @@ class PolicyRuntimeAdapter:
 
     def ingest_audio_level(self, now_sec: float, level: float, bearing_rad: float = 0.0) -> None:
         """Ingest microphone ambient RMS / sudden loud sound spike (bang/clap/shout)."""
+        if 0.0 <= now_sec - self._touch_sec <= self.TOUCH_NOISE_SEC:
+            return
         self.aggregator.record_loud_sound(now_sec, level=level, bearing_rad=bearing_rad)
 
     def _update_caution_dynamics(self, now_sec: float) -> None:

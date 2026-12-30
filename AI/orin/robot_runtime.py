@@ -1661,6 +1661,10 @@ REFUSE_FIRM = re.compile(r"싫다고|싫다니까|그만 ?좀|그만하라|됐�
 REFUSE_STREAK_SEC = 180             # 이 시간 안에 다시 거절하면 이어진 거절로 셈
 # 예전의 "더 권하지 않을게요. 저는 옆에 있을게요."는 너무 자주 나오고 대화가 끊겨서 뺐다 (12/30 가빈)
 STOP_REPLIES = ["알겠어요. 편하게 쉬고 계세요, 심심하시면 불러 주세요.", "네, 그만할게요. 하고 싶은 거 생기면 말씀해 주세요."]
+# "귀찮아"는 쉬고 싶다는 말로 본다. "밥 차리기 귀찮아"처럼 다른 일이 귀찮다는 말은 아니다
+BOTHERED = re.compile(r"\W*(?:(?:아+|아니|야|모비야|에이|그냥|좀|너무|진짜|정말|다|오늘은?|지금은?|나|난|너|넌|말하기(?:도)?|대답하기(?:도)?|움직이기(?:도)?|만사가?)\W*)*"
+                      r"귀찮(?:아|아요|다|다고|다니까|네|네요|은데|어|어요|게 (?:하지 ?마|굴지 ?마)[가-힣]*)\W*")
+REST_REPLY = "알겠어요, 편하게 쉬세요."
 ASK_WISH = ["그럼 뭐 하고 싶으세요?", "제가 자꾸 엉뚱한 걸 권했네요. 요즘 뭐가 제일 재미있으세요?"]
 ASK_FOOD_WISH = ["그럼 뭐 드시고 싶으세요?", "제가 입맛을 못 맞췄네요. 평소에 뭐 좋아하세요?"]
 _reply_count = Counter()
@@ -1703,6 +1707,9 @@ def wants_idea(user_text):
 def refusal_answer(user_text, history):
     """세게 거절하면 그만하고, 3분 간격 안에서 세 번째 거절이면 원하시는 것을 여쭤본다 (대화 모델이 또 제안하지 않게)"""
     global _last_refusal_t, _refusal_count
+    if BOTHERED.fullmatch(user_text or ""):
+        _refusal_count = 0
+        return REST_REPLY
     asks_other = WANT_OTHER.search(user_text or "") and not REFUSE_FIRM.search(user_text)   # "저녁 메뉴 다른 거 된장찌개 말고"
     if not is_refusal(user_text) or asks_other or wants_idea(user_text):
         _refusal_count = 0                    # 다른 말을 했으면 이어진 거절이 아님 (12/30 메뉴를 처음 거절했는데 "더 권하지 않을게요")

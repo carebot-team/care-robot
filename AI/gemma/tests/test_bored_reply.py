@@ -102,6 +102,12 @@ class BoredReply(unittest.TestCase):
             self.assertIsNone(rr.ability_answer(said), said)
         self.assertEqual(rr.drop_unwanted(rr.ABILITY_REPLY, ""), rr.ABILITY_REPLY)
 
+    def test_bothered_is_left_to_rest(self):
+        for said in ("귀찮아", "아 귀찮아.", "아니 그냥 다 귀찮아", "말하기도 귀찮네", "귀찮다고!", "너 귀찮아", "귀찮게 하지 마"):
+            self.assertEqual(self.reply(said), rr.REST_REPLY, said)
+        for said in ("밥 차리기 귀찮아", "귀찮아도 운동해야지", "병원 가기 귀찮은데"):
+            self.assertIsNone(rr.refusal_answer(said, []), said)
+
     def test_first_refusal_is_received_warmly(self):
         rr._last_refusal_t = 0.0
         self.assertEqual(self.reply("싫어", "에이, 그럼 스트레칭은 어떠세요?"), "에이, 그럼 스트레칭은 어떠세요?")

@@ -196,6 +196,7 @@ class PolicyRuntimeAdapter:
     # so keep this >= that; matches touch_emotion.py fall_pause_s.
     FALL_CONFIRMED_DECAY_SEC = 120.0
     SITTING_TORSO_DEG = 20.0
+    REACTION_HOLD_SEC = 6.0  # how long a touch, words or a tilt shows on the face (touch_rules.py: 3-8 s)
 
     def __init__(
         self,
@@ -218,6 +219,9 @@ class PolicyRuntimeAdapter:
         self._last_mismatch_from: str = ""
         self._latest_doa_bearing: tuple[float, float] | None = None  # (bearing_rad, stamp)
         self._fall_event_stamp: float = -1000.0
+        self._body_touch_sec: float = -1000.0
+        self._tilt_sec: float = -1000.0
+        self._organic_sec: float = -1000.0
         self.shadow_mode = shadow_mode
         self.log_dir = log_dir
 
@@ -276,6 +280,26 @@ class PolicyRuntimeAdapter:
             cam.fall_prob = 0.0
             cam.fall_hold_sec = 0.0
             self._fall_event_stamp = -1000.0
+
+    def _settle_reactions(self, now_sec: float, dt: float) -> None:
+        """Let one-shot reactions fade, so the face returns to normal after a touch or an utterance."""
+        agg = self.aggregator
+        if agg.esp32.head_touch and now_sec - agg.esp32.stamp > self.REACTION_HOLD_SEC:
+            agg.esp32.head_touch = False
+            agg.esp32.touch_gesture = "none"
+        if agg.stm32.body_touch and now_sec - self._body_touch_sec > self.REACTION_HOLD_SEC:
+            agg.stm32.body_touch = False
+            agg.stm32.touch_gesture = "none"
+        if now_sec - agg.mic.utterance_stamp > agg.UTTERANCE_DECAY_SEC:
+            agg.mic.utterance_sentiment = 0.0
+        if agg.last_organic_emotion is not None and now_sec - self._organic_sec > self.REACTION_HOLD_SEC:
+            # Nothing steps this engine here, so its values would never decay by themselves
+            self.organic_emotions.reset()
+            agg.last_organic_emotion = None
+        rest = EmotionInternalState()
+        keep = math.exp(-dt / self.REACTION_HOLD_SEC)
+        agg.emotion.joy = rest.joy + (agg.emotion.joy - rest.joy) * keep
+        agg.emotion.gloom = rest.gloom + (agg.emotion.gloom - rest.gloom) * keep
 
     def ingest_person_array(
         self,
@@ -536,6 +560,7 @@ class PolicyRuntimeAdapter:
         if part == "head":
             self.aggregator.update_esp32(Esp32FacePacket(stamp=now_sec, head_touch=True, touch_gesture=gesture))
         else:
+            self._body_touch_sec = now_sec
             prev = self.aggregator.stm32
             self.aggregator.update_stm32(
                 Stm32BodyPacket(
@@ -566,6 +591,8 @@ class PolicyRuntimeAdapter:
 
     def ingest_body_event(self, now_sec: float, kind: str) -> None:
         prev = self.aggregator.stm32
+        if kind == "tilted":
+            self._tilt_sec = now_sec
         is_lifted = True if kind == "lifted" else (False if kind == "put_down" else prev.is_lifted)
         tilt_deg = 45.0 if kind == "tilted" else (0.0 if kind == "put_down" else prev.tilt_deg)
         self.aggregator.update_stm32(
@@ -668,13 +695,19 @@ class PolicyRuntimeAdapter:
                 emo.intimacy = intimacy
                 emo.person_familiarity = p_fam
             emo.caution = float(np.clip(emo.caution + imp, 0.0, 1.0))
+        reacted = True
         if social_kind == "verbal_abuse":
             self.organic_emotions.record_verbal_abuse(
                 speaker_intimacy=sp_intimacy,
                 env_familiarity=emo.env_familiarity,
                 crowd_size=max(1, len(self._latest_people_ids)),
             )
+            # Without step(), happiness would stay the strongest emotion and an insult would show a happy face
+            happy = self.organic_emotions.IDX_HAPPINESS
+            self.organic_emotions.emo[happy] = min(float(self.organic_emotions.emo[happy]), 0.20)
+            self.organic_emotions.last_snapshot = self.organic_emotions._make_snapshot()  # record_*() leaves it old
         elif social_kind == "warm_talk":
+            self.organic_emotions.reset()  # praise right after an insult must not keep the hurt face
             self.organic_emotions.record_praise_or_pet(1.0)
         elif cmd_info["is_command"] or cmd_info["unclear"] or cmd_info["is_unsafe_request"] or cmd_info["condition_count"] >= 3:
             self.organic_emotions.evaluate_command_stance(
@@ -685,7 +718,11 @@ class PolicyRuntimeAdapter:
                 unclear=bool(cmd_info["unclear"]),
                 stochastic=True,
             )
-        self.aggregator.last_organic_emotion = self.organic_emotions.last_snapshot
+        else:
+            reacted = False
+        if reacted:
+            self.aggregator.last_organic_emotion = self.organic_emotions.last_snapshot
+            self._organic_sec = now_sec
         if sentiment > 0.2:
             emo.joy = min(1.0, emo.joy + 0.12)
             emo.gloom = max(0.0, emo.gloom - 0.08)
@@ -768,6 +805,7 @@ class PolicyRuntimeAdapter:
 
         dt = 0.1 if self._last_aff_sec is None else float(np.clip(now_sec - self._last_aff_sec, 0.02, 0.5))
         self._last_aff_sec = now_sec
+        self._settle_reactions(now_sec, dt)
 
         # Sync affective latent state if caller explicitly reset/overrode emo.caution externally
         if abs(emo.caution - self.affective.last_snapshot.caution) > 0.25:
@@ -827,6 +865,10 @@ class PolicyRuntimeAdapter:
 
         policy_action = decode_raw_action(raw_action)
         cmd = self.shield.filter(policy_action, self.aggregator)
+        stm32 = self.aggregator.stm32
+        if stm32.body_event_kind == "tilted" and not stm32.is_lifted and now_sec - self._tilt_sec > self.REACTION_HOLD_SEC:
+            # Only the face settles: wheels and servo torque stay off until put_down
+            cmd.esp32_expression, cmd.emotion_mood, cmd.emotion_intensity = "neutral", "neutral", 0.35
 
         if self._prev_obs is not None and self._prev_raw_action is not None:
             self._transitions["obs"].append(self._prev_obs)

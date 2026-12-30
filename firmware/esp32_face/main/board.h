@@ -4,6 +4,9 @@
  * 값을 고른 이유는 ../README.md "화면 켜기" 참고. */
 #pragma once
 
+#include "driver/i2c_master.h"
+#include "esp_err.h"
+
 /* I2C: CH422G(IO 확장)와 터치 칩이 같이 쓴다. 보드에 4.7K 풀업이 있다. */
 #define BOARD_I2C_SDA 8
 #define BOARD_I2C_SCL 9
@@ -14,6 +17,13 @@
 #define EXIO_LCD_RST 3 /* 패널 커넥터 35번, L = 리셋 */
 #define EXIO_SD_CS   4 /* SD 카드 선택, L = 선택 */
 #define EXIO_USB_SEL 5 /* L = USB, H = CAN */
+
+/* 터치 칩 (GT911) */
+#define TOUCH_GPIO_INT 4
+
+/* USB-시리얼 칩(CH343P)에 이어진 UART0 */
+#define LINK_GPIO_TX 43
+#define LINK_GPIO_RX 44
 
 /* RGB 패널 */
 #define LCD_H_RES 800
@@ -45,3 +55,7 @@
 
 /* 바운스 버퍼 한 개의 줄 수. 480을 나눠떨어지게 해야 한다. 내부 SRAM 32KB(2개)를 쓴다. */
 #define LCD_BOUNCE_LINES 10
+
+/* I2C와 IO 확장 칩을 켠다. 다른 장치보다 먼저 부른다. */
+esp_err_t board_init(void);
+i2c_master_bus_handle_t board_i2c_bus(void);

@@ -2,7 +2,6 @@
 
 #include "board.h"
 #include "ch422g.h"
-#include "driver/i2c_master.h"
 #include "esp_attr.h"
 #include "esp_check.h"
 #include "esp_lcd_panel_ops.h"
@@ -29,22 +28,6 @@ static bool IRAM_ATTR on_frame_buf_complete(esp_lcd_panel_handle_t panel, const 
     BaseType_t woken = pdFALSE;
     xSemaphoreGiveFromISR(s_buffer_free, &woken);
     return woken == pdTRUE;
-}
-
-static esp_err_t init_expander(void)
-{
-    const i2c_master_bus_config_t bus_cfg = {
-        .i2c_port = I2C_NUM_0,
-        .sda_io_num = BOARD_I2C_SDA,
-        .scl_io_num = BOARD_I2C_SCL,
-        .clk_source = I2C_CLK_SRC_DEFAULT,
-        .glitch_ignore_cnt = 7,
-    };
-    i2c_master_bus_handle_t bus;
-    ESP_RETURN_ON_ERROR(i2c_new_master_bus(&bus_cfg, &bus), TAG, "i2c bus");
-
-    /* 화면은 리셋 상태로 끄고, SD 카드는 선택 해제, USB_SEL은 L(USB) */
-    return ch422g_init(bus, (1u << EXIO_CTP_RST) | (1u << EXIO_SD_CS));
 }
 
 static esp_err_t init_rgb(esp_lcd_panel_handle_t *panel)
@@ -93,10 +76,9 @@ static esp_err_t init_rgb(esp_lcd_panel_handle_t *panel)
 
 esp_err_t lcd_panel_init(esp_lcd_panel_handle_t *panel)
 {
-    ESP_RETURN_ON_ERROR(init_expander(), TAG, "expander");
-
+    ESP_RETURN_ON_ERROR(ch422g_set(EXIO_LCD_RST, false), TAG, "lcd reset");
     vTaskDelay(pdMS_TO_TICKS(20));
-    ESP_RETURN_ON_ERROR(ch422g_set(EXIO_LCD_RST, true), TAG, "lcd reset");
+    ESP_RETURN_ON_ERROR(ch422g_set(EXIO_LCD_RST, true), TAG, "lcd release");
     /* 리셋 해제에서 DISP=H까지 10ms 이상 (ST7262 11.1 전원 순서) */
     vTaskDelay(pdMS_TO_TICKS(20));
 

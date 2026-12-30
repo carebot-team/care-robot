@@ -1,4 +1,4 @@
-/* 모비 얼굴. 시리얼 명령이 들어오기 전까지는 3초마다 다음 표정을 보여 준다. */
+/* 모비 얼굴 보드. Orin이 시리얼로 보낸 표정을 보여 주고 머리 터치를 Orin에 보낸다. */
 #include <inttypes.h>
 
 #include "board.h"
@@ -7,11 +7,14 @@
 #include "esp_timer.h"
 #include "face_ui.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
 #include "freertos/task.h"
 #include "lcd_panel.h"
 #include "lvgl.h"
 #include "lvgl_port.h"
+#include "serial_link.h"
 #include "test_pattern.h"
+#include "touch.h"
 
 #define DEMO_PERIOD_MS 3000
 
@@ -49,6 +52,8 @@ static void show_test_patterns(esp_lcd_panel_handle_t panel)
 
 #else
 
+#if CONFIG_MOBI_DEMO
+
 static void demo_next_expression(lv_timer_t *timer)
 {
     static face_expr_t expr = FACE_EXPR_NEUTRAL;
@@ -66,6 +71,57 @@ static void demo_next_expression(lv_timer_t *timer)
     face_ui_set_expression(expr);
 }
 
+#else
+
+static void follow_serial(lv_timer_t *timer)
+{
+    static face_expr_t shown = FACE_EXPR_NEUTRAL;
+    const face_expr_t expr = serial_link_expression();
+    if (expr != shown) {
+        shown = expr;
+        ESP_LOGI(TAG, "expression: %s", face_ui_expression_name(expr));
+        face_ui_set_expression(expr);
+    }
+}
+
+#endif
+
+#if CONFIG_MOBI_SHOW_TOUCH
+static QueueHandle_t s_dot_events;
+
+static void show_touch_dot(lv_timer_t *timer)
+{
+    static lv_obj_t *dot;
+    touch_event_t event;
+    bool any = false;
+    while (xQueueReceive(s_dot_events, &event, 0) == pdTRUE) {
+        any = true; /* 가장 새 좌표만 그린다 */
+    }
+    if (!any) {
+        return;
+    }
+    if (!dot) {
+        dot = lv_obj_create(lv_layer_top());
+        lv_obj_remove_style_all(dot);
+        lv_obj_set_size(dot, 40, 40);
+        lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_bg_color(dot, lv_color_hex(0xFFFF00), 0);
+        lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
+    }
+    lv_obj_set_pos(dot, event.x - 20, event.y - 20);
+    lv_obj_set_flag(dot, LV_OBJ_FLAG_HIDDEN, event.type == TOUCH_UP);
+}
+#endif
+
+/* 터치 태스크에서 불린다 */
+static void on_touch(const touch_event_t *event)
+{
+    serial_link_send_touch(event);
+#if CONFIG_MOBI_SHOW_TOUCH
+    xQueueSend(s_dot_events, event, 0);
+#endif
+}
+
 /* LVGL은 이 태스크에서만 부른다 */
 static void lvgl_task(void *arg)
 {
@@ -74,7 +130,14 @@ static void lvgl_task(void *arg)
     lv_refr_now(NULL);
     ESP_ERROR_CHECK(lcd_panel_display_on());
 
+#if CONFIG_MOBI_DEMO
     lv_timer_create(demo_next_expression, DEMO_PERIOD_MS, NULL);
+#else
+    lv_timer_create(follow_serial, 20, NULL);
+#endif
+#if CONFIG_MOBI_SHOW_TOUCH
+    lv_timer_create(show_touch_dot, 20, NULL);
+#endif
 
     for (;;) {
         const uint32_t idle_ms = lv_timer_handler();
@@ -88,12 +151,24 @@ static void lvgl_task(void *arg)
 
 void app_main(void)
 {
+    ESP_ERROR_CHECK(board_init());
+
     esp_lcd_panel_handle_t panel;
     ESP_ERROR_CHECK(lcd_panel_init(&panel));
 
 #if CONFIG_MOBI_TEST_PATTERN
     show_test_patterns(panel);
 #else
+    ESP_ERROR_CHECK(serial_link_init());
+#if CONFIG_MOBI_SHOW_TOUCH
+    s_dot_events = xQueueCreate(16, sizeof(touch_event_t));
+    ESP_ERROR_CHECK(s_dot_events ? ESP_OK : ESP_ERR_NO_MEM);
+#endif
+    /* 터치가 안 돼도 얼굴은 보여 준다 */
+    const esp_err_t err = touch_init(on_touch);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "touch disabled: %s", esp_err_to_name(err));
+    }
     const BaseType_t ok = xTaskCreatePinnedToCore(lvgl_task, "lvgl", LVGL_TASK_STACK, panel, LVGL_TASK_PRIO, NULL,
                                                   LVGL_TASK_CORE);
     ESP_ERROR_CHECK(ok == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);

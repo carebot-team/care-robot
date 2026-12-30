@@ -522,7 +522,9 @@ class Conversation(Node):
                     write("먼저말걸기", st, "", line, t_line)
                     last_opener = time.time()
 
-                if st_now and st_now["present"] and rt.current_user_id(st_now):
+                # 아직 얼굴이 안 보여 인사를 미룬 분은 "방금 본 분"으로 치지 않는다
+                waiting = self.people.pending is not None and self.people.pending[0] == "appear"
+                if st_now and st_now["present"] and rt.current_user_id(st_now) and not waiting:
                     last_seen[rt.current_user_id(st_now)] = time.time()
 
                 # 2) 듣기 (대시보드에서 대화를 멈췄으면 쉬기 — 기존과 같음. 낙상 대답은 멈춤 중에도 듣는다)

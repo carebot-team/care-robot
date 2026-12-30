@@ -173,4 +173,4 @@ if (show_dummy && part != "print") {
     translate([cam_x, 0, cam_z0]) rotate([0, 0, -90]) dummy_d435();
     translate([-sts_shaft_x, 0, 0]) rotate([90, 0, 0]) dummy_sts3215_full();
 }
-echo(str("06 머리 프레임: ", 2 * half_w, " x ", z_top - z_bot, "mm, 혼 고정 M3 x ", arm_t + 2, "mm 8개(양쪽 4개씩), 누름 막대 M3 x 10 4개(기둥에 자가 탭), 막대-화면 M2.5 x 6 4개, D435 마운트 M3 x 8 + 너트 2개"));
+echo(str("06 머리 프레임: ", 2 * half_w, " x ", z_top - z_bot, "mm, 혼 고정 M3 x ", arm_t + 2, "mm 8개(양쪽 4개씩), 누름 막대 M3 x 10 4개(기둥에 자가 탭), 막대-화면 M2.5 x 6 4개, D435 마운트 M3 x 12 + 너트 2개"));

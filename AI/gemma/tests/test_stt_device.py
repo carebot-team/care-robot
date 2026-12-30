@@ -44,6 +44,8 @@ class SttDevice(unittest.TestCase):
         self.assertEqual(self.choose("auto", 700), "cpu")
         self.assertEqual(self.choose("cpu", 8000), "cpu")
         self.assertEqual(self.choose("cuda", 700), "cuda")
+        with patch.object(stt_server, "gpu_libraries_ready", lambda: False):
+            self.assertEqual(self.choose("auto", 1538), "cpu")
         Engine.broken = True
         self.assertEqual(self.choose("auto", 1538), "cpu")
 

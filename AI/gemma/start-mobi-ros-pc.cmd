@@ -11,6 +11,7 @@ rem   MOBI_SSH      호스트 키를 미리 확인한 Orin SSH 별칭
 rem   MOBI_WEIGHTS  Gemma 가중치 폴더 (configs/weights.json의 세 파일)
 rem   MOBI_SERVER   llama-server.exe 경로 (PATH에 있으면 생략)
 rem   MOBI_STT_PYTHON  Whisper를 실행할 Python (생략하면 %LOCALAPPDATA%\MobiStt\venv\Scripts\python.exe)
+rem   MOBI_STT_DEVICE  auto(생략, GPU를 쓸 수 있으면 GPU) / cpu / cuda
 
 if not defined MOBI_SSH (
     echo Set MOBI_SSH to the SSH alias of your Orin first.
@@ -20,6 +21,7 @@ if not defined MOBI_WEIGHTS (
     echo Set MOBI_WEIGHTS to the Gemma weight folder first.
     goto :fail
 )
+if not defined MOBI_STT_DEVICE set "MOBI_STT_DEVICE=auto"
 if not defined MOBI_STT_PYTHON set "MOBI_STT_PYTHON=%LOCALAPPDATA%\MobiStt\venv\Scripts\python.exe"
 set "MOBI_STT_SERVER=%~dp0..\pc\stt_server.py"
 pushd "%~dp0.." || goto :fail

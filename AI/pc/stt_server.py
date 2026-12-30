@@ -35,6 +35,14 @@ def add_gpu_libraries():
             os.environ["PATH"] = f"{path}{os.pathsep}{os.environ.get('PATH', '')}"
 
 
+def gpu_libraries_ready():
+    """필요한 DLL이 없으면 오류 없이 프로그램이 꺼질 수 있어, auto는 둘 다 설치돼 있을 때만 GPU를 써 본다."""
+    if sys.platform != "win32":
+        return True
+    return all(any(Path(folder, "nvidia", name, "bin").is_dir() for folder in site.getsitepackages())
+               for name in ("cublas", "cudnn"))
+
+
 def gpu_free_mib():
     try:
         out = subprocess.run(["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
@@ -49,6 +57,8 @@ def make_engine(model, threads, device):
     if device != "cpu":
         free = gpu_free_mib()
         try:
+            if device == "auto" and not gpu_libraries_ready():
+                raise RuntimeError("nvidia-cublas-cu12, nvidia-cudnn-cu12가 설치되지 않음")
             if device == "auto" and free < GPU_FREE_MIB:
                 raise RuntimeError(f"남은 GPU 메모리 {free} MiB")
             add_gpu_libraries()

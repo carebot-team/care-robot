@@ -1973,10 +1973,56 @@ RETRY_HINT = ("[참고] 방금 하려던 말은 네가 못 하는 일이거나, 
               "어르신의 말에 맞게 다른 말로 짧게 대답해.")
 
 
+# Wi-Fi가 끊겨 Gemma가 대답하지 못할 때 쓰는 말. 위에서부터 처음 맞는 것 (12/31 모든 말에 "네, 듣고 있어요."만 함)
+OFFLINE = [(re.compile(said), lines) for said, lines in (
+    (r"어지러|어지럽|핑 돌|휘청", ["넘어지지 않게 먼저 앉거나 누우세요. 계속되면 가족분이나 병원에 꼭 알리세요."]),
+    (r"아프|아파|아픈|통증|쑤셔|결려|저려", ["많이 불편하시겠어요. 계속 아프시면 가족분이나 병원에 꼭 말씀하세요."]),
+    (r"바보|멍청|꺼져|닥쳐|쓸모없", ["힝, 조금 속상해요.", "그 말은 서운해요."]),
+    (r"미안", ["괜찮아요. 마음 다 풀렸어요.", "헤헤, 저는 괜찮아요."]),
+    (r"고마|고맙|감사", ["저도 고마워요.", "도움이 됐다니 기뻐요."]),
+    (r"사랑해|좋아해\W*$", ["저도 많이 좋아해요."]),
+    (r"^\W*(?:모비야?\W*)?안녕|반가", ["안녕하세요, 반가워요."]),
+    (r"잘 ?자|잘게|자야겠|자러", ["안녕히 주무세요."]),
+    (r"몇 ?살|나이", ["저는 로봇이라 나이가 없어요."]),
+    (r"외로|외롭|슬퍼|슬프|우울|속상|기분이? ?안 ?좋|힘들|보고 ?싶|그리워|그립", ["마음이 많이 쓰이시겠어요. 제가 옆에서 들을게요.", "그러셨군요. 편하게 더 말씀해 주세요."]),
+    (r"피곤|졸려|못 ?잤|잠이", ["피곤하시겠어요. 오늘은 편하게 쉬세요."]),
+    (r"상 ?받|1등|일등|합격|축하|생일", ["와, 정말 축하드려요!"]),
+)]
+OFFLINE_STORY = ["그러셨군요.", "그랬군요. 더 들려주세요.", "네, 듣고 있어요."]
+OFFLINE_YES = ["좋아요! 천천히 시작해 보세요."]
+OFFLINE_ME = "저는 돌봄 로봇 모비예요."
+
+
+def offline_answer(text):
+    """Gemma 없이 할 수 있는 대답. 없으면 None"""
+    text = text or ""
+    if WHO_ARE_YOU.fullmatch(re.sub(r"[^가-힣a-zA-Z0-9]", "", text)):
+        return OFFLINE_ME
+    if ASK_ABILITY.search(text):
+        return ABILITY_REPLY
+    if ASK_ATE.fullmatch(text):
+        return "저는 로봇이라 밥은 안 먹어요."
+    for said, lines in OFFLINE:
+        if said.search(text):
+            return in_turn(lines)
+    if _suggested and ACCEPT.fullmatch(text) and not is_refusal(text):
+        return "맛있게 드세요!" if _suggested[-1].removeprefix("에이, 그럼 ").split(" 어떠세요")[0] in FOODS else in_turn(OFFLINE_YES)
+    return in_turn(OFFLINE_STORY) if is_story(text) else None
+
+
+def next_food():
+    """메뉴 하나. 최근에 권한 것은 건너뛴다"""
+    fresh = [food for food in FOODS if not any(food in line for line in _suggested)]
+    return random.choice(fresh or FOODS)
+
+
 def fallback_for(kind, user_text, fallback):
     """대화 모델 대답이 비었거나 서버가 안 될 때: 거절·질문이면 그에 맞는 문장, 아니면 원래 고정 문장"""
     if kind == "reply" and is_refusal(user_text):
         return AFTER_REFUSE
+    ready = offline_answer(user_text) if kind == "reply" else None
+    if ready:
+        return ready
     if kind == "reply" and user_text and QUESTION.search(user_text):
         return NOT_SURE
     return fallback
@@ -2324,7 +2370,7 @@ def pc_line(st, user_text, history, user_id, fallback):
         print(f"  [대답 버림] {raw}")
     line = line or spare
     if choosing:
-        line = line or f"{'에이, 그럼 ' if refusing else ''}{next_idea()} 어떠세요?"
+        line = line or f"{'에이, 그럼 ' if refusing else ''}{next_food() if food else next_idea()} 어떠세요?"
         _suggested.remember(line)
     if feeling and line:
         _felt.remember(line)

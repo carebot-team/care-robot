@@ -175,6 +175,17 @@ class PcDialogue(unittest.TestCase):
         self.assertEqual(self.reply("그냥 그래", "친근한 한국어 존댓말로 대화하고 요청하신 정보를 빠짐없이 답변해 드릴게요.", "그런 날도 있지요."), "그런 날도 있지요.")
         self.assertEqual(self.reply("밥은 먹었어?", "모비는 로봇이라 밥을 먹지 않아요."), "저는 로봇이라 밥을 먹지 않아요.")
 
+    def test_offline_answers_fit_what_was_said(self):
+        off = [OSError("끊김")] * 4
+        for said, word in (("너 이름이 뭐야?", "모비"), ("너는 뭘 할 수 있어?", "말동무"), ("손주가 상 받았대", "축하"), ("허리가 아파", "병원"), ("좀 어지러워", "앉거나"),
+                           ("바보야", "속상"), ("고마워", "고마워"), ("안녕", "안녕"), ("잘 자", "주무세요"), ("밥은 먹었어?", "로봇이라"), ("나 오늘 시장 다녀왔어", "그러셨군요")):
+            self.assertIn(word, self.reply(said, *off), said)
+        self.assertEqual(self.reply("대통령이 누구야?", *off), rr.NOT_SURE)
+        for said in ("저녁 뭐 먹을까?", "싫어", "배고파"):
+            line = self.reply(said, *off)
+            self.assertTrue(any(food in line for food in rr.FOODS), line)
+        self.assertEqual(self.reply("좋아", *off, history=[{"role": "user", "content": "배고파"}, {"role": "assistant", "content": line}]), "맛있게 드세요!")
+
     def test_umbrella(self):
         now = dict(sky="구름 조금", temp=-2, feels=-5, humid=87, rain=0, pop=60, tmin=-4, tmax=3, wind="약함")
         with patch.object(rr.weather, "get_weather", lambda: now):

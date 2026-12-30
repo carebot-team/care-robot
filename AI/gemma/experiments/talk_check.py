@@ -5,6 +5,7 @@ Orin에서 PC Gemma가 켜져 있을 때 실행한다. 마이크와 스피커는
 표시는 사람이 먼저 볼 곳을 알려 줄 뿐이다. 표시가 없어도 어색할 수 있고, 표시가 있어도 괜찮을 수 있다.
 """
 
+import argparse
 from difflib import SequenceMatcher
 from pathlib import Path
 import re
@@ -16,6 +17,7 @@ from compare_lora import rt, talk  # noqa: E402
 
 RESULT = Path.home() / "mobi_talk_check.txt"
 SLOW_S = 3.0
+STYLES = (("새", "short"), ("전", "rules"))
 TALKS = {   # 한 줄이 이어지는 대화 하나
     "심심할 때": [["심심해", "싫어", "다른 거 추천해줘", "그거 말고", "좋아 그거 하자"], ["오늘 뭐 할까?", "심심해", "심심하다고", "할 일이 없네"],
               ["나랑 놀아줘", "그거 어떻게 하는 건데?"], ["귀찮아"]],
@@ -48,39 +50,56 @@ def marks(raw, line, spent, before):
         found.append("앞에서 한 말과 비슷함")
     if spent >= SLOW_S:
         found.append(f"느림 {spent:.1f}초")
-    if raw and "\n" not in raw and rt.clean_reply(raw) != line:
+    if raw and "\n" not in raw and line not in (rt.clean_reply(raw), rt.clean_reply(raw, rt.IDEA_SENTENCES, rt.IDEA_CHARS)):
         found.append("일부가 걸러짐")
     return found
 
 
 def main():
+    parser = argparse.ArgumentParser(description="모비 대화 점검")
+    parser.add_argument("--new-only", action="store_true", help="지금 쓰는 짧은 지시만 (절반 시간)")
+    styles = STYLES[:1] if parser.parse_args().new_only else STYLES
     rt.USE_MEMORY = False
     rt.print = lambda *args, **kwargs: None
-    rows, times, marked, total = [], [], 0, 0
+    rows = []
+    times, marked, total = {name: [] for name, _ in styles}, {name: 0 for name, _ in styles}, 0
 
     def show(text=""):
         rows.append(text)
         print(text, flush=True)
 
-    show(f"모비 대화 점검 · {time.strftime('%Y-%m-%d %H:%M')}")
+    show(f"모비 대화 점검 · {time.strftime('%Y-%m-%d %H:%M')} · 새: 12/28 시험 때 같은 짧은 지시, 전: 긴 규칙")
     for topic, talks in TALKS.items():
         show(f"\n===== {topic} =====")
         for lines in talks:
-            before = []
-            for said, (raw, line, spent) in zip(lines, talk(lines, 1.0, rt.SLM_TEMPERATURE)):
+            answers = []
+            for name, style in styles:
+                rt.PROMPT_STYLE = style
+                answers.append(talk(lines, 1.0, rt.SLM_TEMPERATURE))
+            before = {name: [] for name, _ in styles}
+            for turn, said in enumerate(lines):
                 total += 1
-                found = marks(raw, line, spent, before)
-                marked += bool(found)
-                if raw:
-                    times.append(spent)
-                show(f"나: {said}\n  모비: {line}" + (f"   ⚠ {', '.join(found)}" if found else ""))
-                if "일부가 걸러짐" in found or "예비 문장이 나옴" in found or "모르겠다고 함" in found:
-                    show(f"      (Gemma가 처음 한 말: {' / '.join(raw.split(chr(10)))})")
-                before.append(line)
+                show(f"나: {said}")
+                if all(not one[turn][0] for one in answers) and len({one[turn][1] for one in answers}) == 1:
+                    show(f"  코드: {answers[0][turn][1]}")       # Gemma 없이 코드가 바로 한 대답
+                    for name, _ in styles:
+                        before[name].append(answers[0][turn][1])
+                    continue
+                for (name, _), one in zip(styles, answers):
+                    raw, line, spent = one[turn]
+                    found = marks(raw, line, spent, before[name])
+                    marked[name] += bool(found)
+                    if raw:
+                        times[name].append(spent)
+                    show(f"  {name}: {line}" + (f"   ⚠ {', '.join(found)}" if found else ""))
+                    if {"일부가 걸러짐", "예비 문장이 나옴", "모르겠다고 함"} & set(found):
+                        show(f"      (Gemma가 처음 한 말: {' / '.join(raw.split(chr(10)))})")
+                    before[name].append(line)
             show("-" * 40)
-    times.sort()
-    show(f"\n모두 {total}개 · ⚠ {marked}개 · Gemma 대답 보통 {times[len(times) // 2]:.1f}초, 가장 느릴 때 {times[-1]:.1f}초" if times
-         else f"\n모두 {total}개 · ⚠ {marked}개")
+    show(f"\n모두 {total}개")
+    for name, _ in styles:
+        spent = sorted(times[name])
+        show(f"{name}: ⚠ {marked[name]}개" + (f" · Gemma 대답 보통 {spent[len(spent) // 2]:.1f}초, 가장 느릴 때 {spent[-1]:.1f}초" if spent else ""))
     RESULT.write_text("\n".join(rows) + "\n", encoding="utf-8")
     print(f"저장: {RESULT}")
 

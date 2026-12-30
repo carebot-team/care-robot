@@ -209,6 +209,14 @@ SLM_SYSTEM = (
     "- 앞에서 한 말이나 질문을 반복하지 마.\n"
     "- [참고]가 있으면 반드시 그대로 지켜."
 )
+# 12/28 PC 음성 시험(AI/gemma/dialogue/prompts.py)에서 자연스러웠던 짧은 지시. 로봇과 합치며 위의 긴 규칙으로 바뀌어 말이 딱딱해져 되살림 (12/30)
+SLM_SYSTEM_SHORT = (
+    "당신은 어르신 곁에서 말벗이 되어 주는 케어 로봇 모비입니다. 친근한 한국어 존댓말로 어르신의 말에 바로, 한두 문장으로 답하세요. "
+    "모르는 사실은 지어내지 말고, 발화가 불완전해서 뜻을 알 수 없으면 다시 말씀해 달라고 하세요. "
+    "모비는 말로만 도울 수 있으니 대신 해 주겠다고 하지 마세요. [보이는 모습]은 카메라로 본 어르신의 상태입니다. [참고]가 있으면 따르세요."
+)
+PROMPT_STYLE = os.environ.get("MOBI_PROMPT_STYLE") or "short"   # "short" | "rules"(12/30까지의 긴 규칙과 다섯 개 중 뽑기)
+IDEA_SENTENCES, IDEA_CHARS = 3, 110      # 활동과 메뉴를 권할 때는 이유까지 말하게 조금 길게
 SIMILAR_RATIO = 0.8          # 최근 AI 대사와 이 이상 비슷하면 반복으로 보고 다시 생성
 EMOJI = re.compile("[\U0001F000-\U0001FAFF☀-➿️‍]")
 
@@ -1081,10 +1089,10 @@ def make_line(kind, st, user_text, image_bytes, history, opener=None):
             return emergency
     if kind == "opener":
         _greeted.load()
-        for _ in range(8):                     # 지난번에 한 인사는 건너뛴다
-            fallback = pick_line(OPENERS, opener, "appear")
-            if not _greeted.has(fallback):
-                break
+        options = OPENERS.get(opener) or OPENERS["appear"]
+        unused = [line for line in options if line not in _greeted]
+        # 최근에 하지 않은 인사, 다 했으면 가장 오래된 인사
+        fallback = random.choice(unused) if unused else min(options, key=lambda line: max(i for i, old in enumerate(_greeted) if old == line))
     else:
         emo = st["emotion"] if st else "default"
         fallback = pick_line(REPLY_TEMPLATE, emo, "default")
@@ -1473,10 +1481,15 @@ def drop_wrong_time(line, user_text):
     return " ".join(kept)
 
 
+# "머리도 맑아져요", "마음이 따뜻해져요", "시원하게 웃으세요"는 날씨 이야기가 아니다
+NOT_WEATHER = re.compile(r"(?:머리|정신|마음|기분|눈|목소리|표정|속|몸|손|배|어깨|가슴)(?:이|가|도|은|는|을|를)? ?(?:더|한결|훨씬|조금|참|아주)? ?"
+                         r"(?:맑|따뜻|따듯|시원|포근|흐려|흐릿|개운|차가|더워|추워)[가-힣]*")
+
+
 def drop_weather_talk(line):
     """날씨 정보를 안 줬는데 날씨를 말한 문장 지우기 (안전장치)"""
     sentences = [s.strip() for s in re.findall(r"[^.!?]+[.!?]?", line) if s.strip()]
-    kept = [s for s in sentences if not WEATHER_SAY.search(s)]
+    kept = [s for s in sentences if not WEATHER_SAY.search(NOT_WEATHER.sub("", s))]
     if SHOW_RAW and len(kept) != len(sentences):
         print(f"  [날씨 문장 삭제] {line}")
     return " ".join(kept)
@@ -1631,7 +1644,7 @@ def drop_unwanted(line, user_text, scene=""):
     return " ".join(kept)
 
 
-def clean_reply(text):
+def clean_reply(text, max_sentences=None, max_chars=None):
     """괄호 문장·이모지·줄바꿈 제거 → 최대 MAX_SENTENCES문장, 길면 첫 문장만"""
     text = re.sub(r"<\|[^|>]*\|>", " ", text)          # <|eot_id|> 같은 특수 토큰 제거
     text = re.sub(r"\([^)]*\)|（[^）]*）", " ", text)
@@ -1642,9 +1655,9 @@ def clean_reply(text):
     sentences = [s for s in sentences if len(re.findall(r"[가-힣]", s)) >= 2]   # "- 끝 -" 같은 조각 버림
     if not sentences:
         return ""
-    sentences = sentences[:MAX_SENTENCES]
-    if len(sentences) > 1 and len(" ".join(sentences)) > MAX_REPLY_CHARS:
-        sentences = sentences[:1]
+    sentences = sentences[:max_sentences or MAX_SENTENCES]
+    while len(sentences) > 1 and len(" ".join(sentences)) > (max_chars or MAX_REPLY_CHARS):
+        sentences.pop()
     return " ".join(sentences)
 
 
@@ -1837,6 +1850,32 @@ def pick_idea(raw, passed, used):
     return random.choice(fresh or rows or [""])
 
 
+IDEA_ASK = ("친근한 한국어 존댓말로 대화하세요. {why}되묻지 말고 첫 문장에서 {what}를 하나 구체적으로 제안하고, 왜 좋은지 짧게 덧붙이세요. "
+            "모비는 팔다리가 없어 말로만 함께할 수 있으니 대신 해 주겠다고 하지 마세요. 장소나 날씨 설명은 생략하세요.")
+IDEA_WORDS = re.compile(r"어떠|어때|보실|보시|볼까|드셔|드시|드실|해요|좋아|좋은|재미|즐거|같이|함께|그럼|에이|오늘|저녁|점심|아침|따뜻|맛있|간단|가볍|천천|하나|어르|기분")
+
+
+def idea_request(user_text, food, refusing):
+    """12/28 시험 때처럼 권하게 하는 말"""
+    why = "방금 권한 것이 싫다는 뜻입니다. '에이, 그럼'처럼 가볍게 받아주고 전혀 다른 것을 권하세요. " if refusing or WANT_OTHER.search(user_text) else ""
+    lines = [IDEA_ASK.format(why=why, what="메뉴" if food else "할 거리")]
+    if _suggested:
+        lines.append(f"이미 권한 것: {' / '.join(s[:25] for s in _suggested)}. 이것은 빼세요.")
+    if refused_now():
+        lines.append(f"거절하신 것: {', '.join(refused_now())}. 이것도 빼세요.")
+    return "\n".join(lines + [f"질문: {user_text}"])
+
+
+def idea_stems(line):
+    """권한 말의 첫 문장에서 무엇을 권했는지 비교할 낱말"""
+    first = re.split(r"(?<=[?.!])\s", line)[0]
+    return {w[:2] for w in re.findall(r"[가-힣]{2,}", first) if not IDEA_WORDS.match(w)}
+
+
+def suggested_before(line):
+    return any(idea_stems(line) & idea_stems(old) for old in _suggested)
+
+
 def other_than():
     """최근에 권한 말과 겹치지 않게 하는 [참고] 줄. 아직 없으면 None"""
     return f"[참고] 이미 권한 말: {' / '.join(s[:25] for s in _suggested)}. 이건 빼고 권해." if _suggested else None
@@ -2024,7 +2063,8 @@ def slm_line(kind, st, user_text, history, fallback):
                   or vague_answer(user_text))
         if direct:
             return direct
-    messages = [{"role": "system", "content": SLM_SYSTEM + SLM_EMERGENCY_GUIDANCE}]
+    short = PROMPT_STYLE == "short"
+    messages = [{"role": "system", "content": (SLM_SYSTEM_SHORT if short else SLM_SYSTEM) + SLM_EMERGENCY_GUIDANCE}]
     # 날씨는 날씨 이야기일 때만 넣음. 항상 넣으면 이름만 물어도 "오늘 쌀쌀하네요"를 덧붙임
     talk_weather = kind == "reply" and weather_topic(user_text, history)
     lines = [situation_line(talk_weather)] if USE_SITUATION else []
@@ -2088,8 +2128,11 @@ def slm_line(kind, st, user_text, history, fallback):
     if robot_hint:
         lines.append(robot_hint)
     current = "\n".join(lines)
+    telling = short and choosing              # 이유까지 붙여 하나를 권함
+    if telling:
+        current = idea_request(user_text, food, refusing)
     fitted = fit_history(len(messages[0]["content"]) + len(current), history[-HISTORY_TURNS * 2:])
-    if kind == "reply":
+    if kind == "reply" and not telling:
         before = said_before(user_text, history, sum(m["role"] == "assistant" for m in fitted))
         if before:
             current = f"{before}\n{current}"
@@ -2103,7 +2146,7 @@ def slm_line(kind, st, user_text, history, fallback):
 
     def passed(text):
         """말하면 안 되는 문장을 지운 대답"""
-        said = clean_reply(text)
+        said = clean_reply(text, IDEA_SENTENCES, IDEA_CHARS) if telling else clean_reply(text)
         if not weather_ok:
             said = drop_weather_talk(said)  # 날씨 지어낸 문장 삭제 (다 지워지면 아래에서 다시 생성)
         if not looking and not show_scene:
@@ -2114,7 +2157,8 @@ def slm_line(kind, st, user_text, history, fallback):
         return drop_wrong_time(said, user_text)   # 시각과 안 맞는 인사 삭제 ("오후 4시에 점심시간이네요")
 
     recent = [m["content"] for m in history if m["role"] == "assistant"][-2:]
-    line = ""
+    line, spare = "", ""
+    many = greeting or (choosing and not telling)
     for temp in ((IDEA_TEMPERATURE,) * 2 if choosing or greeting else (None, 0.7)):                # 반복이면 한 번 더 (조금 더 다양하게)
         try:
             raw = slm_chat_fit(messages, temp).strip()
@@ -2124,15 +2168,18 @@ def slm_line(kind, st, user_text, history, fallback):
             if greeting:
                 _greeted.remember(line)
             return line
-        line = pick_idea(raw, passed, _greeted if greeting else _suggested) if choosing or greeting else passed(raw)
+        line = pick_idea(raw, passed, _greeted if greeting else _suggested) if many else passed(raw)
         if SHOW_RAW and line != re.sub(r"\s+", " ", raw).strip():
             print(f"  [정리 전] {raw!r}")   # 끊긴 문장 등 원인 확인용
+        if telling and line and suggested_before(line) and not spare:
+            spare, line = line, ""            # 최근에 권한 것이면 한 번 더 생각하게 한다
         if line and not any(SequenceMatcher(None, line, r).ratio() >= SIMILAR_RATIO for r in recent):
             break
         print(f"  [대답 버림] {raw}")              # "잘 모르겠어요"가 나왔을 때 무엇이 걸러졌는지 보려고 남김
         line = ""
         if RETRY_HINT not in messages[-1]["content"]:
             messages[-1]["content"] += "\n" + RETRY_HINT
+    line = line or spare
     if choosing:
         if not line or HANJA.search(line):
             idea = next((f for f in FOODS if not any(f in s for s in _suggested)), FOODS[0]) if food else next_idea()

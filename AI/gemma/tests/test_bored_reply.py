@@ -15,7 +15,7 @@ class BoredReply(unittest.TestCase):
         rr._refused.clear()
         rr._suggested.clear()
         rr._last_refusal_t, rr._refusal_count, rr._talking_food = 0.0, 0, False
-        for change in (patch.object(rr, "USE_MEMORY", False), patch.object(rr, "USE_WEATHER", False), patch("builtins.print")):
+        for change in (patch.object(rr, "PROMPT_STYLE", "rules"), patch.object(rr, "USE_MEMORY", False), patch.object(rr, "USE_WEATHER", False), patch("builtins.print")):
             change.start()
             self.addCleanup(change.stop)
 

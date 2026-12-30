@@ -1786,6 +1786,7 @@ def pick_idea(raw, passed):
         rows.pop()                            # 글자 수 한도에서 끊긴 마지막 줄
     rows = [passed(re.sub(r"^\s*(?:[-*•]|\d+[.)])\s*", "", row)) for row in rows]
     rows = [row for row in rows if row]
+    rows = rows[1:] or rows                   # 맨 먼저 떠올린 것이 늘 제일 뻔하다 (12/30 저녁 메뉴는 매번 된장찌개)
     fresh = [row for row in rows if not any(SequenceMatcher(None, row, old).ratio() >= 0.7 for old in _suggested)]
     return random.choice(fresh or rows or [""])
 

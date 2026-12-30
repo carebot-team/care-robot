@@ -79,9 +79,9 @@ class BoredReply(unittest.TestCase):
         self.assertIn(rr.REFUSE_HINT, self.asked[0])
 
     def test_one_of_several_ideas_is_picked(self):
-        many = "1. 따뜻한 된장찌개 어떠세요?\n2. 옛날이야기 하나 들려드릴까요?\n- 잔치국수 어떠세요?\n4. 제가 불고기를 구워 드릴까요?"
+        many = "1. 따뜻한 된장찌개 어떠세요?\n2. 비빔밥 어떠세요?\n2. 옛날이야기 하나 들려드릴까요?\n- 잔치국수 어떠세요?\n4. 제가 불고기를 구워 드릴까요?"
         said = {self.reply("저녁 메뉴 추천!", many) for _ in range(60)}
-        self.assertEqual(said, {"따뜻한 된장찌개 어떠세요?", "잔치국수 어떠세요?", "불고기 어떠세요?"})
+        self.assertEqual(said, {"비빔밥 어떠세요?", "잔치국수 어떠세요?", "불고기 어떠세요?"})
         self.assertIn(rr.MANY_HINT, self.asked[0])
         self.assertEqual(self.reply("안녕", "안녕하세요! 반가워요."), "안녕하세요! 반가워요.")
         self.assertNotIn(rr.MANY_HINT, self.asked[0])

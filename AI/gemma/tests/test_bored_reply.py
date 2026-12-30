@@ -81,18 +81,18 @@ class BoredReply(unittest.TestCase):
 
     def test_suggestions_survive_a_restart(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(rr.memory_store, "DB_FILE", str(Path(folder, "memory.db"))), \
-                patch.object(rr, "USE_MEMORY", True), patch.object(rr, "_suggested_loaded", True):
+                patch.object(rr, "USE_MEMORY", True), patch.object(rr._suggested, "loaded", True):
             self.reply("저녁 뭐 먹을까?", "비빔밥 어떠세요?")
             rr._suggested.clear()                             # 껐다 켬
-            rr._suggested_loaded = False
+            rr._suggested.loaded = False
             many = "된장찌개 어떠세요?\n비빔밥 어떠세요?\n잔치국수 어떠세요?"
             self.assertEqual(self.reply("저녁 뭐 먹을까?", many), "잔치국수 어떠세요?")
             self.assertIn("비빔밥", self.asked[0])
             for broken in ("{", "3", '[1, "가"]'):
-                rr.suggestions_file().write_text(broken, encoding="utf-8")
+                rr._suggested.file().write_text(broken, encoding="utf-8")
                 rr._suggested.clear()
-                rr._suggested_loaded = False
-                rr.load_suggestions()
+                rr._suggested.loaded = False
+                rr._suggested.load()
                 self.assertLessEqual(len(rr._suggested), 1)
 
     def test_one_of_several_ideas_is_picked(self):

@@ -9,7 +9,8 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 add_compile_options(-Wall -Wextra)
 
-add_library(servo STATIC src/servo.cpp src/serial_port.cpp src/commands.cpp src/motion.cpp src/arm_servos.cpp)
+add_library(servo STATIC src/servo.cpp src/serial_port.cpp src/commands.cpp src/motion.cpp
+            src/torque_share.cpp src/arm_servos.cpp)
 target_include_directories(servo PUBLIC src)
 
 add_executable(servo_test src/main.cpp)

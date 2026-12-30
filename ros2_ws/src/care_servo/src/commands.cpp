@@ -190,7 +190,7 @@ static void eeprom(Bus& bus, int id, int addr, const Bytes& data, std::optional<
 }
 
 static int cmd_save_limit(Bus& bus, const Args& a) {
-    if (!(a.value > 0 && a.value <= LIMIT_MAX)) throw ServoError(fmt("1~%g%%만 저장할 수 있습니다", LIMIT_MAX));
+    if (!(a.value > 0 && a.value <= SAVE_MAX)) throw ServoError(fmt("1~%g%%만 저장할 수 있습니다", SAVE_MAX));
     const int v = int(std::nearbyint(a.value * 10));
     for (int id : a.id) {
         eeprom(bus, id, A_MAX_TORQUE, {uint8_t(v & 0xFF), uint8_t(v >> 8)});

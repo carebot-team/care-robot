@@ -50,15 +50,6 @@ static double get(const Partial& p, int joint, double fallback = 0) {
     return it == p.end() ? fallback : it->second;
 }
 
-double Gesture::peak_speed() const {
-    double peak = 0;
-    for (size_t i = 1; i < frames.size(); ++i)
-        for (auto& [joint, angle] : frames[i].second)
-            if (auto before = frames[i - 1].second.find(joint); before != frames[i - 1].second.end())
-                peak = std::max(peak, std::fabs(angle - before->second) / (frames[i].first - frames[i - 1].first));
-    return peak;
-}
-
 // 키프레임을 t초 시점에서 읽는다. 관절별로 그 관절이 나오는 키프레임끼리만 잇는다.
 static Partial sample(const Frames& frames, double t) {
     std::map<int, std::vector<std::pair<double, double>>> points;
@@ -109,8 +100,25 @@ std::optional<Point> pick_person(const std::vector<std::pair<std::string, Point>
     return best;
 }
 
-Motion::Motion(double max_speed) : max_speed_(max_speed) {
-    if (!(max_speed > 0)) throw std::invalid_argument("max_speed_deg는 0보다 커야 합니다");
+Motion::Motion(const Pose& max_speed, const Rate& rate) : max_speed_(max_speed), gestures_(GESTURES) {
+    for (double speed : max_speed)
+        if (!(speed > 0)) throw std::invalid_argument("최고 속도는 0보다 커야 합니다");
+    for (auto& [name, gesture] : gestures_) {
+        const Frames& from = GESTURES.at(name).frames;
+        double late = 0;            // 앞 구간들이 늘어난 시간
+        for (size_t i = 1; i < from.size(); ++i) {
+            const double span = from[i].first - from[i - 1].first;
+            Pose speeds{};
+            for (auto& [joint, angle] : from[i].second)
+                speeds[joint] = std::fabs(angle - get(from[i - 1].second, joint, angle)) / span;
+            double r = 1;
+            for (int joint = 0; joint < JOINT_COUNT; ++joint)
+                if (speeds[joint] > max_speed[joint]) r = std::min(r, max_speed[joint] / speeds[joint]);
+            if (rate) r = std::min(r, rate(speeds));
+            late += span / r - span;
+            gesture.frames[i].first = from[i].first + late;
+        }
+    }
 }
 
 bool Motion::set_gesture(const std::string& name, double now) {
@@ -151,10 +159,9 @@ Pose Motion::target(double now) {
         gaze_[NECK_TILT] = SEARCH_TILT;
     }
     Partial pose = held_;
-    if (const auto it = GESTURES.find(gesture_); it != GESTURES.end()) {
+    if (const auto it = gestures_.find(gesture_); it != gestures_.end()) {
         const Gesture& g = it->second;
-        // max_speed가 몸짓보다 느리면 그만큼 천천히 재생한다. 그래야 각도를 다 채우고 돌아온다
-        const double t = (now - gesture_start_) * std::min(1.0, max_speed_ / g.peak_speed());
+        const double t = now - gesture_start_;
         for (auto& [joint, angle] : sample(g.frames, t)) pose[joint] = angle;
         if (t >= g.length()) {
             if (g.hold) {
@@ -174,9 +181,9 @@ Pose Motion::target(double now) {
 std::pair<Pose, Pose> Motion::step(double now, double dt) {
     dt = std::clamp(dt, 0.0, MAX_DT);
     const Pose goal = target(now);
-    const double most = max_speed_ * dt;
     Pose velocity{};
     for (int joint = 0; joint < JOINT_COUNT; ++joint) {
+        const double most = max_speed_[joint] * dt;
         const double delta = std::clamp(goal[joint] - current[joint], -most, most);
         current[joint] += delta;
         velocity[joint] = dt > 0 ? delta / dt : 0;

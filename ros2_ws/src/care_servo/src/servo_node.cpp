@@ -22,7 +22,7 @@ class ServoNode : public rclcpp::Node {
 public:
     ServoNode() : Node("servo_node") {
         const double rate = declare_parameter("rate_hz", 30.0);
-        const double max_speed = declare_parameter("max_speed_deg", 25.0);
+        const auto speeds = declare_parameter("max_speeds_deg", std::vector<double>{70, 70, 105, 105, 105, 105});
         log_every_ = declare_parameter("log_every_s", 1.0);
         const auto port = declare_parameter("port", "/dev/mobi_servo");
         using Ints = std::vector<int64_t>;
@@ -30,18 +30,33 @@ public:
         const auto ids = declare_parameter("servo_ids", Ints{1, 2, 3, 4, 5, 6});
         const auto zero = declare_parameter("servo_zero_deg", Doubles(6, -1.0));
         const auto signs = declare_parameter("servo_signs", Ints(6, 1));
-        const auto limits = declare_parameter("torque_limits", Doubles{12, 12, 12, 12, 15, 15});
+        const auto limits = declare_parameter("torque_limits", Doubles{40, 40, 60, 60, 60, 60});
+        TorqueShare::Settings torque;
+        torque.hold = declare_parameter("hold_limit", torque.hold);
+        torque.line = declare_parameter("line_limit", torque.line);
+        torque.speed_per_percent = declare_parameter("speed_per_percent", torque.speed_per_percent);
         const auto lines = declare_parameter("servo_lines", std::vector<std::string>{"H5", "H5", "H5", "H5", "H3", "H3"});
 
         if (!(rate > 0)) throw ServoError(fmt("rate_hz는 0보다 커야 합니다 (받은 값 %g)", rate));
-        if (!(max_speed > 0 && max_speed <= SPEED_MAX))
-            throw ServoError(fmt("max_speed_deg는 0보다 크고 %g 이하여야 합니다 (받은 값 %g)", SPEED_MAX, max_speed));
+        if (speeds.size() != JOINT_COUNT)
+            throw ServoError(fmt("max_speeds_deg는 %d개여야 합니다 (받은 개수 %zu)", int(JOINT_COUNT), speeds.size()));
+        Pose max_speed{};
+        for (int joint = 0; joint < JOINT_COUNT; ++joint) {
+            if (!(speeds[joint] > 0 && speeds[joint] <= SPEED_MAX))
+                throw ServoError(fmt("%s: max_speeds_deg는 0보다 크고 %g 이하여야 합니다 (받은 값 %g)",
+                                     JOINTS[joint].name, SPEED_MAX, speeds[joint]));
+            max_speed[joint] = speeds[joint];
+        }
         const Configs configs = make_configs(ids, zero, signs, limits, lines);
+        const TorqueShare share = make_share(configs, torque);
         refuse_second_node();
 
-        motion_.emplace(max_speed);
+        motion_.emplace(max_speed, [&](const Pose& speeds) { return share.playback_rate(speeds); });
+        for (auto& [name, gesture] : motion_->gestures())
+            if (const double was = GESTURES.at(name).length(); gesture.length() > was + 0.01)
+                RCLCPP_INFO(get_logger(), "몸짓 %s: 토크·속도 한도 때문에 %.1f초 -> %.1f초로 천천히 합니다", name.c_str(), was, gesture.length());
         port_ = std::make_unique<SerialPort>(port);
-        servos_ = std::make_unique<ArmServos>(*port_, std::cerr, configs);
+        servos_ = std::make_unique<ArmServos>(*port_, std::cerr, configs, share, torque.hold);
         for (auto& [joint, angle] : servos_->positions()) motion_->current[joint] = angle;  // 지금 자세에서 출발한다
 
         // care_emotion이 transient_local로 보내므로 늦게 켜져도 마지막 명령을 받는다
@@ -97,7 +112,7 @@ private:
         const double now = now_s(), dt = now - last_tick_;
         last_tick_ = now;
         auto [pose, velocity] = motion_->step(now, dt);
-        const Partial& actual = servos_->write(pose);
+        const Partial& actual = servos_->write(pose, velocity);
         motion_->sync(actual, LEAD_MAX);
         for (auto& [joint, angle] : actual) pose[joint] = angle;    // 계산값 대신 읽은 각도를 알린다
 

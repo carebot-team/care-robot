@@ -47,6 +47,8 @@ P=/dev/serial/by-id/<어댑터 이름>   # 화면 보드도 ttyACM*라서 번호
 ./build/servo_test $P move 40 --speed 120
 ```
 
+`--limit 60`까지 올릴 수 있다. 여러 대를 함께 움직이면 합이 60%를 넘지 않아야 한다.
+
 40과 120의 실제 속도가 비슷하면 명령 속도가 아니라 토크 제한이 막는 것이다.
 
 ## servo_node 켜기
@@ -67,7 +69,22 @@ ros2 topic pub --once --qos-durability transient_local /robot/expression care_in
 `servo_test`와 노드는 포트를 혼자 쓰게 잠그므로 동시에 서보를 움직일 수 없다.
 
 몸짓 각도와 관절 범위는 `care_hardware/care_hardware/servo_motion.py`를 옮긴 것이다. 한쪽을 바꾸면 `src/motion.cpp`도 같이 바꾼다.
-다른 점은 하나다. 토크 제한이 낮아 `max_speed_deg`가 몸짓보다 느리면 각도를 지키고 천천히 재생한다.
+다른 점은 하나다. 토크나 `max_speeds_deg`가 모자라는 구간은 각도를 지키고 천천히 한다.
+
+### 토크 나누기
+
+움직이는 관절에만 속도에 필요한 만큼 토크 제한을 주고, 멈춘 관절은 5%로 낮춘다. 한 줄에 달린 서보의 합은 항상 `line_limit`(60%) 이하라서 몇 대가 함께 막혀도 줄 전류는 약 1.9A다.
+2.7A × 비율 × 1.15로 계산한 값이고 아직 재지 않았다. 막힘 전류를 멀티미터로 재서 작게 나오면 `config/servo.yaml`의 `line_limit`를 올린다.
+
+최고 속도는 관절마다 `max_speeds_deg`로 정한다. 지금은 목 70도/초(토크 최대 40%), 어깨 105도/초(최대 60%)다.
+
+| 몸짓 (목 70, 어깨 105도/초) | 원래 | H5 4대, H3 2대 배선 |
+|---|---|---|
+| nod, flap, droop | 1.2, 2.1, 1.5초 | 그대로 |
+| shake | 1.5초 | 1.8초. 원래는 목을 100도/초로 움직인다 |
+| wave | 2.2초 | 2.7초. 오른팔 두 축이 H3의 60%를 나눠 쓴다 |
+
+쳐다보기와 몸짓이 겹치면 토크를 더 나누므로 이보다 느리거나 각도가 줄 수 있다.
 
 ## 멈추기
 
@@ -86,5 +103,6 @@ ros2 topic pub --once --qos-durability transient_local /robot/expression care_in
 | `src/serial_port.cpp` | 리눅스 시리얼 포트 |
 | `src/commands.cpp`, `main.cpp` | `servo_test`의 명령 |
 | `src/motion.cpp` | 몸짓, 시선, 관절 범위 |
+| `src/torque_share.cpp` | 움직이는 관절에 토크를 몰아주고 줄마다 합을 지키기 |
 | `src/arm_servos.cpp` | 서보 여러 개를 함께 움직이기, 설정 확인 |
 | `src/servo_node.cpp` | ROS 2 노드 |

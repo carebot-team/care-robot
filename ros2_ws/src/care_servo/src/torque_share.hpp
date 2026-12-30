@@ -1,0 +1,34 @@
+// 움직이는 관절에 토크를 몰아주고, 한 줄에 달린 서보의 토크 제한 합은 항상 line 이하로 지킨다.
+// 여러 서보가 동시에 막혀도 그 줄의 전류가 한도를 넘지 않게 하려는 것이다. ROS와 서보 없이 쓸 수 있다.
+#pragma once
+
+#include "motion.hpp"
+
+class TorqueShare {
+public:
+    struct Servo {
+        double max;         // 이 관절에 줄 수 있는 최대 (%)
+        std::string line;   // 어댑터 커넥터 이름
+    };
+    struct Settings {
+        double hold = 5;                    // 가만히 있을 때의 제한 (%)
+        double line = 60;                   // 한 줄의 합 (%)
+        double speed_per_percent = 2.4;     // 토크 제한 1%로 낼 수 있는 속도 (도/초)
+    };
+    TorqueShare(std::map<int, Servo> servos, const Settings& settings);
+
+    // 관절들이 speeds(도/초)로 움직일 때 한도 안에서 낼 수 있는 재생 속도 (1이면 제 속도)
+    double playback_rate(const Pose& speeds) const;
+    // 이번에 쓸 토크 제한 (%). velocity는 명령 속도, lag는 목표와 실제 각도의 차이 (도)
+    Partial update(double now, const Pose& velocity, const Partial& lag);
+
+private:
+    double need(int joint, double speed) const;
+    // 줄마다 line, 모든 줄을 합쳐 TOTAL_MAX를 넘으면 hold를 넘는 몫을 같은 비율로 줄인다. 줄였으면 true
+    bool fit(Partial& limits) const;
+
+    std::map<int, Servo> servos_;
+    Settings set_;
+    Partial last_, moved_at_;       // 마지막으로 움직일 때 준 제한과 그 시각
+    Partial rest_;                  // 관절마다 가만히 있을 때의 제한. 처지면 올린다
+};

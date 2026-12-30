@@ -14,7 +14,6 @@ Configs make_configs(const std::vector<int64_t>& ids, const std::vector<double>&
         if (size != JOINT_COUNT)
             throw ServoError(fmt("%s는 %d개여야 합니다 (받은 개수 %zu)", name, int(JOINT_COUNT), size));
     Configs configs;
-    std::map<std::string, double> total;
     for (int joint = 0; joint < JOINT_COUNT; ++joint) {
         if (ids[joint] == 0) continue;
         const char* name = JOINTS[joint].name;
@@ -32,17 +31,31 @@ Configs make_configs(const std::vector<int64_t>& ids, const std::vector<double>&
             if (c.to_servo(angle) < 0 || c.to_servo(angle) > 4095 * STEP)
                 throw ServoError(fmt("%s: %+g°가 서보의 0~360도를 넘습니다 (0° 보정값 %g). 혼을 돌려 끼우세요",
                                      name, angle, c.zero_deg));
-        total[c.line] += c.limit;
         configs.emplace(joint, c);
     }
     if (configs.empty()) throw ServoError("연결한 서보가 없습니다. servo_ids를 정하세요");
-    for (auto& [line, percent] : total)
-        if (percent > SUM_MAX)
-            throw ServoError(fmt("%s 줄의 토크 합 %g%%가 한도 %g%%를 넘습니다", line.c_str(), percent, SUM_MAX));
     return configs;
 }
 
-ArmServos::ArmServos(Transport& port, std::ostream& out, Configs configs) : bus_(port, out), configs_(std::move(configs)) {
+TorqueShare make_share(const Configs& configs, const TorqueShare::Settings& settings) {
+    const auto [hold, line, speed_per_percent] = settings;
+    if (!(hold > 0 && hold <= HOLD_LIMIT))
+        throw ServoError(fmt("hold_limit는 0보다 크고 %g%% 이하여야 합니다 (받은 값 %g)", HOLD_LIMIT, hold));
+    if (!(line >= SUM_MAX / 2 && line <= TOTAL_MAX))
+        throw ServoError(fmt("line_limit는 %g~%g%%여야 합니다 (받은 값 %g)", SUM_MAX / 2, TOTAL_MAX, line));
+    if (!(speed_per_percent > 0 && std::isfinite(speed_per_percent)))
+        throw ServoError(fmt("speed_per_percent는 0보다 커야 합니다 (받은 값 %g)", speed_per_percent));
+    std::map<int, TorqueShare::Servo> servos;
+    for (auto& [joint, c] : configs) {
+        if (c.limit < hold)
+            throw ServoError(fmt("%s: 토크 제한 %g%%가 hold_limit %g%%보다 낮습니다", JOINTS[joint].name, c.limit, hold));
+        servos[joint] = {c.limit, c.line};
+    }
+    return TorqueShare(servos, settings);
+}
+
+ArmServos::ArmServos(Transport& port, std::ostream& out, Configs configs, TorqueShare share, double hold)
+    : bus_(port, out), configs_(std::move(configs)), share_(std::move(share)) {
     bus_.rec.keep_rows = false;     // 오래 켜 두므로 측정값을 쌓지 않는다
     std::vector<int> ids;
     for (auto& [joint, c] : configs_) {
@@ -55,7 +68,7 @@ ArmServos::ArmServos(Transport& port, std::ostream& out, Configs configs) : bus_
         ids.push_back(c.id);
     }
     guard_.emplace(bus_, ids);      // 여기서부터는 어떻게 끝나도 토크를 끈다
-    for (auto& [joint, c] : configs_) engage(bus_, c.id, c.to_servo(positions_[joint]), c.limit);
+    for (auto& [joint, c] : configs_) engage(bus_, c.id, c.to_servo(positions_[joint]), hold);
 }
 
 void ArmServos::set_joint(int joint, double angle) {
@@ -67,7 +80,21 @@ void ArmServos::set_joint(int joint, double angle) {
     goal_step_[joint] = step;
 }
 
-const Partial& ArmServos::write(const Pose& targets) {
+void ArmServos::share_torque(const Pose& targets, const Pose& velocity) {
+    Partial lag;
+    for (auto& [joint, angle] : positions_) lag[joint] = targets[joint] - angle;
+    const Partial limits = share_.update(now_s(), velocity, lag);
+    // 줄일 것을 먼저 줄여서, 쓰는 도중에도 합이 한도를 넘지 않게 한다. 조금 올리는 것은 통신을 아끼려고 미룬다
+    for (bool lower : {true, false})
+        for (auto& [joint, percent] : limits) {
+            const int id = configs_.at(joint).id;
+            const double now = bus_.rec.limit.at(id);
+            if (lower ? percent < now : percent >= now + 2) set_limit(bus_, id, percent);
+        }
+}
+
+const Partial& ArmServos::write(const Pose& targets, const Pose& velocity) {
+    share_torque(targets, velocity);
     for (auto& [joint, c] : configs_) {
         const State s = read_state(bus_, c.id);
         check_state(bus_, c.id, s);

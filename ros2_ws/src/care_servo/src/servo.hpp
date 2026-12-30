@@ -21,8 +21,11 @@
 
 // ---------- 안전 값 ----------
 constexpr double LIMIT_DEFAULT = 15;  // 기본 토크 제한 (%)
-constexpr double LIMIT_MAX = 40;      // 한 서보에 허용하는 최대 (%)
-constexpr double SUM_MAX = 60;        // 함께 움직이는 서보(한 줄)의 합 (%)
+constexpr double LIMIT_MAX = 60;      // 한 서보에 허용하는 최대 (%)
+constexpr double SAVE_MAX = 40;       // 전원 켤 때의 제한으로 저장할 수 있는 최대 (%)
+// 한 줄에 달린 서보의 합 (%). 막힘 전류를 2.7A x 비율 x 1.15로 보면 60%가 1.9A다 (26AWG 2A). [계산값, 미실측]
+constexpr double SUM_MAX = 60;
+constexpr double TOTAL_MAX = 150;     // 모든 줄의 합 (%). 같은 식으로 4.7A (어댑터 5A)
 constexpr double HOLD_LIMIT = 10;     // 막힌 뒤 버티는 힘 (%)
 constexpr double JAM_TIME = 0.3;      // 이 시간(초) 동안
 constexpr double JAM_ERROR = 5.0;     // 목표와 이만큼(도) 넘게 차이 나는데

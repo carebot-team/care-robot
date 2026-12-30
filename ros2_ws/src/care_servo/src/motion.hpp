@@ -5,6 +5,7 @@
 #pragma once
 
 #include <array>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -28,7 +29,6 @@ struct Gesture {
     Frames frames;
     bool hold = false;      // 끝난 뒤에도 다음 몸짓이 올 때까지 마지막 자세를 유지한다
     double length() const { return frames.back().first; }
-    double peak_speed() const;      // 가장 빠른 관절의 속도 (도/초)
 };
 extern const std::map<std::string, Gesture> GESTURES;
 
@@ -44,7 +44,12 @@ std::optional<Point> pick_person(const std::vector<std::pair<std::string, Point>
 // 목표 자세를 정하고, 속도 제한을 지키며 현재 자세를 목표 쪽으로 옮긴다.
 class Motion {
 public:
-    explicit Motion(double max_speed);
+    // 관절별 속도(도/초)를 받아, 그 구간을 몇 배 속도로 재생할 수 있는지(0~1) 돌려주는 함수
+    using Rate = std::function<double(const Pose&)>;
+    // max_speed: 관절마다 최고 속도 (도/초)
+    explicit Motion(const Pose& max_speed, const Rate& rate = {});
+    // 속도 한도에 맞춰 구간별로 늘린 몸짓. 각도는 그대로다
+    const std::map<std::string, Gesture>& gestures() const { return gestures_; }
 
     bool set_gesture(const std::string& name, double now);      // 모르는 이름이면 false
     bool set_gaze(const std::string& mode, double now);         // follow, search, hold
@@ -60,7 +65,8 @@ public:
 private:
     Pose target(double now);
 
-    double max_speed_;
+    Pose max_speed_;
+    std::map<std::string, Gesture> gestures_;
     std::string gaze_mode_ = "hold", gesture_ = "none", held_name_ = "none";
     double gaze_[2] = {0, 0};       // 시선이 정한 목 방향 (몸짓 전)
     double gesture_start_ = 0, search_start_ = 0;

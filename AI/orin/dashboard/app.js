@@ -10,7 +10,7 @@ let refreshRunning = false;
 let videoEnabled = true;
 let frameLoading = false;
 let frameTimer = null;
-const FRAME_DELAY_MS = 125;  // 최대 8 FPS. 느린 브라우저는 완료 후 다음 장을 받아 밀린 프레임이 쌓이지 않음
+const FRAME_DELAY_MS = 30;  // 서버가 초당 15장까지 준비함. 느린 브라우저는 완료 후 다음 장을 받아 밀린 프레임이 쌓이지 않음
 const emotionKo = {
   happy: "기쁨", sad: "슬픔", angry: "화남", surprised: "놀람",
   neutral: "평온", unknown: "판단 중"

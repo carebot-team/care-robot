@@ -396,7 +396,7 @@ def _handler_for(state):
                 frame = state.frame
                 frame_number = state.frame_number
             if not frame:
-                return self.send_error(503, "카메라 프레임 준비 중")
+                return self.send_error(503)   # 상태 줄에는 한글을 넣을 수 없다 (latin-1)
             self.send_response(200)
             self.send_header("Content-Type", "image/jpeg")
             self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")

@@ -1,7 +1,7 @@
 """기존 AI 대시보드(dashboard_server.py)를 ROS 노드들과 연결한다.
 
 대시보드 서버는 대화 노드 안에서 켜고, 화면 값은 토픽에서 받는다.
-- 카메라 영상: D435 컬러 토픽 → JPEG (DASHBOARD_FPS만큼)
+- 카메라 영상: D435 컬러 토픽 → JPEG (VIDEO_FPS만큼)
 - 얼굴 ID·관찰: /perception/people
 - 현재 표정 표시: /perception/face_display
 - 얼굴 등록: /perception/register_face 액션 (카메라를 가진 people_tracker가 처리, 피드백으로 진행률)
@@ -62,6 +62,9 @@ def health(url, timeout=1.5):
             return reply.status == 200
     except Exception:
         return False
+
+VIDEO_FPS = 15       # 카메라와 같은 속도
+VIDEO_QUALITY = 80   # 기본값 95보다 사진 한 장이 절반 이하라 Wi-Fi와 SSH 터널에서 덜 끊김
 
 
 class DashboardLink:
@@ -204,9 +207,9 @@ class DashboardLink:
         })
 
     def update_frame(self, image):
-        """sensor_msgs/Image → JPEG. DASHBOARD_FPS보다 자주 오면 건너뜀."""
+        """sensor_msgs/Image → JPEG. VIDEO_FPS보다 자주 오면 건너뜀."""
         now = time.monotonic()
-        if now - self.last_frame < 1.0 / self.rt.DASHBOARD_FPS:
+        if now - self.last_frame < 0.8 / VIDEO_FPS:   # 카메라 간격이 조금 흔들려도 한 장씩 빠지지 않게
             return
         self.last_frame = now
         try:
@@ -220,7 +223,7 @@ class DashboardLink:
             pixels = np.ndarray((image.height, image.width, 3), dtype=np.uint8, buffer=image.data,
                                 strides=(image.step, 3, 1))
             frame = np.ascontiguousarray(pixels if image.encoding == "bgr8" else pixels[:, :, ::-1])
-            ok, buffer = self.cv2.imencode(".jpg", frame)
+            ok, buffer = self.cv2.imencode(".jpg", frame, [self.cv2.IMWRITE_JPEG_QUALITY, VIDEO_QUALITY])
             if ok:
                 self.state.update_frame(buffer.tobytes())
         except Exception as error:

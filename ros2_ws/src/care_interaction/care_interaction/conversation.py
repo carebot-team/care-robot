@@ -66,7 +66,7 @@ class Conversation(Node):
         self.declare_parameter("proactive", True)         # 먼저 말 걸기
         self.declare_parameter("wake_word", True)         # "모비야"라고 불러야 대답 (False면 들리는 말에 모두 대답)
         self.declare_parameter("sound_watch", True)       # 큰 소리와 말한 방향을 /audio/*로 보냄
-        self.declare_parameter("bang_rms", 8000.0)        # 이보다 큰 짧은 소리를 "쿵"으로 봄 (Orin에서 재서 정함)
+        self.declare_parameter("bang_rms", 15000.0)       # 이보다 큰 짧은 소리를 "쿵"으로 봄 (Orin에서 재서 정함)
         self.declare_parameter("dashboard", True)         # 기존 웹 대시보드 (포트는 robot_runtime.DASHBOARD_PORT)
         self.declare_parameter("face_dir", "")            # 얼굴 특징값 폴더 = people_tracker의 runtime_dir (비우면 runtime_dir)
         self.declare_parameter("color_topic", "/camera/camera/color/image_raw")   # 대시보드 영상

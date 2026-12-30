@@ -77,7 +77,7 @@ def generate_launch_description():
         DeclareLaunchArgument("wake_word", default_value="true"),   # "모비야"라고 불러야 대답
         DeclareLaunchArgument("proactive", default_value="true"),   # 정책 노드가 greet로 말을 걸게 할 때만 false
         DeclareLaunchArgument("sound_watch", default_value="true"),   # 큰 소리와 말한 방향을 /audio/*로 보냄
-        DeclareLaunchArgument("bang_rms", default_value="8000.0"),
+        DeclareLaunchArgument("bang_rms", default_value="15000.0"),
         # 천천히 쓰러진 사람 확인. Gemma 판단을 실제 사진으로 확인하기 전에는 log(기록만)로 둔다
         DeclareLaunchArgument("lying_check", default_value="log"),
         DeclareLaunchArgument("camera_height_m", default_value="0.0"),

@@ -71,7 +71,7 @@ static const eye_preset_t s_presets[FACE_EXPR_COUNT] = {
     [FACE_EXPR_HAPPY]        = { 210,   220,   100,  -10,   0,    0,  45,   100, 100, FX_BOUNCE | FX_SPARKLE | FX_BLUSH },
     [FACE_EXPR_WORRIED]      = { 190,   230,    90,   10,  10,  -20,   0,   100, 100, FX_SWEAT },
     [FACE_EXPR_SAD]          = { 190,   200,    80,   30,  15,  -30,   0,   100, 100, FX_TEARS },
-    [FACE_EXPR_SURPRISED]    = { 250,   310,   125,   25,   0,    0,   0,   100, 100, FX_JUMP | FX_SHOCK, .stare = 100 },
+    [FACE_EXPR_SURPRISED]    = { 280,   360,   140,   45,   0,    0,   0,   100, 100, FX_JUMP | FX_BANG, .stare = 100 },
     [FACE_EXPR_ANGRY]        = { 210,   200,    40,   10,  10,   35,   0,   100, 100, FX_NONE },
     [FACE_EXPR_SLEEPY]       = { 210,   250,   100,   20,  55,    0,   0,   100, 100, FX_ZZZ },
     [FACE_EXPR_WINK]         = { 210,   240,   100,   -5,   0,    0,   0,   100,   6, FX_SPARKLE | FX_BLUSH },

@@ -133,7 +133,7 @@ face_ui_set_expression(FACE_EXPR_HAPPY);   /* 표정 바꾸기 (부드럽게 변
 |---|---|
 | `face_ui.c/.h` | 바깥에서 부르는 창구, 표정 목록(`face_expr_t`) |
 | `robot_eyes.c/.h` | 눈 그리기, 표정 프리셋 표 `s_presets[]`, 깜빡임·둘러보기 |
-| `robot_fx.c/.h` | 주변 효과: 통통·반짝이·볼터치·눈물·땀·하트·zzz·펄쩍·깜짝 선 |
+| `robot_fx.c/.h` | 주변 효과: 통통·반짝이·볼터치·눈물·땀·하트·zzz·펄쩍·느낌표 |
 
 ### 표정 목록
 
@@ -143,7 +143,7 @@ face_ui_set_expression(FACE_EXPR_HAPPY);   /* 표정 바꾸기 (부드럽게 변
 | `FACE_EXPR_HAPPY` | 기쁨 (초승달 눈) | 통통, 반짝이, 볼터치 |
 | `FACE_EXPR_WORRIED` | 걱정 | 땀 |
 | `FACE_EXPR_SAD` | 슬픔 (눈꼬리 처짐) | 눈물 |
-| `FACE_EXPR_SURPRISED` | 놀람 (가장 큰 눈, 둘러보지 않고 정면만 봄) | 펄쩍 한 번, 깜짝 선 |
+| `FACE_EXPR_SURPRISED` | 놀람 (가장 큰 눈, 둘러보지 않고 정면만 봄) | 펄쩍 한 번, 느낌표 |
 | `FACE_EXPR_ANGRY` | 화남 (눈꼬리 올라감) | |
 | `FACE_EXPR_SLEEPY` | 졸림 (반쯤 감은 눈) | zzz |
 | `FACE_EXPR_WINK` | 윙크 | 반짝이, 볼터치 |

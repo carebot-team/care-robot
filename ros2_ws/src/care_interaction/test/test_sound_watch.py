@@ -166,3 +166,13 @@ def test_recorder_passes_every_chunk():
     heard = np.concatenate([x for x, _ in seen])
     np.testing.assert_array_equal(heard, sound[:heard.size])
     assert [loud for _, loud in seen] == [False] * 2 + [True] * 4 + [False] * 3
+
+
+def test_similar_sounds_are_reported_once_in_a_while():
+    events, now = [], [100.0]
+    watch = SoundWatch(ROOT / "AI/gemma/voice", lambda level, bearing: events.append(now[0]), 15000.0,
+                       lambda text: None, {}, clock=lambda: now[0])
+    for at, rms in ((100.0, 20000), (110.0, 21000), (120.0, 28000), (125.0, 20000), (151.0, 20000)):
+        now[0] = at
+        watch.bang(rms, None)
+    assert events == [100.0, 120.0, 151.0]       # 비슷한 소리는 넘어가고, 훨씬 큰 소리와 30초 뒤 소리는 알린다

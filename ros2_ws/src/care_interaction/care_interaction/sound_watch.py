@@ -11,6 +11,7 @@ import importlib.util
 import math
 import os
 import sys
+import time
 
 import numpy as np
 
@@ -18,6 +19,8 @@ FRAME = 320             # 16kHz에서 0.02초
 QUIET_FRAMES = 10       # 이만큼(0.2초) 조용해지면 소리가 끝난 것으로 봄
 BANG_FRAMES = 20        # 이보다(0.4초) 길면 말이나 TV로 보고 무시
 BANG_GAP_FRAMES = 250   # 한 번 알린 뒤 5초 동안은 다시 알리지 않음
+USED_TO_S = 30.0        # 한 번 알린 뒤 이 동안은 비슷한 소리에 익숙해진 것으로 봄
+USED_TO_RATIO = 1.3     # 이만큼 더 크면 익숙해졌어도 알림
 
 
 def robot_bearing(degrees, env):
@@ -87,12 +90,14 @@ class BangDetector:
 
 
 class SoundWatch:
-    def __init__(self, voice_dir, on_bang, bang_rms, log=print, environ=os.environ):
+    def __init__(self, voice_dir, on_bang, bang_rms, log=print, environ=os.environ, clock=time.monotonic):
         self.voice_dir = voice_dir      # AI/gemma/voice (devices.py, direction.py)
         self.on_bang = on_bang          # (세기 0.65~1, 방향 또는 None). 녹음 스레드에서 부른다
         self.bang_rms = bang_rms
         self.log = log
         self.environ = environ
+        self.clock = clock
+        self.heard_at, self.heard_rms = float("-inf"), 0.0   # 마지막으로 알린 소리
         self.detector = BangDetector(bang_rms)
         self.warned = False
 
@@ -137,6 +142,11 @@ class SoundWatch:
         if rms < self.bang_rms:
             self.log(f"조금 큰 소리 · 세기 {rms:.0f} (기준 {self.bang_rms:.0f}보다 작아 넘어감)")
             return
+        now = self.clock()
+        if now - self.heard_at < USED_TO_S and rms < self.heard_rms * USED_TO_RATIO:
+            self.log(f"큰 소리 · 세기 {rms:.0f} · 방금 비슷한 소리가 나서 넘어감")
+            return
+        self.heard_at, self.heard_rms = now, rms
         self.log(f"큰 소리 · 세기 {rms:.0f} · {where}")
         self.on_bang(min(1.0, 0.65 * rms / self.bang_rms), bearing)
 

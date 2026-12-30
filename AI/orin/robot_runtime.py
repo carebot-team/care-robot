@@ -1476,7 +1476,8 @@ def drop_weather_talk(line):
 # 로봇이 몸으로 못 하는 약속 ("같이 찾아 드릴게요")과 습관적인 차 권하기 → 그 문장만 지움 (11/17 9차 모델에서 남은 버릇)
 # 로봇이 진짜 할 수 있는 말("들어 드릴게요", "옆에 있을게요", "알려 드릴게요")은 건드리지 않음
 PROMISE_BODY = re.compile(r"(찾아|챙겨|가져다|갖다|고쳐|꺼내|켜|보여) ?(드릴게요|드릴까요|드릴 테니|드릴 ?수도? ?있|볼게요|볼까요)|"
-                          r"같이 (봐|살펴) ?(드릴게요|드릴까요)|살펴 ?봐 ?(드릴게요|드릴까요)|같이 챙겨")
+                          r"같이 (봐|살펴) ?(드릴게요|드릴까요)|살펴 ?봐 ?(드릴게요|드릴까요)|같이 챙겨|"
+                          r"(?:가까이|옆으로|곁으로|옆에|곁에|그쪽으로|거기로|그리로) ?(?:갈게요|갈까요|가겠습니다|가 ?볼게요)|다가갈게요")   # 움직임은 대화가 아니라 정책이 정한다
 # 지금 모비에게 없는 기능: 집안일, 몸 돌봄, 기기 조작, 주문·예약·돈, 연락, 예약 알림, 진료, 사진·음악·검색 (12/30 검토하며 넣음)
 # 기능이 생기면 여기와 SLM_SYSTEM의 "못 하니" 줄에서 함께 뺀다
 WILL = r" ?(?:드릴게요|드릴까요|드릴 ?테니|드리겠습니다|드릴 ?수도? ?있|드려도 될까요|줄게요|줄까요)"
@@ -1898,6 +1899,16 @@ ASK_SEE = re.compile(r"보여|보이|보고 있|(?:이거|이게|이건|저거|�
                      r"무슨 색|몇 명|누가 있|누구 있|카메라|(?:나|내가|지금|여기) ?(?:지금 )?뭐 ?(?:하고 있|하는|하게)")
 
 
+# 장면을 받지 않았는데 본 것처럼 하는 말 (12/30 "손에 쥐고 계신 인형이랑 이야기 나눠 보실래요?"). "앉아 계세요"는 권하는 말이라 둔다
+SEEN_SAY = re.compile(r"(?:쥐고|들고|안고|입고|쓰고|신고|매고|끼고|차고|보고|앉아|누워|서) ?(?:계신|계시네|계시는|계시군|계셨|있는 ?게 보)|"
+                      r"손에 (?:있는|든|쥔)|(?:앞|옆|뒤)에 (?:있는|놓인)|(?:얼굴|표정|모습)이(?:네요|시네요|에요)")
+
+
+def drop_unseen(line):
+    sentences = [s.strip() for s in re.findall(r"[^.!?]+[.!?]?", line) if s.strip()]
+    return " ".join(s for s in sentences if not SEEN_SAY.search(s))
+
+
 def slm_line(kind, st, user_text, history, fallback):
     """sLM으로 한국어 대사 만들기 (사진 없이 VLM의 판단 결과만 사용)"""
     user_id = current_user_id(st)
@@ -1993,6 +2004,8 @@ def slm_line(kind, st, user_text, history, fallback):
         said = clean_reply(text)
         if not weather_ok:
             said = drop_weather_talk(said)  # 날씨 지어낸 문장 삭제 (다 지워지면 아래에서 다시 생성)
+        if kind == "reply" and not looking:
+            said = drop_unseen(said)
         said = offer_only(said)                   # "국을 끓여 드릴까요?"처럼 못 할 일은 권하는 말로
         said = drop_unwanted(said, user_text, st["event"] if st else "")   # 못 지킬 약속·차 권하기 삭제
         said = drop_refused(said)                 # 거절한 활동을 다시 제안한 문장 삭제

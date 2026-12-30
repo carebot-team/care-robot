@@ -124,6 +124,14 @@ class BoredReply(unittest.TestCase):
         self.assertIsNone(rr.robot_emotion_hint({"robot_emotion": ("neutral", 0.3, 0.5)}))
         self.assertIn("걱정", rr.robot_emotion_hint({"robot_emotion": ("worried", 0.8, 0.5)}))
 
+    def test_unseen_things_are_not_described(self):          # 앞의 두 개는 2026-12-30 실제로 한 말
+        for said in ("손에 쥐고 계신 인형이랑 같이 이야기 나눠 보실래요?", "평온한 얼굴이네요.", "옆에 있는 화분에 물을 줘 보실래요?"):
+            self.assertEqual(self.reply("심심해", said + "\n종이접기 해 보실래요?"), "종이접기 해 보실래요?")
+        for said in ("편안하게 앉아 계세요.", "제가 옆에 있을게요.", "좋아하는 꽃 이야기 나눠 볼까요?"):
+            self.assertEqual(rr.drop_unseen(said), said)
+        self.assertEqual(self.reply("이거 뭐야?", "손에 들고 계신 건 컵이에요."), "손에 들고 계신 건 컵이에요.")
+        self.assertTrue(rr.cannot_do("네, 어르신. 제가 가까이 갈게요."))
+
     def test_first_refusal_is_received_warmly(self):
         rr._last_refusal_t = 0.0
         self.assertEqual(self.reply("싫어", "에이, 그럼 스트레칭은 어떠세요?"), "에이, 그럼 스트레칭은 어떠세요?")

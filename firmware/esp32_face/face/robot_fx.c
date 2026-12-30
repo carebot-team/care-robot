@@ -12,6 +12,7 @@
  *   하트   : 원 2개 + 삼각형으로 그린 하트가 위로 떠오르며 흐려짐
  *   zzz    : 선 3개로 그린 Z 가 오른쪽 위로 떠오르며 커지고, 나타났다 사라짐 (3개가 차례로)
  *   펄쩍   : 통통과 같은 세로 이동값을 한 번만 위로 튀겼다 제자리로
+ *   떨림   : 가로 이동값을 가끔 좌우로 짧게 흔든다 (두 눈이 함께 움직임)
  *   느낌표 : 굵은 선 + 점으로 그린 ! 가 오른쪽 눈 바깥 위에 튀어나와 그대로 머문다
  *
  * 투명도는 bg_opa(배경만)로 바꾼다. 오브젝트 전체 opa 를 바꾸면
@@ -40,6 +41,11 @@
 #define JUMP_UP_MS   110 /* 올라가는 시간 */
 #define JUMP_DOWN_MS 260 /* 내려오는 시간 */
 
+#define TREMBLE_PX        4    /* 떨 때 좌우로 움직이는 폭 (각각) */
+#define TREMBLE_STEP_MS   66   /* 한쪽에 머무는 시간 — 화면 갱신 30ms 두 번 정도 */
+#define TREMBLE_ON_MS     700  /* 한 주기에서 떠는 시간 */
+#define TREMBLE_PERIOD_MS 1800 /* 떨림 한 주기 */
+
 #define BANG_W       84  /* 느낌표가 들어가는 상자 (px) */
 #define BANG_H       184
 #define BANG_MS      260 /* 느낌표가 튀어나오는 시간 */
@@ -52,6 +58,7 @@ static void (*s_on_bounce)(void);         /* 통통 값이 바뀌면 부를 함�
 static robot_eye_geom_t s_geom[2];        /* 마지막으로 받은 눈 위치 */
 
 static int32_t s_bounce;                  /* 통통 세로 이동량 (px) */
+static int32_t s_tremble;                 /* 떨림 가로 이동량 (px) */
 static int32_t s_tear_p[2];               /* 눈물 진행값 0~100 (눈마다) */
 static int32_t s_sweat_p;                 /* 땀 진행값 0~100 */
 static int32_t s_heart_p[2];              /* 하트 진행값 0~100 (2개) */
@@ -352,6 +359,35 @@ static void jump_on(void)
     lv_anim_start(&a);
 }
 
+/* 떨림: v 는 한 주기 안에서 지난 시간(ms). 앞부분에서만 좌우로 떨고 나머지는 가만히 있는다 */
+static void tremble_anim_cb(void *var, int32_t v)
+{
+    int32_t x = 0;
+    if(v < TREMBLE_ON_MS) x = (v / TREMBLE_STEP_MS) % 2 ? TREMBLE_PX : -TREMBLE_PX;
+    if(x == *(int32_t *)var) return;                 /* 가만히 있는 동안 눈을 다시 그리지 않게 */
+    *(int32_t *)var = x;
+    if(s_on_bounce) s_on_bounce();
+}
+
+static void tremble_on(void)
+{
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, &s_tremble);
+    lv_anim_set_exec_cb(&a, tremble_anim_cb);
+    lv_anim_set_values(&a, 0, TREMBLE_PERIOD_MS);
+    lv_anim_set_duration(&a, TREMBLE_PERIOD_MS);
+    lv_anim_set_repeat_count(&a, LV_ANIM_REPEAT_INFINITE);
+    lv_anim_start(&a);
+}
+
+static void tremble_off(void)
+{
+    lv_anim_delete(&s_tremble, NULL);
+    s_tremble = 0;
+    if(s_on_bounce) s_on_bounce();
+}
+
 static void bang_anim_cb(void *var, int32_t v)
 {
     *(int32_t *)var = v;
@@ -450,6 +486,10 @@ void robot_fx_set(uint32_t fx)
     if(on & FX_JUMP) jump_on();
     else if((on & FX_BOUNCE) || ((fx & FX_BOUNCE) && speed_changed)) bounce_on(fast);
 
+    /* 떨림 */
+    if(on & FX_TREMBLE) tremble_on();
+    if(off & FX_TREMBLE) tremble_off();
+
     /* 느낌표 */
     if(on & FX_BANG) bang_on();
     if(off & FX_BANG) bang_off();
@@ -510,4 +550,9 @@ void robot_fx_layout(const robot_eye_geom_t eyes[2])
     s_geom[0] = eyes[0];
     s_geom[1] = eyes[1];
     relayout();
+}
+
+int32_t robot_fx_tremble_x(void)
+{
+    return s_tremble;
 }

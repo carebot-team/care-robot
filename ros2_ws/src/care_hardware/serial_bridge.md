@@ -42,6 +42,23 @@ ros2 run care_hardware serial_bridge --ros-args \
 
 터치 기준값은 부품이 오면 맞춘다. 한 번 닿은 동안 판정은 한 번만 낸다.
 
+## Orin 포트 설정 (처음 한 번)
+
+기본 상태에서는 Orin 계정이 시리얼 포트를 열 수 없다. `udev/99-mobi-serial.rules`를 설치하면 관리자 권한 없이 열 수 있고, 꽂는 순서와 상관없이 `/dev/mobi_face`로 잡힌다.
+
+```bash
+sudo install -m 644 ros2_ws/src/care_hardware/udev/99-mobi-serial.rules /etc/udev/rules.d/
+sudo udevadm control --reload && sudo udevadm trigger --subsystem-match=tty
+ls -l /dev/mobi_face
+```
+
+- 계정이 `plugdev` 그룹에 있어야 한다 (`id`로 확인).
+- 규칙은 지금 쓰는 화면 보드의 시리얼 번호에 맞춰져 있다. 보드를 바꾸면 `udevadm info -a -n /dev/ttyACM0 | grep serial`로 새 번호를 찾아 고친다.
+- `/dev/mobi_body` 규칙은 Nucleo를 연결할 때 추가한다.
+- 되돌리려면 `/etc/udev/rules.d/99-mobi-serial.rules`를 지운다.
+
+Orin에서는 DTR·RTS를 끄고 열어도 포트를 열 때마다 화면 보드가 한 번 재부팅된다 (4번 열어 4번, 2026-12-30). 브리지가 약 0.6초 뒤 다시 연결하고 마지막 표정을 다시 보낸다.
+
 ## 보드 없이 시험
 
 ```bash

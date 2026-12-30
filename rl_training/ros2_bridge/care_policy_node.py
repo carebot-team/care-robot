@@ -320,6 +320,7 @@ class PolicyRuntimeAdapter:
     """Framework-agnostic 10 Hz inference + Shadow Mode + RLPD transition logger."""
 
     FALL_SUSPECT_DECAY_SEC = 10.0
+    FALL_TAKEN_SEC = 2.0  # fall_response.py shows its worried face at once when it takes a fall
     # Last-resort limit. fall_response.py can take 112 s (approach 60 + check-on 20 + speaking 20 + reply 12),
     # so keep this >= that; matches touch_emotion.py fall_pause_s.
     FALL_CONFIRMED_DECAY_SEC = 120.0
@@ -357,7 +358,7 @@ class PolicyRuntimeAdapter:
         self._last_mismatch_from: str = ""
         self._latest_doa_bearing: tuple[float, float] | None = None  # (bearing_rad, stamp)
         self._fall_event_stamp: float = -1000.0
-        self._fall_face_seen = False  # fall_response.py has shown its worried face for this fall
+        self._fall_face_sec: float = -1000.0  # when fall_response.py last showed its worried face
         self._body_touch_sec: float = -1000.0
         self._tilt_sec: float = -1000.0
         self._organic_sec: float = -1000.0
@@ -426,20 +427,26 @@ class PolicyRuntimeAdapter:
             return
         ttl = self.FALL_CONFIRMED_DECAY_SEC if cam.fall_level == "confirmed" else self.FALL_SUSPECT_DECAY_SEC
         elapsed = now_sec - self._fall_event_stamp
-        if elapsed < -0.05 or elapsed > ttl:
+        # fall_response.py ignores a new fall of someone it has just finished with. Waiting for it would freeze the face.
+        ignored = cam.fall_level == "confirmed" and elapsed > self.FALL_TAKEN_SEC and not self._fall_face_seen()
+        if ignored or elapsed < -0.05 or elapsed > ttl:
             cam.fall_level = ""
             cam.fall_prob = 0.0
             cam.fall_hold_sec = 0.0
             self._fall_event_stamp = -1000.0
 
-    def see_fall_face(self) -> None:
-        self._fall_face_seen = self.aggregator.camera.fall_level == "confirmed"
+    def see_fall_face(self, now_sec: float) -> None:
+        self._fall_face_sec = now_sec
+
+    def _fall_face_seen(self) -> bool:
+        """fall_response.py took this fall. Its face and the fall event may arrive in either order."""
+        return self._fall_face_sec >= self._fall_event_stamp - 0.5
 
     def end_fall(self, now_sec: float) -> None:
         """fall_response.py went back to neutral: the fall is over, so do not wait for the time limit."""
         cam = self.aggregator.camera
         # Our own neutral, sent just before the fall, may arrive late: wait for the worried face or for a second
-        if cam.fall_level == "confirmed" and (self._fall_face_seen or now_sec - self._fall_event_stamp >= 1.0):
+        if cam.fall_level == "confirmed" and (self._fall_face_seen() or now_sec - self._fall_event_stamp >= 1.0):
             cam.fall_level = ""
             cam.fall_prob = 0.0
             cam.fall_hold_sec = 0.0
@@ -742,8 +749,9 @@ class PolicyRuntimeAdapter:
             return  # a weaker event must not end the yield to fall_response.py
         if level in ("suspect", "confirmed"):
             cam.person_detected = True
+            if level == cam.fall_level == "confirmed" and self._fall_face_seen():
+                self._fall_face_sec = now_sec  # the same fall again while it is being handled
             self._fall_event_stamp = now_sec
-            self._fall_face_seen = False
         cam.fall_level = level
         conf_val = float(confidence) if math.isfinite(float(confidence)) else 0.0
         cam.fall_prob = max(conf_val, 0.9 if level == "confirmed" else 0.75)
@@ -1257,8 +1265,8 @@ class CarePolicyNode(Node):  # pragma: no cover - requires ROS 2 Jazzy + care_in
 
     def _on_expression(self, msg: Any) -> None:
         """fall_response.py sends neutral when it lets go of the face. Ours is sent only on change, so send it again."""
-        if msg.face == "worried":
-            self.adapter.see_fall_face()
+        if msg.face == "worried" and msg.gesture == "none":  # ours always comes with a gesture
+            self.adapter.see_fall_face(self._now_sec())
         if msg.face != "neutral":
             return
         self.adapter.end_fall(self._now_sec())

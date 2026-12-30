@@ -30,8 +30,10 @@ def adapter(onnx_path):
     return adapter
 
 
-def fall(adapter, now, level, xyz=(0.1, 0.0, 1.6)):
+def fall(adapter, now, level, xyz=(0.1, 0.0, 1.6), taken=True):
     adapter.ingest_fall_event(now, level=level, confidence=1.0, person_id="elder", xyz=xyz)
+    if taken and level == "confirmed":
+        adapter.see_fall_face(now)
 
 
 def test_yield_outlasts_the_longest_fall_response(adapter):
@@ -41,8 +43,23 @@ def test_yield_outlasts_the_longest_fall_response(adapter):
     assert not adapter.step(2.0 + 120.1).yielded_to_fall_response
 
 
+def test_a_fall_that_nobody_takes_does_not_freeze_the_face(adapter):
+    fall(adapter, 2.0, "confirmed")
+    adapter.end_fall(5.0)
+    fall(adapter, 10.0, "confirmed", taken=False)                  # fall_response.py ignores it: same person, 15 s
+    assert adapter.step(10.5).yielded_to_fall_response
+    assert not adapter.step(12.1).yielded_to_fall_response
+
+
+def test_the_same_fall_again_keeps_the_yield(adapter):
+    fall(adapter, 2.0, "confirmed")
+    fall(adapter, 10.0, "confirmed", taken=False)
+    assert adapter.step(20.0).yielded_to_fall_response
+
+
 def test_yield_ends_when_the_fall_response_does(adapter):
     fall(adapter, 2.0, "confirmed")
+    adapter._fall_face_sec = -1000.0
     adapter.end_fall(2.1)                                          # a face sent just before the fall
     assert adapter.step(2.2).yielded_to_fall_response
     adapter.end_fall(12.0)
@@ -51,7 +68,7 @@ def test_yield_ends_when_the_fall_response_does(adapter):
 
 def test_a_quick_touch_ends_the_yield_too(adapter):
     fall(adapter, 2.0, "confirmed")
-    adapter.see_fall_face()
+    adapter.see_fall_face(2.1)
     adapter.end_fall(2.5)
     assert not adapter.step(2.6).yielded_to_fall_response
 
@@ -169,9 +186,9 @@ def test_face_and_action_are_sent_again_after_the_yield(node):
 def test_face_is_sent_again_when_the_fall_response_lets_go(node):
     ended = []
     node.adapter.end_fall = ended.append
-    node.adapter.see_fall_face = lambda: None
+    node.adapter.see_fall_face = lambda now: None
     node._last_expr_key = ("love", "none", "hold", "")
-    CarePolicyNode._on_expression(node, SimpleNamespace(face="worried"))
+    CarePolicyNode._on_expression(node, SimpleNamespace(face="worried", gesture="none"))
     assert node._last_expr_key and not ended
     CarePolicyNode._on_expression(node, SimpleNamespace(face="neutral"))
     assert node._last_expr_key is None and ended == [10.0]

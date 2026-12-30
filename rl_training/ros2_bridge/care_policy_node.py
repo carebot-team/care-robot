@@ -304,6 +304,9 @@ class PolicyRuntimeAdapter:
     # Someone recognized who looks away arrives as "unknown" without a face. Keep who it was while nobody left the view.
     FACELESS_KEEP_SEC = 120.0
     FACELESS_GAP_SEC = 2.0
+    # Face recognition also misses someone for a few seconds with the face in view (seen in the Orin log: 3-8 s)
+    MISSED_FACE_KEEP_SEC = 10.0
+    SAME_PLACE_M = 0.5
     REACTION_HOLD_SEC = 6.0  # how long a touch, words or a tilt shows on the face (touch_rules.py: 3-8 s)
 
     def __init__(
@@ -334,7 +337,8 @@ class PolicyRuntimeAdapter:
         self._steady_face = SteadyFace()
         self._cry_limit = CryLimit()
         self._usual_valence = UsualValence()
-        self._last_known: tuple[str, float, float] | None = None  # (person_id, face seen at, still in view at)
+        self._last_known: tuple[str, float, float] | None = None  # (person_id, recognized at, still in view at)
+        self._last_place: tuple[float, float] | None = None  # (x, z) in the camera frame
         self.shadow_mode = shadow_mode
         self.log_dir = log_dir
 
@@ -420,21 +424,26 @@ class PolicyRuntimeAdapter:
         agg.emotion.gloom = rest.gloom + (agg.emotion.gloom - rest.gloom) * keep
 
     def _keep_identity(self, now_sec: float, people: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """A lone faceless "unknown" right after a recognized person is that person, not a stranger to be wary of."""
+        """A lone "unknown" right after a recognized person is that person, not a stranger to be wary of."""
         if len(people) != 1:
             if people:
                 self._last_known = None  # cannot tell who is who once their faces are gone
             return people
         person = people[0]
         pid, conf = str(person.get("person_id", "unknown")), float(person.get("id_confidence", 0.0))
-        faceless = not math.isfinite(float(person.get("z", 5.0)))  # people_tracker sends NaN without a face
+        place = (float(person.get("x", 0.0)), float(person.get("z", 5.0)))
+        faceless = not all(map(math.isfinite, place))  # people_tracker sends NaN without a face
+        moved = 0.0 if faceless or self._last_place is None else math.dist(place, self._last_place)
+        if not faceless:
+            self._last_place = place
         if pid != "unknown" and conf >= 0.45:
             self._last_known = (pid, now_sec, now_sec)
-        elif pid == "unknown" and not faceless:
-            self._last_known = None  # a face that is not recognized: really someone else
         elif pid == "unknown" and self._last_known is not None:
             known, face_at, view_at = self._last_known
-            if 0.0 <= now_sec - view_at <= self.FACELESS_GAP_SEC and now_sec - face_at <= self.FACELESS_KEEP_SEC:
+            keep = self.FACELESS_KEEP_SEC if faceless else self.MISSED_FACE_KEEP_SEC
+            if not faceless and (moved > self.SAME_PLACE_M or now_sec - face_at > keep):
+                self._last_known = None  # a face that stays unrecognized or appears elsewhere: really someone else
+            elif 0.0 <= now_sec - view_at <= self.FACELESS_GAP_SEC and now_sec - face_at <= keep:
                 self._last_known = (known, face_at, now_sec)
                 return [dict(person, person_id=known, id_confidence=0.5, face_visible=False)]
         return people
@@ -1332,6 +1341,13 @@ class CarePolicyNode(Node):  # pragma: no cover - requires ROS 2 Jazzy + care_in
             expr_msg.gaze = cmd.robot_gaze
             expr_msg.target_person_id = expr_target
             self.pub_expression.publish(expr_msg)
+            if self._last_expr_key is None or self._last_expr_key[0] != expr_face:
+                cam = self.adapter.aggregator.camera
+                who = f"{cam.person_id} / {cam.face_emotion} / {cam.qwen_action}" if cam.person_detected else "없음"
+                self.get_logger().info(
+                    f"표정 {expr_face} · 기분 {cmd.emotion_mood} · 사람 {who} · 표정 점수 {cam.valence:.2f} · "
+                    f"경계심 {emo.caution:.2f} · 행동 {cmd.intent.name}"
+                )
             self._last_expr_key = expr_key
 
         # 3) /emotion/action: publish when action type changes (avoid spamming Nav2 / Kanana)

@@ -797,7 +797,7 @@ class SafetyShield:
         is_stroke = stm.touch_gesture == "stroke" or esp.touch_gesture == "stroke"
 
         alarmed = self._wary(emo.caution, self.ALARMED_CAUTION)
-        friendly = cam.qwen_action in ("wave", "smile", "clap", "hug")
+        friendly = touched or cam.qwen_action in ("wave", "smile", "clap", "hug")
         wary = alarmed or (self._wary(emo.caution, self.FROWN_CAUTION) and not friendly)
         # A hidden face (turned away) or looking down (reading, a phone) means nothing by itself.
         # Together with a sad face or sad words it is a reason to worry.

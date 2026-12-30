@@ -100,11 +100,22 @@ def test_a_known_person_who_looks_away_is_not_a_stranger(adapter):
     assert adapter.aggregator.camera.person_id == "elder"
 
 
+def seen_as(adapter, now, person):
+    adapter.ingest_person_array(now, "camera", [person])
+    return adapter.aggregator.camera.person_id
+
+
+def test_a_face_missed_for_a_few_seconds_is_the_same_person(adapter):
+    missed = dict(FACELESS, x=0.0, y=0.0, z=2.1)
+    adapter.ingest_person_array(1.0, "camera", [PERSON])
+    seen = [seen_as(adapter, 1.0 + tick * 0.2, missed) for tick in range(1, 100)]
+    assert set(seen[:45]) == {"elder"} and set(seen[55:]) == {"unknown"}    # after 10 s it is someone else
+
+
 def test_someone_new_is_a_stranger(adapter):
     adapter.ingest_person_array(1.0, "camera", [PERSON])
-    adapter.ingest_person_array(1.2, "camera", [dict(FACELESS, x=0.0, y=0.0, z=1.5)])   # a face, not recognized
-    adapter.ingest_person_array(1.4, "camera", [FACELESS])
-    assert adapter.aggregator.camera.person_id == "unknown"
+    assert seen_as(adapter, 1.2, dict(FACELESS, x=1.0, y=0.0, z=1.2)) == "unknown"   # an unknown face elsewhere
+    assert seen_as(adapter, 1.4, FACELESS) == "unknown"
 
 
 def test_identity_is_not_kept_after_the_person_left(adapter):

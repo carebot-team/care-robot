@@ -120,12 +120,16 @@ def node(monkeypatch):
     )
     for pub in (node.pub_expression, node.pub_action):
         pub.publish = pub.sent.append
-    camera = SimpleNamespace(person_detected=True, frame_id="camera", position_xyz=(0.1, 0.0, 1.6), stamp=10.0)
+    camera = SimpleNamespace(
+        person_detected=True, frame_id="camera", position_xyz=(0.1, 0.0, 1.6), stamp=10.0,
+        person_id="elder", face_emotion="neutral", qwen_action="none", valence=0.0,
+    )
     emotion = SimpleNamespace(caution=0.0, env_familiarity=1.0, wm_surprise=0.0, intimacy=0.5)
     node.adapter = SimpleNamespace(
         shadow_mode=False, step=lambda now: node.cmd, aggregator=SimpleNamespace(camera=camera, emotion=emotion)
     )
     node._now_sec = lambda: node.now
+    node.get_logger = lambda: SimpleNamespace(info=lambda text: None)
     node.get_clock = lambda: SimpleNamespace(now=lambda: SimpleNamespace(to_msg=lambda: None))
     return node
 

@@ -31,4 +31,6 @@ venv_site="${ROBOT_VENV:-$HOME/pyvenv}/lib/python3.12/site-packages"
 if [[ " $* " != *" python_site_packages:="* && -d "$venv_site" ]]; then
     args+=("python_site_packages:=$venv_site")
 fi
+# 카메라 영상이 프로그램 사이에서 빠지지 않게 공유 메모리를 늘린다
+export FASTRTPS_DEFAULT_PROFILES_FILE="${FASTRTPS_DEFAULT_PROFILES_FILE:-$root/fastdds.xml}"
 exec ros2 launch care_bringup real.launch.py "${args[@]}"

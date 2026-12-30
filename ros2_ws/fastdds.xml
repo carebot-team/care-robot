@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!-- 카메라 영상 한 장(640x480 RGB)은 900KB인데 기본 공유 메모리는 512KB라 넘친 영상이 버려진다.
+     16MB로 늘리면 초당 9장에서 15장이 된다 (2026-12-30 Orin에서 측정).
+     다른 컴퓨터(라즈베리파이)와는 UDP로 그대로 통신한다. -->
+<profiles xmlns="http://www.eprosima.com/XMLSchemas/fastRTPS_Profiles">
+  <transport_descriptors>
+    <transport_descriptor>
+      <transport_id>big_shm</transport_id>
+      <type>SHM</type>
+      <segment_size>16777216</segment_size>
+    </transport_descriptor>
+    <transport_descriptor>
+      <transport_id>udp</transport_id>
+      <type>UDPv4</type>
+    </transport_descriptor>
+  </transport_descriptors>
+  <participant profile_name="mobi" is_default_profile="true">
+    <rtps>
+      <userTransports>
+        <transport_id>big_shm</transport_id>
+        <transport_id>udp</transport_id>
+      </userTransports>
+      <useBuiltinTransports>false</useBuiltinTransports>
+    </rtps>
+  </participant>
+</profiles>

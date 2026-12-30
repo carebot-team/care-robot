@@ -87,6 +87,15 @@ class PcDialogue(unittest.TestCase):
         self.assertGreater(len(told), 5)
         self.assertFalse(any("동화" in topic for topic in told))
 
+    def test_insult_and_apology_are_answered_differently(self):
+        rr._felt.clear()
+        self.assertEqual(self.reply("바보야", "힝, 저 조금 서운해요."), "힝, 저 조금 서운해요.")
+        self.assertEqual(self.reply("바보야", "힝, 저 조금 서운해요!", "그 말 들으니 마음이 콕 아파요."), "그 말 들으니 마음이 콕 아파요.")
+        self.assertGreater(self.heat[0], 0.5)
+        self.assertIn(rr.INSULT_HINT, self.asked[0][-1]["content"])
+        self.assertEqual(self.reply("미안해", "헤헤, 벌써 다 풀렸어요!"), "헤헤, 벌써 다 풀렸어요!")
+        self.assertEqual(self.reply("미안해", *["헤헤, 벌써 다 풀렸어요!"] * 3), "헤헤, 벌써 다 풀렸어요!")   # 계속 같아도 대답은 한다
+
     def test_server_error_still_answers(self):
         self.assertTrue(self.reply("외롭네", OSError("꺼짐"), OSError("꺼짐")))
         self.assertTrue(self.reply("너는 뭘 할 수 있어?", OSError("꺼짐")))

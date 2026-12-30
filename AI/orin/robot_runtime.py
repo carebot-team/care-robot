@@ -176,6 +176,9 @@ WEATHER_SAY = re.compile("맑|흐리|흐림|화창|햇볕|햇살|쌀쌀|추운|�
 WEEKDAY = "월화수목금토일"
 MENU_ASK = ("뭐 먹", "뭘 먹", "배고", "배 고", "메뉴", "다른 거 먹", "다른 음식")
 MENU_HINT = "너는 음식을 만들거나 가져다줄 수 없어. 메뉴를 하나만 골라 '○○ 어떠세요?'처럼 권하기만 해."
+# 예시 문장을 적으면 매번 그 말만 해서 뜻만 알려 준다 (12/30 가빈)
+INSULT_HINT = "너에게 나쁜 말을 한 거야. 화내거나 되갚지 말고 속상하거나 서운한 네 마음을 귀엽고 짧게 말해. 다른 이야기는 하지 마."
+SORRY_HINT = "너에게 사과한 거야. 마음이 풀린 티를 내며 다정하고 짧게 받아줘. 다른 이야기는 하지 마."
 HINTS = [
     (("뉴스",), INFO_UNKNOWN),
     (("이름", "누구야", "누구세요", "넌 누구", "너 누구"),
@@ -190,9 +193,9 @@ HINTS = [
      "앞 대화나 [앞서 하신 말], [기억]에 있는 것만 말해. 없으면 지어내지 말고 '저는 잘 모르겠어요. 오늘 뭐 하셨어요?'처럼 물어봐."),
     # 짧은 말의 뜻을 놓치고 딴소리를 해서 넣음 (12/30 "바보야" → "저녁 식사로 따뜻한 국을 드릴까요?")
     (("바보", "파보", "빠보", "멍청", "꺼져", "닥쳐", "쓸모없"),
-     "너에게 나쁜 말을 한 거야. 화내지 말고 '그렇게 말씀하시면 조금 속상해요'처럼 네 마음만 짧게 말해. 다른 이야기는 하지 마."),
+     INSULT_HINT),
     (("미안해", "미안하다", "미안합니다", "화 풀", "삐지지", "삐치지"),
-     "너에게 사과한 거야. '괜찮아요, 말씀해 주셔서 고마워요'처럼 다정하게 받아줘. 다른 이야기는 하지 마."),
+     SORRY_HINT),
     (MENU_ASK, MENU_HINT),
 ]
 SLM_SYSTEM = (
@@ -1835,6 +1838,7 @@ class RecentLines(deque):
 
 
 _suggested = RecentLines("recent_suggestions.json", 8)
+_felt = RecentLines("recent_feelings.json", 6)
 _greeted = RecentLines("recent_greetings.json", 8)   # 다른 분께 한 인사일 수 있어 Gemma에는 보내지 않고 코드에서만 비교한다
 
 
@@ -2149,7 +2153,11 @@ def pc_line(st, user_text, history, user_id, fallback):
     if any(DANGER_TALK.search(text) for text in [user_text, *(m["content"] for m in turns[-2:] if m["role"] == "user")]):
         system += SLM_EMERGENCY_GUIDANCE
 
-    notes = [f"[참고] {hint}" for hint in hints_for(user_text) if hint is not MENU_HINT and system != prompts.IDENTITY]
+    hints = hints_for(user_text)
+    feeling = INSULT_HINT in hints or SORRY_HINT in hints
+    if feeling:
+        _felt.load()
+    notes = [f"[참고] {hint}" for hint in hints if hint is not MENU_HINT and system != prompts.IDENTITY]
     memory = memory_store.summary_line(user_id=user_id) if USE_MEMORY and user_id else None
     before = said_before(user_text, history, sum(m["role"] == "assistant" for m in recent))
     dark = st and st.get("emotion") in ("sad", "angry") and not looking
@@ -2192,7 +2200,7 @@ def pc_line(st, user_text, history, user_id, fallback):
     messages = [{"role": "system", "content": system}, *turns, {"role": "user", "content": prompt}]
     said_lately = [m["content"] for m in history if m["role"] == "assistant"][-2:]
     line, spare = "", ""
-    for temperature in (SLM_TEMPERATURE if choosing else PC_TEMPERATURE, 0.7):
+    for temperature in (0.8, 0.9, 0.9) if feeling else (SLM_TEMPERATURE if choosing else PC_TEMPERATURE, 0.7):
         try:
             raw = slm_chat_fit(messages, temperature).strip()
         except Exception as error:                             # 서버 오류여도 대화는 계속
@@ -2201,7 +2209,7 @@ def pc_line(st, user_text, history, user_id, fallback):
         line = passed(raw)
         if HANJA.search(line):
             line = ""
-        if line and (choosing and suggested_before(line) or any(SequenceMatcher(None, line, old).ratio() >= SIMILAR_RATIO for old in said_lately)):
+        if line and (choosing and suggested_before(line) or feeling and _felt.has(line) or any(SequenceMatcher(None, line, old).ratio() >= SIMILAR_RATIO for old in said_lately)):
             spare, line = spare or line, ""
         if line:
             break
@@ -2210,6 +2218,8 @@ def pc_line(st, user_text, history, user_id, fallback):
     if choosing:
         line = line or f"{'에이, 그럼 ' if refusing else ''}{next_idea()} 어떠세요?"
         _suggested.remember(line)
+    if feeling and line:
+        _felt.remember(line)
     return line or fallback_for("reply", user_text, fallback)
 
 

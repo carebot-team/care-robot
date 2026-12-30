@@ -34,7 +34,7 @@ ros2 run care_hardware serial_bridge --ros-args \
 | `enable_face`, `enable_body` | `true` | 한쪽 보드만 있을 때 끈다 |
 | `baud` | 115200 | |
 | `imu_stream_hz` | 0 | `SET_IMU_STREAM` 값 (0=끔, 최대 50) |
-| `tap_max_s` | 0.4 | 이보다 짧게 닿았다 떼면 톡 |
+| `tap_max_s` | 1.2 | 이보다 짧게 닿았다 떼면 톡. `hold_s`보다 작게 하면 그 사이 길이의 터치는 무시된다 |
 | `hold_s` | 1.2 | 쓰다듬기 없이 이만큼 닿아 있으면 손 대기 |
 | `stroke_min_electrodes` | 3 | 몸통: 서로 다른 전극을 이만큼 지나가면 쓰다듬기 |
 | `stroke_min_px` | 120 | 머리: 손가락이 이만큼 움직이면 쓰다듬기 |
@@ -70,7 +70,7 @@ ros2 run care_hardware serial_loop_check      # -v: 자식 프로세스 출력�
 ```
 
 한 바퀴 시험은 `ROS_DOMAIN_ID=77`, localhost 안에서만 통신하므로 돌고 있는 로봇 노드와 섞이지 않는다.
-확인하는 것: 연결·HELLO, 표정 전달, 몸통 쓰다듬기 → happy 표정, 톡, 손 대기, 머리 쓰다듬기·톡, 들어 올림 → surprised,
+확인하는 것: 연결·HELLO, 표정 전달, 몸통 쓰다듬기 → love 표정, 톡, 손 대기, 머리 쓰다듬기·톡, 들어 올림 → surprised,
 ACK 유실 뒤 재전송, 깨진 바이트, MCU 재부팅, ESP32 케이블 뽑힘·다시 꽂힘, Nucleo 응답 멈춤, 브리지 멈춤 → ESP32 sleepy → 복구.
 
 가짜 MCU만 따로 띄워 손으로 시험할 수도 있다. 표준 입력에 `stroke`, `tap`, `hold`, `lift`, `htap`, `hstroke`, `garbage`, `reboot`, `drop-ack 1`, `mute 4` 등을 친다.

@@ -6,7 +6,8 @@ ROS에 의존하지 않는다. 기준값은 부품 도착 후 맞출 수 있게 
 - 쓰다듬기: 몸통은 서로 다른 전극을 stroke_min_electrodes개 이상 지나감, 머리는 손가락이 stroke_min_px 이상 움직임
 - 손 대기: 쓰다듬기 없이 hold_s 이상 닿아 있음
 - 톡: 쓰다듬기·손 대기로 판정되기 전에 tap_max_s 안에 뗌
-- tap_max_s보다 길고 hold_s보다 짧게 닿았다 떼면 아무것도 내지 않는다
+- 기본값은 tap_max_s = hold_s라 어떤 길이로 만져도 셋 중 하나가 나온다.
+  tap_max_s를 더 짧게 주면 그 사이 길이로 닿았다 뗀 것은 아무것도 내지 않는다
 - 뗌: 몸통 electrodes=0, 머리 event=뗌, 또는 release_timeout_s 동안 프레임이 안 옴 (뗌 프레임 유실 대비)
 """
 
@@ -23,7 +24,7 @@ class Gesture:
 
 
 class TouchClassifier:
-    def __init__(self, part, tap_max_s=0.4, hold_s=1.2, release_timeout_s=0.5,
+    def __init__(self, part, tap_max_s=1.2, hold_s=1.2, release_timeout_s=0.5,
                  stroke_min_electrodes=3, stroke_min_px=120.0):
         self.part = part
         self.tap_max_s = tap_max_s

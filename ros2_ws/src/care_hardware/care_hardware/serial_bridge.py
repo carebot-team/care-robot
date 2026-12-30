@@ -47,7 +47,7 @@ class SerialBridge(Node):
         p("enable_body", True)
         p("tick_hz", 200.0)
         p("imu_stream_hz", 0)
-        p("tap_max_s", 0.4)
+        p("tap_max_s", 1.2)
         p("hold_s", 1.2)
         p("body_release_timeout_s", 0.5)
         p("head_release_timeout_s", 0.3)

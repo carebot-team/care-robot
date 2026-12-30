@@ -87,7 +87,7 @@ care-robot/
 
 **토픽이란:** ROS 프로그램(노드)끼리 메시지를 주고받는 이름 붙은 채널이다. 단톡방과 비슷하다. 한 노드가 `/hardware/touch` 같은 토픽에 메시지를 올리면(발행), 그 토픽을 구독하는 노드가 모두 받는다. 보내는 쪽은 누가 받는지 몰라도 되고, 토픽 이름과 메시지 양식만 맞추면 된다. 이 장은 그 이름과 양식을 정한 약속표다.
 
-**예시 (쓰다듬으면 표정이 바뀜):** Nucleo가 몸통 터치를 감지해 시리얼로 보낸다 → `care_hardware`가 `/hardware/touch`에 올린다 → `care_emotion`이 받아 기분을 "happy"로 바꾸고 `/emotion/state`에, 웃는 얼굴과 팔 파닥을 `/robot/expression`에 올린다 → `care_hardware`가 받아 ESP32 화면과 서보를 움직인다.
+**예시 (쓰다듬으면 표정이 바뀜):** Nucleo가 몸통 터치를 감지해 시리얼로 보낸다 → `care_hardware`가 `/hardware/touch`에 올린다 → `care_emotion`이 받아 기분을 "happy"로 바꾸고 `/emotion/state`에, 하트 표정과 팔 파닥을 `/robot/expression`에 올린다 → `care_hardware`가 받아 ESP32 화면과 서보를 움직인다.
 
 ### 4.1 설계 원칙
 
@@ -162,7 +162,7 @@ care-robot/
 
 **시연 1 (기억한 이야기 먼저 꺼내기):** `/perception/people`에 아는 사람이 나타남 → care_emotion이 `/emotion/action`에 `greet` → care_interaction이 대화 기억에서 이야기를 골라 말함 → `/interaction/state`가 `speaking` → 사람이 대답하면 `/interaction/heard`.
 
-**시연 2 (쓰다듬기, 친밀도):** `/hardware/touch` (body, stroke) → care_emotion이 기분·친밀도를 올리고 `/emotion/state`, `/robot/expression` (happy, flap) → care_hardware가 화면과 팔을 움직임. 친밀도가 높을수록 다른 표정·몸짓을 고른다.
+**시연 2 (쓰다듬기, 친밀도):** `/hardware/touch` (body, stroke) → care_emotion이 기분·친밀도를 올리고 `/emotion/state`, `/robot/expression` (love, flap) → care_hardware가 화면과 팔을 움직임. 친밀도가 높을수록 다른 표정·몸짓을 고른다.
 
 **시연 3 (쓰러진 사람에게 다가가기):** `/perception/fall` (suspect → confirmed) → care_emotion이 `/robot/expression` (worried, gaze follow)과 `/emotion/action` (approach, target_point = 쓰러진 위치) → care_navigation이 Nav2 `NavigateToPose`로 이동 → `/navigation/result` (succeeded) → care_emotion이 `/emotion/action` (check_on) → care_interaction이 "괜찮으세요?" 하고 말함.
 
@@ -198,7 +198,7 @@ care-robot/
 
 토픽 이름과 메시지 구조는 부품과 관계없이 지금 확정한다. 아래 값만 부품을 보고 정한다.
 
-- `Touch.gesture` 구분 기준. 초안 값은 [serial_bridge.md](../ros2_ws/src/care_hardware/serial_bridge.md)에 있다 (톡 0.4초, 손 대기 1.2초 등)
+- `Touch.gesture` 구분 기준. 초안 값은 [serial_bridge.md](../ros2_ws/src/care_hardware/serial_bridge.md)에 있다 (톡 1.2초 미만, 손 대기 1.2초 이상 등)
 - `Person.position`의 좌표 축: RealSense 광학 좌표(앞 z, 오른쪽 x, 아래 y) 기준인지 실기에서 확인
 - `BodyEvent` 판단 기준 (기울기 각도, 들어 올림 가속도)
 - `Expression.gesture` 각 몸짓의 실제 서보 각도·속도. 가짜 서보용 가정값은 `care_hardware/servo_motion.py`에 있다

@@ -20,7 +20,7 @@ from care_perception.lying_check import LyingCheck, ask_gemma
 
 STAY_DOWN_S = 5.0             # 거리를 못 잰 낙상은 이만큼 누워 있을 때만 알림 (숙였다 일어나는 것과 구분)
 ROSE_S = 1.0                  # 이만큼 누운 자세가 아니면 일어난 것으로 봄
-UNMEASURED_CONFIDENCE = 0.5   # 떨어진 거리를 재지 못한 낙상 (fall_response의 ALERT_CONFIDENCE보다 낮게)
+UNMEASURED_CONFIDENCE = 0.6   # 떨어진 거리를 재지 못한 낙상 (fall_response의 ALERT_CONFIDENCE보다 낮고, 누운 이유를 모를 때의 0.5보다 높게)
 
 
 def read_image(np, message, dtype, channels=1):

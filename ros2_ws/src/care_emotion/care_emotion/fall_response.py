@@ -2,7 +2,9 @@
 
 check_reply=True(실물): "괜찮으세요?" 다음 /interaction/heard를 보고 판단한다.
   괜찮아요 → 표정·LED 되돌림 / 도와주세요·무응답 → 걱정 표정 유지 + [모의] 가족 알림 (실제 발송 없음)
-  신뢰도가 ALERT_CONFIDENCE보다 낮은 낙상(누운 이유를 모르거나 떨어진 거리를 못 잼)은 한 번만 묻고, 대답이 없어도 알리지 않는다.
+  신뢰도가 ALERT_CONFIDENCE보다 낮은 낙상(누운 이유를 모르거나 떨어진 거리를 못 잼)은 대답이 없을 때 자세를 본다.
+    아직 누워 있으면 한 번 더 묻고, 그래도 누운 채 대답이 없으면 알린다. 일어났거나 안 보이면 알리지 않는다.
+    누운 이유만 모르는 경우(ASK_ONLY_CONFIDENCE 이하)는 자는 사람일 수 있어 한 번만 묻는다.
   이때 머리를 만지면 괜찮은 것으로 보고 바로 끝낸다.
   확실한 낙상은 대답이 없으면 한 번 더 묻는다. 결과는 FALL_*로 대화 노드에 보내 안내를 말하게 한다.
 check_reply=False(Gazebo): 말하기가 끝나면 바로 되돌림 (대답은 fall_check_in의 모의 응답이 처리)
@@ -10,7 +12,9 @@ check_reply=False(Gazebo): 말하기가 끝나면 바로 되돌림 (대답은 fa
 낙상 대응 중과 도움 필요·무응답 뒤 ALERT_HOLD_S 동안 다른 노드가 표정을 바꾸면 걱정 표정을 다시 보낸다.
 """
 
+import json
 import math
+from collections import deque
 import time
 import uuid
 
@@ -18,13 +22,18 @@ import rclpy
 from rclpy.clock import Clock, ClockType
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
+from std_msgs.msg import String
 
 from care_interfaces.msg import (
     Expression, FallEvent, InteractionState, NavigationResult, Person, RobotAction, Touch, Utterance,
 )
 from care_emotion.reply_rules import classify
 
-ALERT_CONFIDENCE = 0.75  # 이보다 낮으면 안부만 묻고, 무응답이어도 가족 알림은 보내지 않음
+ALERT_CONFIDENCE = 0.75  # 이보다 낮으면 무응답일 때 아직 누워 있는지 보고 알림을 정함
+ASK_ONLY_CONFIDENCE = 0.5   # 누운 이유를 모름(자는 사람일 수 있음). 이 이하는 계속 누워 있어도 안부만 묻는다
+LYING_DEG = 60.0         # 상체가 이만큼 기울면 누운 자세 (pose_fall_runtime의 torso_angle과 같음)
+LYING_WINDOW_S = 3.0     # 최근 이 시간 동안의 자세로 판단
+LYING_MIN_SAMPLES = 5    # 자세는 1초에 5번 온다
 ALERT_HOLD_S = 120.0   # 도움 필요·무응답 뒤 걱정 표정을 지키는 시간 (touch_emotion의 fall_pause_s와 같음)
 
 
@@ -32,7 +41,7 @@ class FallResponse(Node):
     def __init__(self):
         super().__init__("fall_response")
         self.declare_parameter("check_reply", False)
-        self.declare_parameter("reply_timeout_s", 12.0)
+        self.declare_parameter("reply_timeout_s", 10.0)
         self.actions = self.create_publisher(RobotAction, "/emotion/action", 10)
         state_qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.expressions = self.create_publisher(Expression, "/robot/expression", state_qos)
@@ -49,12 +58,15 @@ class FallResponse(Node):
         self.blocked_sure = True         # 방금 끝낸 낙상이 확실한 낙상이었는지
         self.phase_deadline = None
         self.retried = False
+        self.fell = True                 # 빠르게 내려가는 것은 본 낙상인지 (누운 이유를 모르는 것과 구분)
         self.sure = True                 # 무응답이면 가족에게 알릴 낙상인지
         self.alert = None                # 지켜야 할 표정 (face, gesture, gaze, target_person_id)
         self.alert_until = 0.0
         self.create_subscription(Expression, "/robot/expression", self.on_expression, state_qos)
         self.create_subscription(Utterance, "/interaction/heard", self.on_heard, 10)
         self.create_subscription(Touch, "/hardware/touch", self.on_touch, 10)
+        self.postures = deque()          # (시각, 누운 자세인지)
+        self.create_subscription(String, "/perception/posture", self.on_posture, 1)
         self.create_timer(0.5, self.check_timeout, clock=Clock(clock_type=ClockType.STEADY_TIME))
         self.publish_expression("neutral", Expression.GAZE_HOLD)
 
@@ -96,6 +108,7 @@ class FallResponse(Node):
         self.action_id = (uuid.uuid4().int & 0xFFFFFFFF) or 1
         self.person_id = event.person_id
         self.sure = sure
+        self.fell = sure or event.confidence > ASK_ONLY_CONFIDENCE
         self.alert = self.publish_expression("worried", Expression.GAZE_FOLLOW)
 
         point = event.position
@@ -177,6 +190,22 @@ class FallResponse(Node):
         else:
             self.get_logger().info(f"[대답] 판단 못 함, 계속 기다림 · \"{utterance.text}\"")
 
+    def on_posture(self, message):
+        try:
+            angle = float(json.loads(message.data)["torso_angle_deg"])
+        except (ValueError, KeyError, TypeError):
+            return
+        now = time.monotonic()
+        self.postures.append((now, angle >= LYING_DEG))
+        while self.postures and now - self.postures[0][0] > LYING_WINDOW_S:
+            self.postures.popleft()
+
+    def still_lying(self):
+        """최근 자세가 대부분 누운 자세일 때만 True. 안 보이거나 자세를 모르면 False"""
+        now = time.monotonic()
+        recent = [lying for at, lying in self.postures if now - at <= LYING_WINDOW_S]
+        return len(recent) >= LYING_MIN_SAMPLES and sum(recent) >= 0.7 * len(recent)
+
     def on_touch(self, touch):
         """확실하지 않은 낙상은 로봇 머리를 만지면 괜찮은 것으로 본다. 거리로 확인한 낙상은 대답으로만 끝낸다."""
         if self.phase == "idle" or self.sure or touch.part != Touch.HEAD:
@@ -195,9 +224,10 @@ class FallResponse(Node):
             return
         if self.phase_deadline is None or time.monotonic() < self.phase_deadline:
             return
-        if self.phase == "awaiting_reply" and self.sure and not self.retried:
+        need_help = self.sure or (self.fell and self.still_lying())
+        if self.phase == "awaiting_reply" and need_help and not self.retried:
             self.retried = True
-            self.get_logger().info("대답 없음 · 한 번 더 묻기")
+            self.get_logger().info("대답 없음 · 한 번 더 묻기" + ("" if self.sure else " (아직 누워 있음)"))
             self.request_check_on()
             return
         if self.phase == "approaching":
@@ -205,11 +235,11 @@ class FallResponse(Node):
         if self.get_parameter("check_reply").value:
             self.publish_action(RobotAction.FALL_NO_RESPONSE)
         reason = "대상자 무응답" if self.phase == "awaiting_reply" else f"{self.phase} 시간 초과"
-        if self.sure:
-            self.get_logger().warning(f"[모의] 가족 알림 발생 · {reason}")
+        if need_help:
+            self.get_logger().warning(f"[모의] 가족 알림 발생 · {reason}" + ("" if self.sure else " · 아직 누워 있음"))
         else:
-            self.get_logger().info(f"[기록] 가족 알림 없음 · 낙상인지 확실하지 않음 · {reason}")
-        self.finish(keep_alert=self.sure)
+            self.get_logger().info(f"[기록] 가족 알림 없음 · 일어났거나 누운 자세가 보이지 않음 · {reason}")
+        self.finish(keep_alert=need_help)
 
     def finish(self, keep_alert=False):
         self.blocked_person = self.person_id

@@ -173,6 +173,7 @@ TIME_ASK = ("몇 시", "몇시", "무슨 요일", "며칠이", "몇 월", "오�
 WEATHER_SAY = re.compile("맑|흐리|흐림|화창|햇볕|햇살|쌀쌀|추운|추워|추우|더운|더워|덥|비가|비 오|눈이 오|눈 오|"
                          "바람이|선선|포근|따뜻한 날|날씨가 좋|날씨도 좋|날씨가 좀|날씨가 참")
 WEEKDAY = "월화수목금토일"
+MENU_HINT = "너는 음식을 만들거나 가져다줄 수 없어. 메뉴를 하나만 골라 '○○ 어떠세요?'처럼 권하기만 해."
 HINTS = [
     (("뉴스",), INFO_UNKNOWN),
     (("이름", "누구야", "누구세요", "넌 누구", "너 누구"),
@@ -183,6 +184,12 @@ HINTS = [
      "'무서우시겠어요'처럼 공감하고, 뭐가 무서운지 부드럽게 한 가지만 물어봐."),
     (("아까 내가", "내가 뭐라", "내가 말한", "내가 말했", "기억나", "기억해", "기억하니"),     # 11/19 v5: 없는 "따님"을 지어냄
      "앞 대화나 [기억]에 있는 것만 말해. 없으면 지어내지 말고 '제가 그건 못 들었어요. 다시 말씀해 주실래요?'처럼 말해."),
+    # 짧은 말의 뜻을 놓치고 딴소리를 해서 넣음 (12/30 "바보야" → "저녁 식사로 따뜻한 국을 드릴까요?")
+    (("바보", "멍청", "꺼져", "닥쳐", "쓸모없"),
+     "너에게 나쁜 말을 한 거야. 화내지 말고 '그렇게 말씀하시면 조금 속상해요'처럼 네 마음만 짧게 말해. 다른 이야기는 하지 마."),
+    (("미안해", "미안하다", "미안합니다", "화 풀", "삐지지", "삐치지"),
+     "너에게 사과한 거야. '괜찮아요, 말씀해 주셔서 고마워요'처럼 다정하게 받아줘. 다른 이야기는 하지 마."),
+    (("뭐 먹", "뭘 먹", "배고", "배 고"), MENU_HINT),
 ]
 SLM_SYSTEM = (
     "너는 어르신 곁에서 지내는 다정한 돌봄 로봇 '모비'야.\n"
@@ -1136,7 +1143,8 @@ def clock_hint():
 def hints_for(text):
     if not text:
         return []
-    hints = [hint for words, hint in HINTS if any(w in text for w in words)]
+    hints = [hint for words, hint in HINTS if any(w in text for w in words)
+             and not (hint is MENU_HINT and "약" in text)]     # "약 뭐 먹어?"에 음식을 권하지 않게
     if any(w in text for w in WEATHER_ASK):            # 날씨·외출·옷 이야기 → 실제 날씨 (실패하면 모른다)
         real = weather.weather_hint() if USE_WEATHER else None
         hints.append(real or INFO_UNKNOWN)
@@ -1449,6 +1457,18 @@ RISKY_FIX = re.compile(r"(연결선|전선|선을|케이블|콘센트|플러그|
 # 무섭다는 말에 "조심할게요"처럼 로봇이 할 일이 아닌 말 → 그 문장만 지움 (11/18 v4: "무섭다고 하시니 조심할게요")
 FEAR_SAY = re.compile(r"무서|겁나|겁이|두려")
 FEAR_ODD = re.compile(r"조심할게요|조심하겠|겁나실 만|무서우실 만|무섭겠어요|무서웠겠어요")
+# 몸으로 못 하는 음식 약속은 권하는 말로 바꾼다 (12/30 "소고기 무국을 끓여 드릴까요?" → "소고기 무국 어떠세요?")
+COOK_PROMISE = re.compile(r"(?:을|를)?\s*(?:끓여|만들어|차려|구워|볶아|데워|삶아|부쳐|요리해|준비해|사다)\s*(?:서\s*)?"
+                          r"(?:드릴까요|드릴게요|드리겠습니다|드려도 될까요|드릴래요)\s*[.?!]?")
+FOOD_OFFER = re.compile(r"(국|국물|찌개|탕|죽|밥|반찬|과일|간식|식사|음식|물|우유|면|국수|떡|빵)(?:을|를)?\s*"
+                        r"(?:드릴까요|드릴게요|드리겠습니다)\s*[.?!]?")
+
+
+def offer_only(line):
+    offered = FOOD_OFFER.sub(r"\1 어떠세요?", COOK_PROMISE.sub(" 어떠세요?", line or ""))
+    return offered if offered == line else re.sub(r"제가 (?=[^.?!]*어떠세요\?)", "", offered)
+
+
 THING_TALK = re.compile(r"TV|티비|텔레비전|리모컨|휴대폰|핸드폰|전화기|스마트폰|폰|약|보일러|전등|컴퓨터|라디오|"
                         r"안경|열쇠|지갑|물건|고장|안 나와|안 켜|안 돼")
 TEA_SAY = re.compile(r"차 한 ?잔|차를 (드시|마시|한)|(따뜻한|따끈한|녹|보리|생강|유자|국화|대추) ?차")
@@ -1741,6 +1761,7 @@ def slm_line(kind, st, user_text, history, fallback):
             print(f"  [정리 전] {raw!r}")   # 끊긴 문장 등 원인 확인용
         if not weather_ok:
             line = drop_weather_talk(line)  # 날씨 지어낸 문장 삭제 (다 지워지면 아래에서 다시 생성)
+        line = offer_only(line)                   # "국을 끓여 드릴까요?"처럼 못 할 일은 권하는 말로
         line = drop_unwanted(line, user_text, st["event"] if st else "")   # 못 지킬 약속·차 권하기 삭제
         line = drop_refused(line)                 # 거절한 활동을 다시 제안한 문장 삭제
         line = drop_wrong_time(line, user_text)   # 시각과 안 맞는 인사 삭제 ("오후 4시에 점심시간이네요")

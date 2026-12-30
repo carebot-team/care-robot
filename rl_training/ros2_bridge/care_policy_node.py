@@ -316,6 +316,18 @@ class CryLimit:
         return "cry" if now_sec - self._since < self.CRY_SEC else "sad"
 
 
+SOOTHING_WORDS = (
+    "미안해", "미안하다", "미안합니다", "미안하구나", "미안허", "죄송해", "죄송합니다", "용서해", "내가 잘못", "제가 잘못",
+    "화해", "화 풀", "화풀", "삐지지", "삐치지", "사랑해", "고마워", "고맙", "예뻐", "예쁘", "착하", "잘했", "최고",
+)
+
+
+def is_soothing(text: str) -> bool:
+    """An apology or kind words said to a sulking robot. Calling its name is not enough."""
+    text = text or ""
+    return any(word in text for word in SOOTHING_WORDS) and not any(no in text for no in ("안 미안", "안미안"))
+
+
 class PolicyRuntimeAdapter:
     """Framework-agnostic 10 Hz inference + Shadow Mode + RLPD transition logger."""
 
@@ -410,6 +422,7 @@ class PolicyRuntimeAdapter:
         self._prev_raw_action: np.ndarray | None = None
         self._last_chat_time_sec: float = -3600.0
         self._last_crowding_sec: float = -1000.0
+        self._hurt: dict[str, tuple[float, float]] = {}  # person_id -> (intimacy, trust) before the first insult
         self._scene_context: tuple[float, str, str] | None = None  # (stamp, person_id, action)
         self._torso: tuple[float, float] | None = None  # (stamp, torso angle in deg from the pose model)
         self._posture: tuple[float, str] | None = None  # (stamp, "standing"/"sitting"/"lying" from Gemma)
@@ -768,8 +781,28 @@ class PolicyRuntimeAdapter:
             cam.position_xyz = (float(xyz[0]), float(xyz[1]), float(xyz[2]))
             cam.stamp = now_sec  # only a new position is fresh for can_publish_approach()
 
+    def _make_up(self, pid: str) -> bool:
+        """A touch, an apology or kind words end the sulk after an insult. Time alone does not."""
+        if pid not in self._hurt:
+            return False
+        intimacy, trust = self._hurt.pop(pid)
+        entry = self.aggregator.person_memory[pid]
+        entry["intimacy"] = max(entry["intimacy"], intimacy)
+        entry["trust"] = max(entry.get("trust", 0.0), trust)
+        entry["negative_events"] = 0.0
+        emo, rest = self.aggregator.emotion, EmotionInternalState()
+        emo.intimacy = entry["intimacy"]
+        emo.gloom = min(emo.gloom, rest.gloom)
+        emo.caution = min(emo.caution, 0.10)
+        self.affective.reset(init_caution=emo.caution, init_confidence=self.affective.last_snapshot.activity_confidence)
+        self.organic_emotions.reset()
+        self.aggregator.last_organic_emotion = None
+        self.aggregator.mic.utterance_sentiment = max(0.0, self.aggregator.mic.utterance_sentiment)
+        return True
+
     def ingest_touch(self, now_sec: float, part: str, gesture: str) -> None:
         self._steady_face.release()
+        self._make_up(self.aggregator.camera.person_id)
         if part == "head":
             self.aggregator.update_esp32(Esp32FacePacket(stamp=now_sec, head_touch=True, touch_gesture=gesture))
         else:
@@ -861,6 +894,8 @@ class PolicyRuntimeAdapter:
     ) -> None:
         self._last_chat_time_sec = now_sec
         sentiment, social_kind = classify_social_feedback(text)
+        if social_kind != "verbal_abuse" and is_soothing(text) and self._make_up(self.aggregator.camera.person_id):
+            sentiment, social_kind = 1.0, "warm_talk"  # "미안해" alone would count as small talk
         self.aggregator.expire_loud_sound(now_sec)
         prev = self.aggregator.mic
         self.aggregator.update_mic(
@@ -903,6 +938,8 @@ class PolicyRuntimeAdapter:
             pid = self.aggregator.attribute_ambiguous_abuse_target(self._latest_people_ids, doa_matched_pid=None)
         sp_intimacy = 0.15 if pid == "unknown" else self.aggregator.get_person_memory(pid, face_match_conf=1.0)[0]
 
+        if social_kind == "verbal_abuse" and pid != "unknown" and pid not in self._hurt:
+            self._hurt[pid] = (sp_intimacy, float(self.aggregator.person_memory[pid].get("trust", sp_intimacy)))
         if social_kind != "none":
             intimacy, p_fam, imp = self.aggregator.record_social_interaction(pid, social_kind, intensity=1.0, dt=0.2)
             if pid == self.aggregator.camera.person_id and pid != "unknown":

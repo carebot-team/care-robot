@@ -212,3 +212,43 @@ def test_a_registered_person_leaning_in_stays_close(adapter):
 def test_a_guest_rushing_in_counts_once(adapter):
     _lean_in(adapter, "guest_1", 1.0)
     assert adapter.aggregator.person_memory["guest_1"]["negative_events"] == 1.0
+
+
+def _insult(adapter, start, times=3):
+    adapter.ingest_person_array(start, "camera", [PERSON])
+    before = adapter.aggregator.get_person_memory("elder")[0]
+    for k in range(times):
+        adapter.ingest_utterance(start + k, "바보야 꺼져")
+    assert adapter.aggregator.get_person_memory("elder")[0] < before - 0.05
+    return before
+
+
+def _wait(adapter, start, seconds):
+    for k in range(int(seconds * 5)):
+        adapter.ingest_person_array(start + k * 0.2, "camera", [PERSON])
+        adapter.step(start + k * 0.2)
+
+
+def test_time_alone_does_not_end_the_sulk(adapter):
+    before = _insult(adapter, 10.0)
+    _wait(adapter, 14.0, 60)
+    assert adapter.aggregator.get_person_memory("elder")[0] < before
+
+
+@pytest.mark.parametrize("words", ["", "미안해", "미안해 이제 그만할게", "사랑해 모비야"])
+def test_touch_or_kind_words_end_the_sulk(adapter, words):
+    before = _insult(adapter, 10.0)
+    if words:
+        adapter.ingest_utterance(14.0, words)
+    else:
+        adapter.ingest_touch(14.0, part="head", gesture="tap")
+    assert adapter.aggregator.get_person_memory("elder")[0] >= before
+    assert adapter.aggregator.person_memory["elder"]["negative_events"] == 0.0
+    assert adapter.step(14.1).esp32_expression in ("happy", "love", "excited", "wink")
+
+
+@pytest.mark.parametrize("words", ["모비야", "미안하지만 조용히 해", "안 미안해", "오늘 날씨 어때", "미안해 이 바보야"])
+def test_other_words_do_not_end_the_sulk(adapter, words):
+    before = _insult(adapter, 10.0)
+    adapter.ingest_utterance(14.0, words)
+    assert adapter.aggregator.get_person_memory("elder")[0] < before

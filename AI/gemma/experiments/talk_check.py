@@ -17,7 +17,7 @@ from compare_lora import rt, talk  # noqa: E402
 
 RESULT = Path.home() / "mobi_talk_check.txt"
 SLOW_S = 3.0
-STYLES = (("새", "short"), ("전", "rules"))
+STYLES = (("새", "pc"), ("전", "rules"))
 TALKS = {   # 한 줄이 이어지는 대화 하나
     "심심할 때": [["심심해", "싫어", "다른 거 추천해줘", "그거 말고", "좋아 그거 하자"], ["오늘 뭐 할까?", "심심해", "심심하다고", "할 일이 없네"],
               ["나랑 놀아줘", "그거 어떻게 하는 건데?"], ["귀찮아"]],
@@ -50,14 +50,14 @@ def marks(raw, line, spent, before):
         found.append("앞에서 한 말과 비슷함")
     if spent >= SLOW_S:
         found.append(f"느림 {spent:.1f}초")
-    if raw and "\n" not in raw and line not in (rt.clean_reply(raw), rt.clean_reply(raw, rt.IDEA_SENTENCES, rt.IDEA_CHARS)):
+    if raw and "\n" not in raw and line not in (rt.clean_reply(raw), rt.clean_reply(raw, 20, 1000), rt.clean_reply(raw, rt.IDEA_SENTENCES, rt.IDEA_CHARS)):
         found.append("일부가 걸러짐")
     return found
 
 
 def main():
     parser = argparse.ArgumentParser(description="모비 대화 점검")
-    parser.add_argument("--new-only", action="store_true", help="지금 쓰는 짧은 지시만 (절반 시간)")
+    parser.add_argument("--new-only", action="store_true", help="지금 쓰는 방식만 (절반 시간)")
     styles = STYLES[:1] if parser.parse_args().new_only else STYLES
     rt.USE_MEMORY = False
     rt.print = lambda *args, **kwargs: None
@@ -68,7 +68,7 @@ def main():
         rows.append(text)
         print(text, flush=True)
 
-    show(f"모비 대화 점검 · {time.strftime('%Y-%m-%d %H:%M')} · 새: 12/28 시험 때 같은 짧은 지시, 전: 긴 규칙")
+    show(f"모비 대화 점검 · {time.strftime('%Y-%m-%d %H:%M')} · 새: PC 음성 버전과 같은 대화, 전: 긴 규칙")
     for topic, talks in TALKS.items():
         show(f"\n===== {topic} =====")
         for lines in talks:

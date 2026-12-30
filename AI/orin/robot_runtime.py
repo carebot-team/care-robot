@@ -215,7 +215,7 @@ SLM_SYSTEM_SHORT = (
     "모르는 사실은 지어내지 말고, 발화가 불완전해서 뜻을 알 수 없으면 다시 말씀해 달라고 하세요. "
     "모비는 말로만 도울 수 있으니 대신 해 주겠다고 하지 마세요. [보이는 모습]은 카메라로 본 어르신의 상태입니다. [참고]가 있으면 따르세요."
 )
-PROMPT_STYLE = os.environ.get("MOBI_PROMPT_STYLE") or "short"   # "short" | "rules"(12/30까지의 긴 규칙과 다섯 개 중 뽑기)
+PROMPT_STYLE = os.environ.get("MOBI_PROMPT_STYLE") or "pc"   # "pc"(PC 음성 버전 AI/gemma/dialogue와 같은 코드) | "short"(짧은 지시) | "rules"(12/30까지의 긴 규칙)
 IDEA_SENTENCES, IDEA_CHARS = 3, 110      # 활동과 메뉴를 권할 때는 이유까지 말하게 조금 길게
 SIMILAR_RATIO = 0.8          # 최근 AI 대사와 이 이상 비슷하면 반복으로 보고 다시 생성
 EMOJI = re.compile("[\U0001F000-\U0001FAFF☀-➿️‍]")
@@ -2082,6 +2082,137 @@ def drop_unseen(line):
     return " ".join(s for s in sentences if not SEEN_SAY.search(s))
 
 
+def idea_topic(user_text):
+    """(할 거리를 찾으심, 권한 것을 거절하심, 음식 이야기 중)"""
+    global _talking_food
+    bored = wants_idea(user_text)
+    refusing = not bored and is_refusal(user_text)
+    asked_food = "약" not in user_text and any(w in user_text for w in MENU_ASK)
+    # "싫어"나 "다른 거"는 앞 주제를 잇고, "심심해"나 다른 말은 새 주제다
+    _talking_food = asked_food or (_talking_food and (refusing or bored and not BORED.search(user_text)))
+    return bored, refusing, _talking_food
+
+
+# ----- PC 음성 버전(AI/gemma, start-mobi-gemma-pc.cmd)과 같은 대화 -----
+# 지시문을 베껴 쓰지 않고 그 코드를 그대로 부른다. 로봇에만 있는 것은 [참고]로 덧붙인다: 기억, 최근에 권한 것, 어두운 표정.
+# 응급·약·날씨·시각과 못 하는 일은 slm_line이 먼저 코드로 대답한다.
+PC_TEMPERATURE = 0.0         # PC 버전과 같음
+PC_PAIRS, PC_HISTORY_CHARS = 3, 550      # gemma/dialogue/dialogue.py와 같음
+DANGER_TALK = re.compile(r"아프|아파|아픈|통증|숨|호흡|어지|쓰러|넘어|다쳤|다친|피가|피를|토할|토했|열이|가슴|의식|마비|저리|저려|떨려|못 일어|약|병원|119|응급|연기|가스|불이|타는|살려|도와|죽")
+_pc = None
+
+
+def pc_dialogue():
+    """(prompts 모듈, Guide). 파일이 없으면 None → 짧은 지시로 대신한다"""
+    global _pc
+    if _pc is None:
+        folder = str(Path(__file__).resolve().parents[1])
+        if folder not in sys.path:
+            sys.path.append(folder)
+        try:
+            from gemma.dialogue import guide, prompts
+            talk_guide = guide.Guide()
+            talk_guide.used = {i for i, (topic, _) in enumerate(guide.TOPICS) if "동화" in topic}   # 이야기는 들려주지 못함
+            _pc = (prompts, talk_guide, len(talk_guide.used))
+        except ImportError as error:
+            print(f"  [PC 대화 코드를 찾지 못함] {error}")
+            _pc = False
+    return _pc or None
+
+
+def pc_history(history):
+    """최근 문답 3쌍. 모비가 먼저 건 말은 앞에 빈 차례를 넣어 짝을 맞춘다"""
+    pairs, asked = [], None
+    for m in history:
+        if m["role"] == "user":
+            asked = m["content"].removeprefix(SAID_TAG)
+        else:
+            pairs.append((asked or "(모비가 먼저 말을 걸었습니다.)", m["content"]))
+            asked = None
+    pairs = pairs[-PC_PAIRS:]
+    while pairs and sum(len(q) + len(a) for q, a in pairs) > PC_HISTORY_CHARS:
+        pairs.pop(0)
+    return [{"role": role, "content": text} for pair in pairs for role, text in zip(("user", "assistant"), pair)]
+
+
+def pc_line(st, user_text, history, user_id, fallback):
+    prompts, guide, unused_topics = pc_dialogue()
+    note_refusal(user_text, history)
+    bored, refusing, food = idea_topic(user_text)
+    choosing = bored or refusing or food
+    looking = bool(ASK_SEE.search(user_text)) and bool(st)
+    recent = pc_history(history)
+    context = observation_ko(st, include_scene=True) if looking else ""
+    system, prompt, turns = prompts.dialogue_request(user_text, recent, context, scene=looking or None, intro_index=_reply_count["소개"])
+    if system == prompts.IDENTITY:
+        _reply_count["소개"] += 1
+    if any(DANGER_TALK.search(text) for text in [user_text, *(m["content"] for m in turns[-2:] if m["role"] == "user")]):
+        system += SLM_EMERGENCY_GUIDANCE
+
+    notes = [f"[참고] {hint}" for hint in hints_for(user_text) if hint is not MENU_HINT and system != prompts.IDENTITY]
+    memory = memory_store.summary_line(user_id=user_id) if USE_MEMORY and user_id else None
+    before = said_before(user_text, history, sum(m["role"] == "assistant" for m in recent))
+    dark = st and st.get("emotion") in ("sad", "angry") and not looking
+    notes += [line for line in (memory, before, observation_ko(st, include_scene=False) if dark else None) if line]
+    if choosing:
+        _suggested.load()
+        if _suggested:
+            notes.append(f"[참고] 이미 권한 것: {' / '.join(s[:25] for s in _suggested)}. 이것은 빼고 권하세요.")
+        if refused_now():
+            notes.append(f"[참고] 거절한 것: {', '.join(refused_now())}. 이것도 빼세요.")
+    if notes:
+        prompt = "\n".join(notes) + "\n" + prompt
+
+    def passed(text):
+        """PC 버전처럼 길이는 자르지 않고, 못 하는 약속과 지어낸 말만 지운 대답"""
+        said = clean_reply(text, 20, 1000)
+        if said and not re.search(r"[.!?。]$", said):         # 토큰 한도에서 끊긴 마지막 문장
+            said = said[:max(said.rfind(mark) for mark in ".!?") + 1] or said
+        said = drop_weather_talk(said)
+        if not looking:
+            said = drop_unseen(said)
+        return drop_refused(drop_unwanted(offer_only(said), user_text, "tea"))   # "tea": 직접 드시라고 권하는 차는 둔다
+
+    guide.previous = not prompts.needs_local_evidence(user_text) and guide.eligible(user_text, prompts.request_kind(user_text))
+    if guide.previous:
+        def infer(ask, images=(), schema=None, max_tokens=None):
+            text = slm_chat_fit([{"role": "system", "content": system}, {"role": "user", "content": ask}], PC_TEMPERATURE)
+            return {"text": text.strip(), "raw": {"choices": [{"finish_reason": "stop"}]}}
+
+        try:
+            if len(guide.used) >= 12:                          # 소개를 다 했으면 처음부터
+                guide.used = set(sorted(guide.used)[-unused_topics:])
+            line = passed(guide.generate(user_text, infer)["text"])
+            if line:
+                return line
+        except Exception as error:
+            print(f"  [sLM 오류] {error}")
+            return fallback_for("reply", user_text, fallback)
+
+    messages = [{"role": "system", "content": system}, *turns, {"role": "user", "content": prompt}]
+    said_lately = [m["content"] for m in history if m["role"] == "assistant"][-2:]
+    line, spare = "", ""
+    for temperature in (SLM_TEMPERATURE if choosing else PC_TEMPERATURE, 0.7):
+        try:
+            raw = slm_chat_fit(messages, temperature).strip()
+        except Exception as error:                             # 서버 오류여도 대화는 계속
+            print(f"  [sLM 오류] {error}")
+            break
+        line = passed(raw)
+        if HANJA.search(line):
+            line = ""
+        if line and (choosing and suggested_before(line) or any(SequenceMatcher(None, line, old).ratio() >= SIMILAR_RATIO for old in said_lately)):
+            spare, line = spare or line, ""
+        if line:
+            break
+        print(f"  [대답 버림] {raw}")
+    line = line or spare
+    if choosing:
+        line = line or f"{'에이, 그럼 ' if refusing else ''}{next_idea()} 어떠세요?"
+        _suggested.remember(line)
+    return line or fallback_for("reply", user_text, fallback)
+
+
 def slm_line(kind, st, user_text, history, fallback):
     """sLM으로 한국어 대사 만들기 (사진 없이 VLM의 판단 결과만 사용)"""
     user_id = current_user_id(st)
@@ -2092,6 +2223,7 @@ def slm_line(kind, st, user_text, history, fallback):
                 print(f"  [기억 저장:{user_id}] {saved}")
         except Exception as e:
             print(f"  [기억 저장 오류] {e}")
+    pc = PROMPT_STYLE == "pc" and pc_dialogue() is not None
     if kind == "reply":
         if USE_MEMORY and not user_id and memory_store.is_personal_question(user_text):
             return "얼굴을 확인하지 못해서 개인 기억을 불러올 수 없어요. 얼굴이 잘 보이게 잠시 봐 주세요."
@@ -2102,14 +2234,15 @@ def slm_line(kind, st, user_text, history, fallback):
                   or time_answer(user_text) or weather_answer(user_text)    # 응급·기억·약·시각·날씨는 코드가 바로 대답
                   or again_answer(user_text, history)
                   or wrong_answer(user_text, history)
-                  or ability_answer(user_text)
-                  or starter_answer(user_text)
+                  or (None if pc else ability_answer(user_text) or starter_answer(user_text))   # pc는 Guide가 대답
                   or cannot_answer(user_text)                               # 못 하는 일은 못 한다고 바로 말하기
                   or refusal_answer(user_text, history)                     # 세게·연속 거절이면 더 권하지 않기
                   or vague_answer(user_text))
         if direct:
             return direct
-    short = PROMPT_STYLE == "short"
+        if pc and not weather_topic(user_text, history):       # 날씨는 실제 값을 넣어 주는 아래 방식으로
+            return pc_line(st, user_text, history, user_id, fallback)
+    short = PROMPT_STYLE in ("pc", "short")
     messages = [{"role": "system", "content": (SLM_SYSTEM_SHORT if short else SLM_SYSTEM) + SLM_EMERGENCY_GUIDANCE}]
     # 날씨는 날씨 이야기일 때만 넣음. 항상 넣으면 이름만 물어도 "오늘 쌀쌀하네요"를 덧붙임
     talk_weather = kind == "reply" and weather_topic(user_text, history)
@@ -2142,14 +2275,7 @@ def slm_line(kind, st, user_text, history, fallback):
         lines.append(f"[어르신의 말] {user_text}")
         lines += [f"[참고] {h}" for h in hints_for(user_text)]
         note_refusal(user_text, history)
-    global _talking_food
-    bored = kind == "reply" and wants_idea(user_text)
-    refusing = kind == "reply" and not bored and is_refusal(user_text)
-    if kind == "reply":
-        asked_food = "약" not in user_text and any(w in user_text for w in MENU_ASK)
-        # "싫어"나 "다른 거"는 앞 주제를 잇고, "심심해"나 다른 말은 새 주제다
-        _talking_food = asked_food or (_talking_food and (refusing or bored and not BORED.search(user_text)))
-    food = kind == "reply" and _talking_food
+    bored, refusing, food = idea_topic(user_text) if kind == "reply" else (False, False, False)
     if food:
         if refusing or bored:
             lines.append(FOOD_HINT)

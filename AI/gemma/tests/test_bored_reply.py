@@ -132,6 +132,14 @@ class BoredReply(unittest.TestCase):
         self.assertEqual(self.reply("이거 뭐야?", "손에 들고 계신 건 컵이에요."), "손에 들고 계신 건 컵이에요.")
         self.assertTrue(rr.cannot_do("네, 어르신. 제가 가까이 갈게요."))
 
+    def test_admits_being_wrong(self):
+        history = [{"role": "user", "content": "싫어"},
+                   {"role": "assistant", "content": "손에 쥐고 계신 인형이랑 같이 이야기 나눠 보실래요?"}]
+        for said in ("나 인형 없는데?", "인형이 없다니까", "무슨 소리야", "그런 거 없어", "거짓말하지 마", "또 지어내네"):
+            self.assertIn(self.reply(said, history=history), rr.SORRY_WRONG, said)
+        for said in ("입맛이 없는데", "나 지금 시간 없는데", "아니야", "인형 좋아해"):
+            self.assertIsNone(rr.wrong_answer(said, history), said)
+
     def test_first_refusal_is_received_warmly(self):
         rr._last_refusal_t = 0.0
         self.assertEqual(self.reply("싫어", "에이, 그럼 스트레칭은 어떠세요?"), "에이, 그럼 스트레칭은 어떠세요?")

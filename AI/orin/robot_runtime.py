@@ -1528,6 +1528,21 @@ ASK_ABILITY = re.compile(r"(?:너|넌|네가|니가|모비)[^.?!]{0,6}(?:뭘|뭐
 ABILITY_REPLY = "저는 말동무를 해 드리고, 날씨와 시간도 알려 드려요. 넘어지시면 괜찮으신지 여쭤보기도 해요."
 
 
+# 모비가 틀렸다고 하시면 변명하지 않고 인정한다 (12/30 "나 인형 없는데?" → "인형은 제가 가지고 있지 않아요")
+WRONG_SAY = re.compile(r"무슨 ?(?:소리|헛소리)|헛소리|거짓말|지어내|그런 ?(?:적|거|말) ?(?:이|은|도)? ?(?:없|안)|(?:틀렸|잘못 (?:봤|알았|말했))")
+HAVE_NOT = re.compile(r"(?P<thing>[가-힣]{2,})(?:이|가|은|는|도)? ?(?:없는데|없거든|없다니까|없다고|아닌데|아니거든|아니야)")
+SORRY_WRONG = ["앗, 제가 잘못 알았네요. 죄송해요.", "그러네요, 제가 엉뚱한 말을 했어요. 죄송해요."]
+
+
+def wrong_answer(text, history):
+    last = next((m["content"] for m in reversed(history) if m["role"] == "assistant"), "")
+    if not last or not text:
+        return None
+    denied = HAVE_NOT.search(text)
+    thing = re.sub(r"(?<=[가-힣]{2})(?:이|가|은|는|도)$", "", denied["thing"]) if denied else ""
+    return in_turn(SORRY_WRONG) if WRONG_SAY.search(text) or (thing and thing in last) else None
+
+
 # 못 들었다는 말에는 방금 한 말을 다시 한다 (12/30 "응?" → "제가 인사를 해 드릴까요?"). "응", "네"처럼 물음표가 없으면 대답이다
 SAY_AGAIN = re.compile(r"\W*(?:(?:응|어|엥|네|예|뭐|뭐야|뭐지|뭐요)\?+|(?:뭐라고|뭐라구|뭐라는 거야|방금 뭐라고)(?: ?(?:했어|그랬어|하셨어|한 거야))?요?|"
                        r"다시 (?:한 ?번 ?)?(?:말해|얘기해) ?(?:줘|봐|줄래|주세요)|못 들었어요?|(?:잘 )?안 들려요?)\W*")
@@ -1928,6 +1943,7 @@ def slm_line(kind, st, user_text, history, fallback):
                   or medicine_answer(user_text, user_id=user_id)
                   or time_answer(user_text) or weather_answer(user_text)    # 응급·기억·약·시각·날씨는 코드가 바로 대답
                   or again_answer(user_text, history)
+                  or wrong_answer(user_text, history)
                   or ability_answer(user_text)
                   or cannot_answer(user_text)                               # 못 하는 일은 못 한다고 바로 말하기
                   or refusal_answer(user_text, history)                     # 세게·연속 거절이면 더 권하지 않기

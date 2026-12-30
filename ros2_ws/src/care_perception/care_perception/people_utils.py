@@ -491,12 +491,18 @@ class FaceVote:
     MIN_SAMPLES = 6       # 얼굴 분석 초당 5번 기준 약 1.2초
     MIN_SCORE = 0.5
     CONTEMPT_SCORE = 0.6  # 입꼬리만 올라가도 경멸로 볼 때가 있어 더 높게
+    ANGER_BACKING = 0.35  # Gemma도 화남이라고 할 때만 쓰는 낮은 기준. 찡그린 얼굴은 화남과 혐오로 나뉘어 나와 더해서 본다
 
     def __init__(self):
         self.samples = deque()
+        self.mean = {}    # 최근 평균 점수. 아직 모자라면 비어 있음
+
+    def backs_anger(self):
+        return self.mean.get("화남", 0.0) + self.mean.get("혐오", 0.0) >= self.ANGER_BACKING
 
     def update(self, now, scores):
         """scores: {"화남": 0~1, ...}, 얼굴이 없으면 None. 뚜렷한 표정의 이름 또는 "" """
+        self.mean = {}
         if not scores:
             self.samples.clear()
             return ""
@@ -505,7 +511,7 @@ class FaceVote:
             self.samples.popleft()
         if len(self.samples) < self.MIN_SAMPLES:
             return ""
-        mean = {label: fmean(s.get(label, 0.0) for _, s in self.samples) for label in scores}
+        self.mean = mean = {label: fmean(s.get(label, 0.0) for _, s in self.samples) for label in scores}
         label = max(mean, key=mean.get)
         return label if mean[label] >= (self.CONTEMPT_SCORE if label == "경멸" else self.MIN_SCORE) else ""
 
@@ -513,16 +519,25 @@ class FaceVote:
 FACE_LABEL = {"sad": "슬픔", "angry": "화남"}
 
 
-def final_emotion_action(stable, face_state, face_label=""):
+def quick_anger(stable, judgments, face_label):
+    """표정 모델이 화남이 뚜렷하다고 보면 Gemma의 다수결을 기다리지 않고 가장 최근 판단 한 번으로 화남을 인정한다."""
+    if (stable is not None and stable["present"] and judgments
+            and judgments[-1]["emotion"] == "angry" and face_label == "화남"):
+        return dict(stable, emotion="angry")
+    return stable
+
+
+def final_emotion_action(stable, face_state, face_label="", anger_backed=False):
     """Person.face_emotion, Person.action에 넣을 값.
 
     Gemma가 판단하지 못했거나(stable None·사람 없음 판단) → unknown / other
     Gemma의 슬픔·화남을 표정 모델이 뒷받침하지 않으면 → unknown
     표정 모델도 같은 표정이 뚜렷하다고 보면(face_label) 20초를 기다리지 않고 바로 인정한다.
+    화남은 표정 모델이 약하게만 뒷받침해도(anger_backed) 인정한다.
     """
     if stable is None or not stable["present"]:
         return "unknown", "other"
-    agreed = FACE_LABEL.get(stable["emotion"]) == face_label != ""
+    agreed = FACE_LABEL.get(stable["emotion"]) == face_label != "" or (stable["emotion"] == "angry" and anger_backed)
     doubtful = not agreed and vlm_dark_doubtful(stable["emotion"], face_state)
     emotion = "unknown" if doubtful else stable["emotion"]
     return emotion, stable["action"]

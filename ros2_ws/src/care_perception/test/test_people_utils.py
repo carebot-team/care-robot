@@ -6,7 +6,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from care_perception.people_utils import (
     ASKS, SCENE_KEEP, CoverEnd, FaceVote, JudgeRequest, OutfitMemory, ask_prompt, check_cover, confirm_cover, final_emotion_action, gemma_context,
     is_settled,
-    judgments_for, parse_judge, person_without_face, scene_event, stable_state,
+    judgments_for, parse_judge, person_without_face, quick_anger, scene_event, stable_state,
 )
 
 MAX_AGE = 20.0
@@ -357,6 +357,30 @@ def test_dark_emotion_needs_the_face_model_to_agree():
     assert final_emotion_action(angry, "평소", "슬픔")[0] == "unknown"
     assert final_emotion_action(angry, "평소", "화남")[0] == "angry"
     assert final_emotion_action(angry, "가라앉음")[0] == "angry"
+    assert final_emotion_action(angry, "평소", "", anger_backed=True)[0] == "angry"
+    sad, neutral = dict(angry, emotion="sad"), dict(angry, emotion="neutral")
+    assert final_emotion_action(sad, "평소", "", anger_backed=True)[0] == "unknown"
+    assert final_emotion_action(neutral, "평소", "", anger_backed=True)[0] == "neutral"   # 표정 모델 혼자서는 안 됨
+
+
+def test_clear_anger_needs_only_the_latest_gemma_judgment():
+    recent = [judgment("a", "none"), judgment("a", "none"), judgment("a", "none", "angry")]
+    stable = {"present": True, "emotion": "neutral", "action": "none"}
+    assert quick_anger(stable, recent, "화남")["emotion"] == "angry"
+    assert quick_anger(stable, recent, "") == stable
+    assert quick_anger(stable, recent[:2], "화남") == stable
+    assert quick_anger(None, recent, "화남") is None
+
+
+def test_weak_anger_is_enough_to_back_gemma():
+    vote = FaceVote()
+    scowl = {"화남": 0.25, "혐오": 0.15, "평온": 0.6}
+    assert "화남" not in {vote.update(i * 0.2, scowl) for i in range(10)} and vote.backs_anger()
+    vote.update(2.0, None)
+    assert not vote.backs_anger()
+    for i in range(10):
+        vote.update(3 + i * 0.2, {"화남": 0.1, "혐오": 0.05, "평온": 0.85})
+    assert not vote.backs_anger()
 
 
 def test_face_vote_needs_a_clear_expression_for_a_while():

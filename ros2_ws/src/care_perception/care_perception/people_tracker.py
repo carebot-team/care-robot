@@ -38,7 +38,7 @@ from care_perception.people_utils import (
     CoverEnd, FaceBaseline, FaceDisplay, IdentityVote, ask_prompt, check_registration,
     check_cover, clip_valence, confirm_cover, deproject, face_center_depth, face_is_in_frame, final_emotion_action,
     JudgeRequest, OutfitMemory, gemma_context, id_confidence, is_settled, judgments_for, parse_judge,
-    person_without_face, scene_event, stable_state,
+    person_without_face, quick_anger, scene_event, stable_state,
 )
 from care_perception.realsense_fall import read_image
 
@@ -123,6 +123,7 @@ class PeopleTracker(Node):
         self.baseline = FaceBaseline()
         self.display = FaceDisplay()
         self.face_vote, self.face_label = FaceVote(), ""
+        self.next_mismatch_log = 0.0
         self.next_vlm_at = 0.0
         self.last_vlm_error = float("-inf")
         self.vlm_times = []            # 장면 판단 한 번에 걸린 시간(초), 10번마다 로그로 남김
@@ -480,8 +481,16 @@ class PeopleTracker(Node):
         target = people[0]["person_id"] if people else Person.UNKNOWN_ID
         max_age = float(self.get_parameter("vlm_max_age_s").value)
         judgments = self.recent_judgments(target, now)
-        stable = self.current_stable(judgments)
-        emotion, action = final_emotion_action(stable, self.baseline.state, self.face_label)
+        stable = quick_anger(self.current_stable(judgments), judgments, self.face_label)
+        anger_backed = self.face_vote.backs_anger()
+        emotion, action = final_emotion_action(stable, self.baseline.state, self.face_label, anger_backed)
+        seen = stable["emotion"] if stable is not None and stable["present"] else "판단 못 함"
+        blocked = seen in ("sad", "angry") and emotion != seen
+        if (blocked or (anger_backed and seen != "angry")) and now >= self.next_mismatch_log:
+            self.next_mismatch_log = now + 2.0
+            top = sorted(self.face_vote.mean.items(), key=lambda item: -item[1])[:4]
+            scores = " ".join(f"{label} {score:.2f}" for label, score in top) or "얼굴 안 보임"
+            self.get_logger().info(f"표정 엇갈림 · Gemma {seen} · 표정 모델 {scores}")
         if people or (stable is not None and stable["present"]):
             self.present_at = now
         if (not people and self.get_parameter("use_vlm").value

@@ -28,6 +28,29 @@ idf.py build
 idf.py -p COM번호 flash
 ```
 
+#### Orin에 꽂힌 채로 올리기
+
+보드를 빼지 않고, PC에서 빌드한 펌웨어를 Orin에서 올린다. 리눅스, WSL, Windows의 Git Bash에서 실행한다.
+
+```bash
+idf.py build
+tools/flash_on_orin.sh 사용자@Orin주소
+```
+
+- 시리얼 브리지가 켜져 있으면 포트를 쓰는 중이라 올리지 않고 멈춘다. 브리지를 끄고 다시 한다.
+- 올리는 동안 화면이 꺼지고, 끝나면 보드가 저절로 다시 켜진다.
+
+처음 한 번 Orin에서 준비한다.
+
+```bash
+python3 -m venv ~/esptool-venv
+~/esptool-venv/bin/pip install esptool==4.12.0   # ESP-IDF v5.5에 든 것과 같은 버전
+```
+
+포트 이름 `/dev/mobi_face`도 있어야 한다 ([Orin 포트 설정](../../ros2_ws/src/care_hardware/serial_bridge.md#orin-포트-설정-처음-한-번)).
+
+#### 포트와 확인용 설정
+
 UART 포트로는 Orin과 주고받는 프레임만 나간다. **로그는 `USB`라고 적힌 다른 USB-C 포트**로 나가므로, 보려면 그 포트도 꽂고 그쪽 COM 번호로 `idf.py -p COM번호 monitor`를 쓴다.
 
 Orin이 없으면 2초 뒤 졸린 표정이 된다 (하트비트 끊김). `idf.py menuconfig` → `Mobi face`에서 확인용 기능을 켤 수 있다.

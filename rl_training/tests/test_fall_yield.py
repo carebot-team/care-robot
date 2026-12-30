@@ -1,6 +1,7 @@
 """Policy node behaviour while fall_response.py handles a fall, and what stays in the state afterwards."""
 
 import math
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -214,6 +215,16 @@ def test_a_guest_rushing_in_counts_once(adapter):
     assert adapter.aggregator.person_memory["guest_1"]["negative_events"] == 1.0
 
 
+def _face(adapter, now):
+    """The face now. The exported test model has random weights, so its action is replaced by a calm one."""
+    decode = node_module.decode_raw_action
+    calm = lambda *args, **kwargs: replace(
+        decode(*args, **kwargs), intent=HighLevelIntent.KEEP_DISTANCE_OBSERVE, expressiveness_gain=0.5)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(node_module, "decode_raw_action", calm)
+        return adapter.step(now).esp32_expression
+
+
 def _insult(adapter, start, times=3):
     adapter.ingest_person_array(start, "camera", [PERSON])
     before = adapter.aggregator.get_person_memory("elder")[0]
@@ -244,7 +255,7 @@ def test_touch_or_kind_words_end_the_sulk(adapter, words):
         adapter.ingest_touch(14.0, part="head", gesture="tap")
     assert adapter.aggregator.get_person_memory("elder")[0] >= before
     assert adapter.aggregator.person_memory["elder"]["negative_events"] == 0.0
-    assert adapter.step(14.1).esp32_expression in ("happy", "love", "excited", "wink")
+    assert _face(adapter, 14.1) in ("happy", "love", "excited", "wink")
 
 
 @pytest.mark.parametrize("words", ["모비야", "미안하지만 조용히 해", "안 미안해", "오늘 날씨 어때", "미안해 이 바보야"])
@@ -252,3 +263,16 @@ def test_other_words_do_not_end_the_sulk(adapter, words):
     before = _insult(adapter, 10.0)
     adapter.ingest_utterance(14.0, words)
     assert adapter.aggregator.get_person_memory("elder")[0] < before
+
+
+def test_a_tap_smiles_and_a_stroke_gives_hearts(adapter):
+    _wait(adapter, 1.0, 2)
+    def face(at, gesture):
+        adapter.ingest_touch(at, part="head", gesture=gesture)
+        return _face(adapter, at + 0.1)
+    assert face(3.0, "tap") == "happy"
+    _wait(adapter, 3.2, 12)
+    assert face(16.0, "stroke") == "love"
+    assert face(17.0, "tap") == "love"       # a tap in the middle of stroking
+    _wait(adapter, 17.2, 12)
+    assert face(30.0, "tap") == "happy"

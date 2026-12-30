@@ -794,7 +794,8 @@ class SafetyShield:
         exp_gain = float(np.clip(action.expressiveness_gain, 0.0, 1.0))
 
         touched = stm.body_touch or esp.head_touch
-        is_stroke = stm.touch_gesture == "stroke" or esp.touch_gesture == "stroke"
+        # Stroking or holding earns hearts, a tap only a smile
+        petted = touched and any(g in ("stroke", "hold") for g in (stm.touch_gesture, esp.touch_gesture))
 
         alarmed = self._wary(emo.caution, self.ALARMED_CAUTION)
         friendly = touched or cam.qwen_action in ("wave", "smile", "clap", "hug")
@@ -841,13 +842,15 @@ class SafetyShield:
             face = "sad" if intensity >= 0.65 else "confused"
             gesture = "droop"
         elif mood == "excited":
-            if (touched or is_stroke) and emo.intimacy >= 0.55:
+            if petted and emo.intimacy >= 0.55:
                 face, gesture = "love", "flap"
             else:
                 face, gesture = "excited", ("wave" if cam.qwen_action == "wave" else "flap")
         elif mood == "happy":
-            if (touched or is_stroke) and emo.intimacy >= 0.55:
+            if petted and emo.intimacy >= 0.55:
                 face, gesture = "love", "flap"
+            elif touched and emo.intimacy >= 0.55:
+                face, gesture = "happy", "nod"
             elif touched and exp_gain >= 0.5:
                 face, gesture = "wink", "wave"
             elif action.intent == HighLevelIntent.INITIATE_GREETING:

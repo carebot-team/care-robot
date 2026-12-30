@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -77,6 +78,22 @@ class BoredReply(unittest.TestCase):
         self.assertNotIn(rr.FOOD_HINT, self.asked[0])
         self.reply("싫어", "그림 그려 보실래요?")
         self.assertIn(rr.REFUSE_HINT, self.asked[0])
+
+    def test_suggestions_survive_a_restart(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(rr.memory_store, "DB_FILE", str(Path(folder, "memory.db"))), \
+                patch.object(rr, "USE_MEMORY", True), patch.object(rr, "_suggested_loaded", True):
+            self.reply("저녁 뭐 먹을까?", "비빔밥 어떠세요?")
+            rr._suggested.clear()                             # 껐다 켬
+            rr._suggested_loaded = False
+            many = "된장찌개 어떠세요?\n비빔밥 어떠세요?\n잔치국수 어떠세요?"
+            self.assertEqual(self.reply("저녁 뭐 먹을까?", many), "잔치국수 어떠세요?")
+            self.assertIn("비빔밥", self.asked[0])
+            for broken in ("{", "3", '[1, "가"]'):
+                rr.suggestions_file().write_text(broken, encoding="utf-8")
+                rr._suggested.clear()
+                rr._suggested_loaded = False
+                rr.load_suggestions()
+                self.assertLessEqual(len(rr._suggested), 1)
 
     def test_one_of_several_ideas_is_picked(self):
         many = "1. 따뜻한 된장찌개 어떠세요?\n2. 비빔밥 어떠세요?\n2. 옛날이야기 하나 들려드릴까요?\n- 잔치국수 어떠세요?\n4. 제가 불고기를 구워 드릴까요?"

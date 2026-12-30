@@ -1777,6 +1777,34 @@ IDEA_TEMPERATURE = 0.8
 # 하나만 고르라고 하면 늘 제일 뻔한 것(된장찌개, 차)이 나온다. 여러 개를 말하게 하고 거르기를 통과한 것 중에서 뽑는다
 MANY_HINT = "[참고] 이번 대답만 서로 다른 다섯 가지를 한 줄에 하나씩, 줄마다 짧은 한 문장으로 써."
 _suggested = deque(maxlen=8)
+_suggested_loaded = False
+
+
+def suggestions_file():
+    return Path(memory_store.DB_FILE).with_name("recent_suggestions.json")
+
+
+def load_suggestions():
+    """껐다 켜도 방금 권한 것을 또 권하지 않게 처음 한 번 읽는다 (12/30 켤 때마다 된장찌개부터 권함)"""
+    global _suggested_loaded
+    if _suggested_loaded or not USE_MEMORY:
+        return
+    _suggested_loaded = True
+    try:
+        saved = json.loads(suggestions_file().read_text(encoding="utf-8"))
+        _suggested.extendleft(reversed([line for line in saved if isinstance(line, str)]))
+    except (OSError, ValueError, TypeError):
+        pass
+
+
+def remember_suggestion(line):
+    _suggested.append(line)
+    if USE_MEMORY:
+        try:
+            suggestions_file().write_text(json.dumps(list(_suggested), ensure_ascii=False), encoding="utf-8")
+        except OSError as error:
+            print(f"  [권한 말 저장 오류] {error}")
+
 
 
 def pick_idea(raw, passed):
@@ -2026,6 +2054,8 @@ def slm_line(kind, st, user_text, history, fallback):
     elif refusing:
         lines.append(REFUSE_HINT)
     choosing = bored or refusing or food
+    if choosing:
+        load_suggestions()
     if choosing and other_than():
         lines.append(other_than())
     if choosing:
@@ -2082,7 +2112,7 @@ def slm_line(kind, st, user_text, history, fallback):
         if not line or HANJA.search(line):
             idea = next((f for f in FOODS if not any(f in s for s in _suggested)), FOODS[0]) if food else next_idea()
             line = f"{'에이, 그럼 ' if refusing else ''}{idea} 어떠세요?"
-        _suggested.append(line)
+        remember_suggestion(line)
     if not line or HANJA.search(line):
         return fallback_for(kind, user_text, fallback)
     return line

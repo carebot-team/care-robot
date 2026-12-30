@@ -284,13 +284,24 @@ class Conversation(Node):
         return self.people.snapshot()
 
     def wait_to_know(self):
-        """인사할 사람이 누구인지 알아볼 때까지 잠깐 기다린 관찰 상태. 급한 요청이 오거나 사람이 가면 바로 끝낸다"""
-        until = time.monotonic() + GREET_KNOW_S
+        """(관찰 상태, 인사해도 되는지). 누구든 얼굴이 보여야 인사한다.
+
+        아는 분이면 알아본 즉시, 모르는 분이면 얼굴이 잘 보이는 채로 GREET_KNOW_S가 지나야 인사한다.
+
+        뒤돌았거나 고개를 숙인 아는 분께 "처음 뵙겠습니다"라고 하지 않게, 얼굴이 안 보이면 인사하지 않는다.
+        """
+        until, seen, looks = time.monotonic() + GREET_KNOW_S, 0, 0
         while True:
             st = self.observation()
-            if (st is None or not st["present"] or self.rt.current_user_id(st) or time.monotonic() >= until
+            visible = bool(st and st["present"] and st["face"]["visible"])
+            looks, seen = looks + 1, seen + visible
+            if (st is None or not st["present"] or (visible and self.rt.current_user_id(st))
+                    or time.monotonic() >= until
                     or not self.actions.empty() or self.stop_event.is_set()):
-                return st
+                long_enough = time.monotonic() >= until and seen >= 0.7 * looks
+                return st, visible and (bool(self.rt.current_user_id(st)) or long_enough)
+            if looks == 1 and not visible:
+                return st, False              # 기다리는 동안 말을 놓치지 않게, 얼굴이 보일 때만 기다린다
             time.sleep(0.1)
 
     def with_robot_emotion(self, st, person_id):
@@ -439,7 +450,10 @@ class Conversation(Node):
                     self.get_logger().info("인사 요청 건너뜀 · 낙상 대응 중이거나 방금 말했거나 늦은 요청")
                     action = None
                 if action is not None:
-                    st = self.wait_to_know() if action.type == RobotAction.GREET else self.observation()
+                    st, greet = self.wait_to_know() if action.type == RobotAction.GREET else (self.observation(), True)
+                    if not greet:
+                        self.get_logger().info("인사 요청 건너뜀 · 얼굴이 보이지 않음")
+                        continue
                     if action.type == RobotAction.GREET and came_back_soon(st, last_greeted):
                         self.get_logger().info("인사 요청 건너뜀 · 1시간 안에 인사한 분")
                         continue
@@ -478,13 +492,17 @@ class Conversation(Node):
                     elif rt.face_mood(st_now) and rt.face_mood(st_now)[0] == "down":
                         pending, last_trend_opener = ("trend_down", st_now), now
                 if pending and pending[0] == "appear" and opener_ok("appear"):
-                    st_now = self.wait_to_know()
+                    st_now, greet = self.wait_to_know()
                     if st_now is None or not st_now["present"]:
                         pending = None         # 그사이 지나간 사람
                     elif not self.actions.empty():
                         with self.people.lock:
                             self.people.pending = self.people.pending or pending   # 급한 요청부터 하고 인사한다
                         continue
+                    elif not greet:
+                        with self.people.lock:
+                            self.people.pending = self.people.pending or pending   # 얼굴이 보이면 그때 인사한다
+                        pending = None
                     elif came_back_soon(st_now, last_seen):
                         self.get_logger().info("인사하지 않음 · 잠깐 자리를 비웠던 분")
                         pending = None

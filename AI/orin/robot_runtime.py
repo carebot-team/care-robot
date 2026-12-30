@@ -1498,7 +1498,8 @@ def beyond_words(end):
 
 
 PROMISE_CANNOT = beyond_words(WILL)
-PROMISE_STORY = re.compile(r"(?:이야기|얘기)(?:를|을)?(?: ?하나)? ?해" + WILL)   # "무슨 일인지 얘기해 줘"는 부탁이 아니라 따로 둔다
+PROMISE_STORY = re.compile(r"(?:이야기|얘기)(?:를|을)?(?: ?하나)? ?해" + WILL + "|"
+                           r"(?:옛날 ?|옛 ?|재미있는 |재밌는 )(?:이야기|얘기)(?:를|을)?(?: ?하나)? ?들어 ?(?:보|볼)")   # "무슨 일인지 얘기해 줘"는 부탁이 아니라 따로 둔다
 
 # 못 하는 일을 시키면 Gemma에게 묻지 않고 못 한다고 바로 말한다 (12/30 가빈: 돌려 말하지 말고 할 수 없다고 하기)
 ASK = r" ?(?:좀 ?)?(?:줘(?!서|도|야)|줄래|주세요|주실래|주겠|줄 ?수 ?있|주라|주렴|다오)"
@@ -1562,7 +1563,8 @@ AIR_SAY = re.compile(r"환기|창문|커튼")                              #   �
 def drop_unwanted(line, user_text, scene=""):
     """못 지킬 약속·차 권하기·잠 얘기에 환기 제안 문장 지우기 (어르신이 먼저 차 얘기를 했거나 컵이 보이면 차 문장은 그대로)"""
     thing = bool(THING_TALK.search(user_text or ""))
-    tea_ok = "차" in (user_text or "") or bool(re.search(r"cup|mug|tea", scene or "", re.I))
+    # 심심할 때 직접 드시라고 권하는 차는 괜찮다. "차 한 잔 드릴까요?"는 못 하는 일이라 그대로 지운다
+    tea_ok = "차" in (user_text or "") or wants_idea(user_text) and not re.search(r"드릴|타 ?올", line) or bool(re.search(r"cup|mug|tea", scene or "", re.I))
     sentences = [s.strip() for s in re.findall(r"[^.!?]+[.!?]?", line) if s.strip()]
     kept = [s for s in sentences
             if not cannot_do(s)
@@ -1658,10 +1660,22 @@ def is_refusal(user_text):
     return bool(short or REFUSE_STRONG.search(user_text) or REFUSE_FIRM.search(user_text))
 
 
+# "다른 거 추천해줘"는 그만하라는 말이 아니라 다른 것을 권해 달라는 말이다 (12/30 "더 권하지 않을게요"라고 함)
+WANT_OTHER = re.compile(r"다른 ?(?:거|것|걸|건|놀이)|(?:그런|그|이런|이) ?(?:거|것) ?말고|추천(?:해| ?좀)|권해 ?(?:줘|봐|주)")
+
+
+def wants_idea(user_text):
+    """심심하다거나 할 일을 권해 달라는 말인지. 음식 이야기와 분명한 거절("싫다고", "그만하라")은 아니다"""
+    text = user_text or ""
+    if REFUSE_FIRM.search(text) or re.search(r"먹|메뉴|음식|반찬|아침|점심|저녁|간식|옷|약", text):
+        return False
+    return bool(BORED.search(text) or WANT_OTHER.search(text))
+
+
 def refusal_answer(user_text, history):
     """세게 거절하거나 3분 안에 두 번째 거절이면 대화 모델 없이 "더 권하지 않을게요" (대화 모델이 또 제안하지 않게)"""
     global _last_refusal_t
-    if not is_refusal(user_text):
+    if not is_refusal(user_text) or wants_idea(user_text):
         return None
     now = time.time()
     again = now - _last_refusal_t < REFUSE_STREAK_SEC
@@ -1682,9 +1696,10 @@ def vague_answer(user_text):
 
 
 # 심심하다거나 뭘 할지 물으면 Gemma가 자유롭게 권하고, 대답이 다 걸러졌을 때만 IDEAS를 돌아가며 쓴다 (12/30 "심심해" → "조용히 계시네요", "오늘 뭐 할까?" → "잘 모르겠어요")
-BORED = re.compile(r"심심|지루|무료해|(?:뭐|뭘|무얼|무엇을) ?(?:할까|하지(?! ?마)|하면 좋|하고 놀)|할 ?(?:일|게|거)(?:이|가|도)? ?없|놀아 ?줘|놀자")
+BORED = re.compile(r"[심힘]심(?:해|하|한|허)|지루|무료해|(?:뭐|뭘|무얼|무엇을) ?(?:할까|하지(?! ?마)|하면 좋|하고 놀)|할 ?(?:일|게|거)(?:이|가|도)? ?없|놀아 ?줘|놀자")
 BORED_HINT = ("[참고] 심심하시거나 할 일을 찾으시는 거야. 어르신이 직접 하실 수 있는 것이나 너와 말로 할 수 있는 것을 "
-              "자유롭게 하나 골라 '~ 어떠세요?'처럼 권해. 앞에서 권한 것과 다른 것으로 해.")
+              "자유롭게 하나 골라 '~ 어떠세요?'처럼 권해. 앞에서 권한 것과 다른 것으로 해. 뭘 하고 싶은지 되묻지 마. "
+              "이야기나 노래를 들려주겠다는 말은 빼.")
 IDEAS = ["어릴 적 이야기를 저한테 들려주시는 건", "어깨를 천천히 돌리면서 스트레칭해 보시는 건", "좋아하시는 노래를 한 곡 불러 보시는 건",
          "가족분께 안부 전화를 해 보시는 건", "창밖을 보면서 잠깐 쉬시는 건", "좋아하시는 음식 이야기를 같이 나누는 건",
          "종이에 그림을 그려 보시는 건"]
@@ -1853,7 +1868,7 @@ def slm_line(kind, st, user_text, history, fallback):
         lines.append(f"[어르신의 말] {user_text}")
         lines += [f"[참고] {h}" for h in hints_for(user_text)]
         note_refusal(user_text, history)
-    bored = kind == "reply" and bool(BORED.search(user_text or ""))
+    bored = kind == "reply" and wants_idea(user_text)
     if bored:
         lines.append(BORED_HINT)
     if refused_now():

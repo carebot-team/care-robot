@@ -42,6 +42,24 @@ class BoredReply(unittest.TestCase):
         self.assertFalse(any(idea in self.asked[0] for idea in rr.IDEAS))   # 정해 둔 것만 권하지 않게 목록은 주지 않는다
         self.assertEqual(self.reply("심심해", "화분에 물을 주시는 건 어떠세요?"), "화분에 물을 주시는 건 어떠세요?")
 
+    def test_another_idea_is_not_a_refusal(self):
+        history = [{"role": "assistant", "content": "스트레칭은 어떠세요?"}]
+        rr._last_refusal_t = rr.time.time()                   # 방금 거절한 뒤
+        for said in ("아니 싫어 다른거 추천해달라니까", "싫어. 싫어. 다른 거.", "다른 거 추천해줘", "그거 말고 다른 거 없어?", "로비야, 힘심해.", "힘심해 힘심해"):
+            self.assertIsNone(rr.refusal_answer(said, history), said)
+            self.assertTrue(rr.wants_idea(said), said)
+        for said in ("싫어", "싫다고", "그만하라니까", "싫다니까 다른 거 말고"):
+            self.assertEqual(rr.refusal_answer(said, history), rr.STOP_SUGGEST, said)
+        for said in ("다른 거 먹을래", "저녁 메뉴 추천해줘", "안녕"):
+            self.assertFalse(rr.wants_idea(said), said)
+
+    def test_what_gemma_said_when_bored(self):                # 2026-12-30 실제로 만든 대답
+        for said, kept in (("따뜻한 차 한 잔 마시면서 옛날이야기 들어 보시는 건 어떠세요?", False),
+                           ("간단한 옛날이야기 하나 들려드릴까요?", False), ("따뜻한 차 한잔 드릴까요?", False),
+                           ("따뜻한 차 한 잔 드시면서 창밖을 보시는 건 어떠세요?", True)):
+            self.assertEqual(bool(rr.drop_unwanted(said, "심심해")), kept, said)
+        self.assertFalse(rr.cannot_do("좋아하는 노래를 들어 보시는 건 어떠세요?"))
+
     def test_every_idea_passes_the_filters(self):
         for idea in rr.IDEAS:
             line = f"{idea} 어떠세요?"

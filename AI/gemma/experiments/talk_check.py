@@ -13,7 +13,7 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from compare_lora import rt, talk  # noqa: E402
+from compare_lora import ask, rt, talk  # noqa: E402
 
 RESULT = Path.home() / "mobi_talk_check.txt"
 SLOW_S = 3.0
@@ -61,6 +61,10 @@ def main():
     parser = argparse.ArgumentParser(description="모비 대화 점검")
     parser.add_argument("--compare", action="store_true", help="공감 참고를 뺀 대답도 나란히 (두 배 시간)")
     styles = STYLES if parser.parse_args().compare else STYLES[:1]
+    try:                                 # 연결이 없으면 예비 문장만 나와 점검이 되지 않는다
+        ask([{"role": "user", "content": "안녕"}], 0.0, 1.0)
+    except OSError as error:
+        raise SystemExit(f"Gemma에 연결할 수 없습니다: {error}\nPC의 mobi.cmd 창이 켜져 있고 Orin과 연결됐는지 확인하세요.")
     rt.USE_MEMORY = False
     rt.print = lambda *args, **kwargs: None
     rows = []

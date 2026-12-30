@@ -257,8 +257,8 @@ class UsualValence:
         self._usual: dict[str, tuple[float, int]] = {}
 
     def update(self, person_id: str, valence: float, neutral: bool) -> float:
-        if not math.isfinite(valence):
-            return 0.0
+        if not math.isfinite(valence) or valence == 0.0:
+            return 0.0  # Person.msg: exactly 0 means "not measured" (the face is not visible)
         mean, count = self._usual.get(person_id, (0.0, 0))
         if neutral:
             count += 1
@@ -301,6 +301,9 @@ class PolicyRuntimeAdapter:
     # /perception/scene_context repeats wave/sleepy/head_down at 5 Hz while the latest Gemma answer still says so.
     # Keep it a little longer, so one different answer (about 3-6 s each) does not drop it.
     SCENE_ACTION_HOLD_SEC = 5.0
+    # Someone recognized who looks away arrives as "unknown" without a face. Keep who it was while nobody left the view.
+    FACELESS_KEEP_SEC = 120.0
+    FACELESS_GAP_SEC = 2.0
     REACTION_HOLD_SEC = 6.0  # how long a touch, words or a tilt shows on the face (touch_rules.py: 3-8 s)
 
     def __init__(
@@ -331,6 +334,7 @@ class PolicyRuntimeAdapter:
         self._steady_face = SteadyFace()
         self._cry_limit = CryLimit()
         self._usual_valence = UsualValence()
+        self._last_known: tuple[str, float, float] | None = None  # (person_id, face seen at, still in view at)
         self.shadow_mode = shadow_mode
         self.log_dir = log_dir
 
@@ -415,6 +419,26 @@ class PolicyRuntimeAdapter:
         agg.emotion.joy = rest.joy + (agg.emotion.joy - rest.joy) * keep
         agg.emotion.gloom = rest.gloom + (agg.emotion.gloom - rest.gloom) * keep
 
+    def _keep_identity(self, now_sec: float, people: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """A lone faceless "unknown" right after a recognized person is that person, not a stranger to be wary of."""
+        if len(people) != 1:
+            if people:
+                self._last_known = None  # cannot tell who is who once their faces are gone
+            return people
+        person = people[0]
+        pid, conf = str(person.get("person_id", "unknown")), float(person.get("id_confidence", 0.0))
+        faceless = not math.isfinite(float(person.get("z", 5.0)))  # people_tracker sends NaN without a face
+        if pid != "unknown" and conf >= 0.45:
+            self._last_known = (pid, now_sec, now_sec)
+        elif pid == "unknown" and not faceless:
+            self._last_known = None  # a face that is not recognized: really someone else
+        elif pid == "unknown" and self._last_known is not None:
+            known, face_at, view_at = self._last_known
+            if 0.0 <= now_sec - view_at <= self.FACELESS_GAP_SEC and now_sec - face_at <= self.FACELESS_KEEP_SEC:
+                self._last_known = (known, face_at, now_sec)
+                return [dict(person, person_id=known, id_confidence=0.5, face_visible=False)]
+        return people
+
     def ingest_person_array(
         self,
         now_sec: float,
@@ -423,6 +447,7 @@ class PolicyRuntimeAdapter:
     ) -> None:
         """Convert care_interfaces/PersonArray fields into CameraPerceptionPacket."""
         self._expire_stale_fall(now_sec)
+        people = self._keep_identity(now_sec, people)
         prev = self.aggregator.camera
         if not people:
             self._latest_people_cues = []

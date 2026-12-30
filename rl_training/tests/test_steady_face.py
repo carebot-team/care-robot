@@ -109,6 +109,14 @@ def test_a_sad_face_does_not_become_the_usual_face():
     assert usual.update("elder", -0.9, neutral=False) == -0.9
 
 
+def test_a_hidden_face_does_not_change_the_usual_face():
+    usual = UsualValence()
+    for _ in range(50):
+        usual.update("elder", -0.35, neutral=True)
+        assert usual.update("elder", 0.0, neutral=True) == 0.0
+    assert abs(usual.update("elder", -0.35, neutral=False)) < 0.01
+
+
 def test_crying_stops_after_four_seconds():
     limit = CryLimit()
     shown = [limit.update("cry", t * 0.1) for t in range(200)]

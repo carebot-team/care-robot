@@ -87,3 +87,28 @@ def test_posture_reaches_torso_input(adapter):
     assert obs(adapter, 20.0)[9] == 0.0                      # old values are dropped
     adapter.ingest_posture(20.0, float("nan"))
     assert obs(adapter, 20.0)[9] == 0.0
+
+
+NAN = float("nan")
+FACELESS = dict(person_id="unknown", id_confidence=0.0, x=NAN, y=NAN, z=NAN, action="none")
+
+
+def test_a_known_person_who_looks_away_is_not_a_stranger(adapter):
+    adapter.ingest_person_array(1.0, "camera", [PERSON])
+    for tick in range(1, 50):
+        adapter.ingest_person_array(1.0 + tick * 0.2, "camera", [FACELESS])
+    assert adapter.aggregator.camera.person_id == "elder"
+
+
+def test_someone_new_is_a_stranger(adapter):
+    adapter.ingest_person_array(1.0, "camera", [PERSON])
+    adapter.ingest_person_array(1.2, "camera", [dict(FACELESS, x=0.0, y=0.0, z=1.5)])   # a face, not recognized
+    adapter.ingest_person_array(1.4, "camera", [FACELESS])
+    assert adapter.aggregator.camera.person_id == "unknown"
+
+
+def test_identity_is_not_kept_after_the_person_left(adapter):
+    adapter.ingest_person_array(1.0, "camera", [PERSON])
+    adapter.ingest_person_array(1.2, "camera", [])
+    adapter.ingest_person_array(5.0, "camera", [FACELESS])
+    assert adapter.aggregator.camera.person_id == "unknown"

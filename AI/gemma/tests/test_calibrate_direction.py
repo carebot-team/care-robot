@@ -27,16 +27,29 @@ class CalibrateDirection(unittest.TestCase):
                     return str(stop), env.read_text()
             return "", env.read_text()
 
+    def spots(self, *angles):
+        return [a for a in angles for _ in range(calibrate.REPEATS)]
+
     def test_saves_only_the_two_values(self):
-        stop, text = self.run_with(195, 285, 105, 15)
+        stop, text = self.run_with(*self.spots(195, 285, 15, 105))
         self.assertEqual(stop, "")
         self.assertEqual(text, "export TYPECAST_API_KEY=x\nexport MOBI_DOA_FRONT=195\nexport MOBI_DOA_RIGHT=285\n")
 
+    def test_all_four_places_decide_the_front(self):
+        self.assertEqual(calibrate.solve([203, 283, 13, 101]), (195, 285, [8, -2, -2, -4]))
+        self.assertEqual(calibrate.solve([5, 275, 185, 95]), (5, 275, [0, 0, 0, 0]))       # 반대로 도는 마이크, 0도를 지남
+        self.assertEqual(calibrate.solve([355, 91, 178, 268])[0], 358)
+
     def test_wrong_places_are_not_saved(self):
-        for angles in ((195, 205), (195, 285, 285, 15)):
-            stop, text = self.run_with(*angles)
-            self.assertTrue(stop)
+        for angles in ((195, 285, 105, 15), (195, 285, 15, 150), (195, 195, 195, 195)):   # 뒤와 왼쪽을 바꿔 섬, 한 자리가 틀림
+            stop, text = self.run_with(*self.spots(*angles))
+            self.assertTrue(stop, angles)
             self.assertIn("MOBI_DOA_FRONT=1\n", text)
+
+    def test_different_readings_are_measured_again(self):
+        stop, text = self.run_with(195, 230, *self.spots(195, 285, 15, 105))
+        self.assertEqual(stop, "")
+        self.assertIn("MOBI_DOA_FRONT=195\n", text)
 
     def test_scattered_voices_are_not_a_direction(self):
         self.assertIsNone(calibrate.middle([0, 90, 180, 270, 45, 135]))

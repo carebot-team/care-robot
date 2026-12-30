@@ -35,6 +35,11 @@ class WakeGate:
         self.open = not self.enabled or fall_reply or self.clock() < self.open_until
         self.called = self.help = False
 
+    def only_follows(self, text, urgent=False):
+        """부르지도 도움을 청하지도 않았는데 대화 중이라서 받는 말인지. 낙상 대답은 아니다."""
+        return (self.open and not self.fall_reply and not urgent
+                and not CALL.match(text) and not HELP.search(text))
+
     def accept(self, text, urgent=False):
         """받아쓴 말에서 대답할 말만 돌려준다. 부르지 않은 말이면 ''."""
         self.help = bool(urgent or HELP.search(text))

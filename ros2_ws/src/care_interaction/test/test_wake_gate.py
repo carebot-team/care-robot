@@ -167,3 +167,16 @@ def test_listens_while_whisper_is_working(monkeypatch):
     assert ear.listen() == ""
     assert ear.listen() == "모비야"        # 첫 받아쓰기 중에 녹음한 말
     assert killed.is_set() and ear.ahead is None
+
+
+def test_only_words_that_rely_on_the_open_talk_follow():
+    gate = WakeGate()
+    gate.begin()
+    assert not gate.only_follows("오늘 날씨 좋네요")          # 대화 중이 아니라 어차피 받지 않는다
+    gate.touch()
+    gate.begin()
+    assert gate.only_follows("오늘 날씨 좋네요")
+    assert not any(gate.only_follows(text) for text in ("모비야 이리 와", "도와줘"))
+    assert not gate.only_follows("숨을 못 쉬겠어", urgent=True)
+    gate.begin(fall_reply=True)
+    assert not gate.only_follows("괜찮아")

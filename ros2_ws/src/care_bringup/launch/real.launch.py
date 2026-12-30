@@ -53,6 +53,7 @@ def generate_launch_description():
     talk["dashboard"] = ParameterValue(LaunchConfiguration("dashboard"), value_type=bool)
     talk["wake_word"] = ParameterValue(LaunchConfiguration("wake_word"), value_type=bool)
     talk["sound_watch"] = ParameterValue(LaunchConfiguration("sound_watch"), value_type=bool)
+    talk["voice_direction"] = ParameterValue(LaunchConfiguration("voice_direction"), value_type=bool)
     talk["bang_rms"] = ParameterValue(LaunchConfiguration("bang_rms"), value_type=float)
     talk["proactive"] = ParameterValue(LaunchConfiguration("proactive"), value_type=bool)
     return LaunchDescription([
@@ -77,6 +78,7 @@ def generate_launch_description():
         DeclareLaunchArgument("wake_word", default_value="true"),   # "모비야"라고 불러야 대답
         DeclareLaunchArgument("proactive", default_value="true"),   # 정책 노드가 greet로 말을 걸게 할 때만 false
         DeclareLaunchArgument("sound_watch", default_value="true"),   # 큰 소리와 말한 방향을 /audio/*로 보냄
+        DeclareLaunchArgument("voice_direction", default_value="true"),   # 대화 중 보이는 사람과 다른 쪽에서 난 말은 넘어감
         DeclareLaunchArgument("bang_rms", default_value="15000.0"),
         # 천천히 쓰러진 사람 확인. Gemma 판단을 실제 사진으로 확인하기 전에는 log(기록만)로 둔다
         DeclareLaunchArgument("lying_check", default_value="log"),

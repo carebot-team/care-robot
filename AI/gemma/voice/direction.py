@@ -6,6 +6,10 @@ import struct
 from pathlib import Path
 
 
+CLUSTER_DEG = 25      # 이 안에 모인 각도를 한 방향으로 봄
+CLUSTER_SHARE = 0.6   # 전체의 이만큼은 한 방향이어야 함
+
+
 def sector(angle, env):
     # Two physical reference measurements determine both mounting and handedness.
     try:
@@ -85,10 +89,13 @@ class Direction:
         n = len(self.angles)
         if n < 2:
             return dict(reason=self.reason if not n else "too_few_samples", samples=n)
-        x = sum(math.cos(math.radians(a)) for a in self.angles)
-        y = sum(math.sin(math.radians(a)) for a in self.angles)
-        if math.hypot(x, y) / n < 0.85:
+        # 주변 소리가 섞이므로 모두 평균 내지 않고, 가장 많이 나온 쪽의 각도만 평균 낸다
+        near = max(([a for a in self.angles if abs((a - center + 180) % 360 - 180) <= CLUSTER_DEG]
+                    for center in set(self.angles)), key=len)
+        if len(near) < max(2, CLUSTER_SHARE * n):
             return dict(reason="unstable", samples=n)
+        x = sum(math.cos(math.radians(a)) for a in near)
+        y = sum(math.sin(math.radians(a)) for a in near)
         degrees = round(math.degrees(math.atan2(y, x))) % 360
         return dict(
             degrees=degrees,

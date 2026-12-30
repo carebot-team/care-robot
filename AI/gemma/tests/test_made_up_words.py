@@ -1,0 +1,43 @@
+"""Whisper가 소음에서 지어낸 되풀이를 버리고, 사람이 되풀이해 한 말은 남기는지 확인한다."""
+
+from pathlib import Path
+import sys
+from types import SimpleNamespace
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "orin"))
+from voice_vision_chat_whisper import made_up_loop  # noqa: E402
+
+from gemma.voice.direction import Direction  # noqa: E402
+
+
+class MadeUpWords(unittest.TestCase):
+    def test_loops_are_dropped(self):   # 앞의 두 개는 2026-12-30 Orin에서 실제로 나온 말
+        for text in (
+            "다음날, " + "일상에 " * 60 + "일",
+            "2. 면을 만들고, " + ", ".join(f"{i}. 면을 만들고" for i in range(2, 22)) + ",",
+            "감사합니다. " * 8,
+        ):
+            self.assertTrue(made_up_loop(text), text)
+
+    def test_real_words_are_kept(self):
+        for text in (
+            "", "모비야 오늘 날씨 어때", "네 네 네", "하나 둘 셋 넷 다섯 여섯",
+            "아파 " * 8, "살려줘 " * 8, "도와줘 " * 8, "괜찮아 " * 6, "못 일어나겠어 " * 5,
+            "아니 아니 아니 그게 아니고 물 좀 줘",
+        ):
+            self.assertFalse(made_up_loop(text), text)
+
+    def test_direction_ignores_sounds_around(self):
+        """정면에서 센 값, 모비 오른쪽에서 센 값, 아무도 말하지 않은 값 (2026-12-30 교실에서 잰 분포)"""
+        reader = Direction(SimpleNamespace(respeaker=False))
+        reader.angles = [195] * 41 + [155, 165, 182, 183]
+        self.assertAlmostEqual(reader.result()["degrees"], 195, delta=3)
+        reader.angles = [145] * 9 + [165, 255] + [285] * 2 + [295] * 33
+        self.assertAlmostEqual(reader.result()["degrees"], 295, delta=3)
+        reader.angles = [145] * 17 + [155] + [182, 183] + [195] * 23
+        self.assertEqual(reader.result()["reason"], "unstable")
+
+
+if __name__ == "__main__":
+    unittest.main()

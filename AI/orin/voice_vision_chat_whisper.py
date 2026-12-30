@@ -4,6 +4,7 @@
 import argparse
 import base64
 import importlib
+import inspect
 import json
 import os
 import re
@@ -172,7 +173,31 @@ def choose_reply(text, retry):
     return None
 
 
+# Whisper는 말이 아닌 소리에서 같은 말을 끝없이 지어낼 때가 있다 ("일상에 일상에 일상에…", "3. 면을 만들고, 4. 면을 만들고, …")
+LOOP_REPEATS = 5        # 같은 말이 이만큼 이어지고
+LOOP_SHARE = 0.6        # 전체의 이만큼을 차지하면 지어낸 말로 봄
+LOOP_MAX_WORDS = 6
+# 사람이 정말 되풀이해 말할 수 있는 말은 버리지 않는다
+SAID_AGAIN = re.compile(r"아파|아퍼|아야|아이고|도와|살려|구해|괜찮|모비|넘어|쓰러|못\s*일어|숨|안\s*돼|119")
+
+
+def made_up_loop(text):
+    """받아쓴 말이 같은 말의 되풀이뿐이면 True."""
+    words = re.sub(r"[\d\W_]+", " ", text).split()
+    for size in range(1, LOOP_MAX_WORDS + 1):
+        start = 0
+        while start + size * LOOP_REPEATS <= len(words):
+            unit, end = words[start:start + size], start + size
+            while words[end:end + size] == unit:
+                end += size
+            if (end - start) // size >= LOOP_REPEATS and end - start >= LOOP_SHARE * len(words):
+                return not SAID_AGAIN.search(" ".join(unit))
+            start += 1
+    return False
+
+
 STT_MAX_SAMPLES = 16000 * 12
+STT_MAX_NEW_TOKENS = 128    # 12초 안에 할 수 있는 말보다 넉넉한 길이. 지어낸 말을 오래 받아쓰지 않게 끊는다
 STT_MAX_HINT_CHARS = 512
 
 
@@ -189,6 +214,9 @@ class WhisperEngine:
         except ImportError as error:
             raise SystemExit("현재 Python 환경에 faster-whisper가 필요합니다.") from error
         self.model = WhisperModel(model, device="cpu", compute_type="int8", cpu_threads=cpu_threads)
+        # 예전 faster-whisper에는 없는 설정이라 있을 때만 쓴다
+        limited = "max_new_tokens" in inspect.signature(self.model.transcribe).parameters
+        self.limit = {"max_new_tokens": STT_MAX_NEW_TOKENS} if limited else {}
 
     def transcribe(self, audio, hint=None):
         started = time.monotonic()
@@ -207,7 +235,7 @@ class WhisperEngine:
         segments, _ = self.model.transcribe(
             audio, language="ko", task="transcribe", beam_size=1,
             temperature=0.0, condition_on_previous_text=False,
-            without_timestamps=True, vad_filter=False, initial_prompt=hint,
+            without_timestamps=True, vad_filter=False, initial_prompt=hint, **self.limit,
         )
         return " ".join(segment.text.strip() for segment in segments).strip()
 
@@ -258,6 +286,9 @@ def install_whisper(runtime, engine, audio_only=False, accept=None):
         )
 
     def heard(text):
+        if text and made_up_loop(text) and not emergency_text(text):
+            print("  [Whisper] 같은 말만 되풀이돼 지어낸 말로 보고 버림", flush=True)
+            return ""
         return accept(text, emergency_text(text)) if accept and text else text
 
     def transcribe_turn(audio):

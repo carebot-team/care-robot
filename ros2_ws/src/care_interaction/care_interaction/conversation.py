@@ -20,6 +20,7 @@ import csv
 from datetime import datetime
 import importlib
 import json
+import math
 from pathlib import Path
 import queue
 import site
@@ -49,6 +50,7 @@ FALL_OK_TEXT = "다행이에요. 불편한 곳이 생기면 바로 말씀해 주
 FALL_HELP_TEXT = "가까운 분에게 도움을 요청해 주세요."
 FALL_NO_RESPONSE_STATUS = "응답 없음 · 사람 확인 필요"
 WAKE_TEXT = "네, 말씀하세요."
+SAME_WAY_RAD = math.radians(60)   # 보이는 사람과 이만큼 안에서 난 말은 그 사람의 말로 봄
 FALL_RESULT_WAIT_S = 1.0    # 낙상 대답을 보낸 뒤 care_emotion의 판정을 기다리는 시간
 FALL_CHECK_MAX_S = 60.0     # 안부를 물은 뒤 이 시간 동안 판정이 없으면(감정 노드 멈춤 등) 일반 대화로 돌아감
 FALL_ALERT_S = 120.0        # 도움 필요·무응답 뒤 먼저 말 걸지 않는 시간 (care_emotion이 걱정 표정을 지키는 시간과 같음)
@@ -66,6 +68,7 @@ class Conversation(Node):
         self.declare_parameter("proactive", True)         # 먼저 말 걸기
         self.declare_parameter("wake_word", True)         # "모비야"라고 불러야 대답 (False면 들리는 말에 모두 대답)
         self.declare_parameter("sound_watch", True)       # 큰 소리와 말한 방향을 /audio/*로 보냄
+        self.declare_parameter("voice_direction", True)   # 대화 중 보이는 사람과 다른 쪽에서 난 말은 넘어감
         self.declare_parameter("bang_rms", 15000.0)       # 이보다 큰 짧은 소리를 "쿵"으로 봄 (Orin에서 재서 정함)
         self.declare_parameter("dashboard", True)         # 기존 웹 대시보드 (포트는 robot_runtime.DASHBOARD_PORT)
         self.declare_parameter("face_dir", "")            # 얼굴 특징값 폴더 = people_tracker의 runtime_dir (비우면 runtime_dir)
@@ -87,7 +90,7 @@ class Conversation(Node):
         self.gate = WakeGate(self.get_parameter("wake_word").value)
         # 부르지 않은 말은 내용을 로그에 남기지 않는다
         engine = whisper.WhisperEngine(model, log_transcript="time" if self.gate.enabled else True)
-        whisper.install_whisper(self.rt, engine, accept=self.gate.accept)
+        whisper.install_whisper(self.rt, engine, accept=self.accept_voice)
 
         rt = self.rt
         rt.memory_store.DB_FILE = str(runtime / rt.MEMORY_DB)
@@ -239,6 +242,28 @@ class Conversation(Node):
         if bearing is not None:
             event["bearing_rad"] = round(bearing, 3)
         self.noise_pub.publish(String(data=json.dumps(event)))
+
+    def accept_voice(self, text, urgent=False):
+        """받아쓴 말에서 대답할 말만 돌려준다. 대화 중에 다른 쪽에서 난 말(TV, 옆 사람)은 넘어간다."""
+        if self.gate.only_follows(text, urgent) and self.from_elsewhere():
+            return ""
+        return self.gate.accept(text, urgent)
+
+    def from_elsewhere(self):
+        """말한 방향과 보이는 사람의 방향이 모두 분명하고, 누구와도 맞지 않을 때만 True"""
+        tap = getattr(self.ear, "heard_tap", None)
+        if tap is None or tap.bearing is None or not self.get_parameter("voice_direction").value:
+            return False
+        if not self.people.fresh(time.time(), float(self.get_parameter("people_max_age_s").value)):
+            return False
+        bearings = self.people.bearings()
+        if not bearings:
+            return False
+        off = min(abs(math.remainder(tap.bearing - bearing, math.tau)) for bearing in bearings)
+        if off <= SAME_WAY_RAD:
+            return False
+        self.get_logger().info(f"다른 쪽에서 난 말이라 넘어감 · 보이는 사람과 {math.degrees(off):.0f}도 차이")
+        return True
 
     def publish_direction(self):
         """방금 들은 말의 방향(왼쪽이 +). 부르지 않은 말은 내용처럼 방향도 보내지 않는다."""

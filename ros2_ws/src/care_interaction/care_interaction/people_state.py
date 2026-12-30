@@ -86,6 +86,14 @@ class PeopleState:
         with self.lock:
             return now - self.last_message <= max_age
 
+    def bearings(self):
+        """보이는 사람들의 방향(카메라 정면이 0, 왼쪽이 +인 라디안). 위치를 모르는 사람이 있으면 빈 목록"""
+        with self.lock:
+            places = [person["position"] for person in self.people]
+        if not all(math.isfinite(x) and math.isfinite(z) and z > 0 for x, _, z in places):
+            return []
+        return [math.atan2(-x, z) for x, _, z in places]
+
     def _st(self, state):
         st = {"present": state["present"], "emotion": state["emotion"], "action": state["action"], "event": ""}
         first = self.people[0] if self.people else None

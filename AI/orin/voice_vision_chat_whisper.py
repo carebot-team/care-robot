@@ -180,6 +180,19 @@ LOOP_MAX_WORDS = 6
 # 사람이 정말 되풀이해 말할 수 있는 말은 버리지 않는다
 SAID_AGAIN = re.compile(r"아파|아퍼|아야|아이고|도와|살려|구해|괜찮|모비|넘어|쓰러|못\s*일어|숨|안\s*돼|119")
 
+# 방송과 유튜브 자막으로 배워서, 말이 없는 소리에서 자주 지어내는 말. 문장 전체가 이런 말일 때만 버린다
+CAPTION = re.compile(
+    r"(?:mbc|kbs|sbs|ytn|jtbc|tvn)?뉴스[가-힣]{2,4}입니다|(?:mbc|kbs|sbs|ytn|jtbc|연합)뉴스|"
+    r"(?:오늘도|지금까지|끝까지|영상)*(?:시청|구독)해?주셔서(?:대단히|정말)?감사합니다|"
+    r"(?:영상을?|이영상이)?(?:구독|좋아요|알림설정)(?:과|와|및|,|버튼|을|를)*(?:구독|좋아요|알림설정)[가-힣]{0,12}|"
+    r"다음(?:영상|시간)에(?:서)?(?:또)?(?:만나요|봬요|뵙겠습니다|뵐게요)|"
+    r"(?:한글|한국어)?자막(?:제공|제작|by)[a-z가-힣]{0,20}"
+)
+
+
+def made_up_caption(text):
+    return bool(CAPTION.fullmatch(re.sub(r"[\W_]+", "", text).casefold()))
+
 
 def made_up_loop(text):
     """받아쓴 말이 같은 말의 되풀이뿐이면 True."""
@@ -286,8 +299,8 @@ def install_whisper(runtime, engine, audio_only=False, accept=None):
         )
 
     def heard(text):
-        if text and made_up_loop(text) and not emergency_text(text):
-            print("  [Whisper] 같은 말만 되풀이돼 지어낸 말로 보고 버림", flush=True)
+        if text and (made_up_loop(text) or made_up_caption(text)) and not emergency_text(text):
+            print("  [Whisper] 소음에서 지어낸 말로 보고 버림", flush=True)
             return ""
         return accept(text, emergency_text(text)) if accept and text else text
 

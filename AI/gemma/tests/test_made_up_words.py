@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "orin"))
-from voice_vision_chat_whisper import made_up_loop  # noqa: E402
+from voice_vision_chat_whisper import made_up_caption, made_up_loop  # noqa: E402
 
 from gemma.voice.direction import Direction  # noqa: E402
 
@@ -27,6 +27,16 @@ class MadeUpWords(unittest.TestCase):
             "아니 아니 아니 그게 아니고 물 좀 줘",
         ):
             self.assertFalse(made_up_loop(text), text)
+
+    def test_captions_are_dropped(self):
+        for text in ("MBC 뉴스 김성현입니다.", "MBC 뉴스 이덕영입니다.", "시청해주셔서 감사합니다.", "시청해 주셔서 감사합니다!",
+                     "구독과 좋아요 부탁드립니다.", "다음 영상에서 만나요.", "한글자막 by 한효정", "오늘도 시청해주셔서 감사합니다"):
+            self.assertTrue(made_up_caption(text), text)
+
+    def test_talking_about_the_news_is_kept(self):
+        for text in ("감사합니다", "MBC 뉴스 틀어 줘", "오늘 뉴스 뭐 나왔어?", "뉴스 봤어?", "나는 김성현입니다", "좋아요",
+                     "이 노래 좋아요", "다음에 또 만나요", "자막 좀 키워 줘", "뉴스 보고 싶어"):
+            self.assertFalse(made_up_caption(text), text)
 
     def test_direction_ignores_sounds_around(self):
         """정면에서 센 값, 모비 오른쪽에서 센 값, 아무도 말하지 않은 값 (2026-12-30 교실에서 잰 분포)"""

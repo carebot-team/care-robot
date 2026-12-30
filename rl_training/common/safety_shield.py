@@ -470,7 +470,8 @@ class SafetyShield:
         #   so two ROS 2 nodes never fight over /cmd_vel.
         # - Legacy mode (physical_safety_only=False): rule-based CAMERA_FALL_ALERT overrides intent.
         # - Pure-RL mode (physical_safety_only=True): ONLY activates urgent motion when RL ITSELF chose CHECK_FALL_AROUND!
-        elif self.delegate_confirmed_fall and visual_fall and cam.fall_level == "confirmed":
+        #   Losing sight of the person (`people=[]`) must not end the yield: fall_response.py is still working.
+        elif self.delegate_confirmed_fall and cam.fall_level == "confirmed":
             self._panic_mode = "none"
             self._hes_pause_until = -10.0
             hesitation_pause = False

@@ -41,6 +41,15 @@ def test_yield_outlasts_the_longest_fall_response(adapter):
     assert not adapter.step(2.0 + 120.1).yielded_to_fall_response
 
 
+def test_losing_sight_of_the_person_does_not_end_the_yield(adapter):
+    fall(adapter, 2.0, "confirmed")
+    adapter.ingest_person_array(2.5, "camera", [])
+    command = adapter.step(2.6)
+    assert command.yielded_to_fall_response and command.robot_action_type == ""
+    adapter.ingest_person_array(123.0, "camera", [])
+    assert not adapter.step(123.0).yielded_to_fall_response        # nobody in view: still ends with the time limit
+
+
 def test_suspect_does_not_end_a_confirmed_fall(adapter):
     fall(adapter, 2.0, "confirmed")
     fall(adapter, 3.0, "suspect")
@@ -67,6 +76,19 @@ def test_loud_sound_level_ends_with_its_window(adapter, change_state):
         adapter.ingest_interaction_state(9.0, "idle")
     adapter.step(9.1)
     assert adapter.aggregator.build_observation(605.0)[0][49] == 0.0
+
+
+@pytest.mark.parametrize("event", ["name call", "quiet noise"])
+def test_other_sound_levels_end_with_the_next_state(adapter, event):
+    if event == "name call":
+        adapter.ingest_utterance(10.0, "모비야")
+    else:
+        adapter.ingest_audio_level(10.0, level=0.4)
+    adapter.ingest_interaction_state(11.0, "speaking")
+    if event == "name call":
+        assert adapter.aggregator.build_observation(11.0)[0][49] == pytest.approx(0.42)
+    adapter.ingest_interaction_state(15.0, "idle")
+    assert adapter.aggregator.build_observation(600.0)[0][49] == 0.0
 
 
 class Message(SimpleNamespace):

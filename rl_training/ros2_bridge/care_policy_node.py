@@ -622,7 +622,8 @@ class PolicyRuntimeAdapter:
                 last_utterance_text=prev.last_utterance_text,
                 utterance_sentiment=prev.utterance_sentiment,
                 utterance_stamp=prev.utterance_stamp,
-                ambient_noise_level=prev.ambient_noise_level,
+                # Only an active bang outlives a state change; a name call is covered by build_observation()
+                ambient_noise_level=prev.ambient_noise_level if prev.sudden_loud_sound else 0.0,
                 sudden_loud_sound=prev.sudden_loud_sound,
                 sound_bearing_rad=prev.sound_bearing_rad,
                 loud_sound_stamp=prev.loud_sound_stamp,

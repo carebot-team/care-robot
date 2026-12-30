@@ -715,6 +715,7 @@ class FallPoseProcessor:
             "wide": bool(metrics.wide) if metrics else False,
             "tilted": bool(metrics.tilted) if metrics else False,
             "low": bool(metrics.low) if metrics else False,
+            "fall_like": bool(metrics.fall_like) if metrics else False,
             "depth_x_m": float(metrics.depth_x_m) if metrics and metrics.depth_x_m is not None else None,
             "depth_y_m": float(metrics.depth_y_m) if metrics and metrics.depth_y_m is not None else None,
             "depth_m": float(metrics.depth_m) if metrics and metrics.depth_m is not None else None,

@@ -18,6 +18,8 @@ from std_msgs.msg import String
 from care_interfaces.msg import FallEvent, InteractionState, Person, RobotAction
 from care_perception.lying_check import LyingCheck, ask_gemma
 
+STAY_DOWN_S = 5.0             # 거리를 못 잰 낙상은 이만큼 누워 있을 때만 알림 (숙였다 일어나는 것과 구분)
+ROSE_S = 1.0                  # 이만큼 누운 자세가 아니면 일어난 것으로 봄
 UNMEASURED_CONFIDENCE = 0.5   # 떨어진 거리를 재지 못한 낙상 (fall_response의 ALERT_CONFIDENCE보다 낮게)
 
 
@@ -63,6 +65,8 @@ class RealSenseFall(Node):
         self.processor = FallPoseProcessor(Path(self.get_parameter("engine").value).expanduser())
         self.last_fall_evidence = float("-inf")
         self.last_depth_evidence = float("-inf")
+        self.down_since = None        # 거리를 못 잰 낙상이 진짜인지 지켜보기 시작한 때
+        self.down_at = 0.0            # 마지막으로 누운 자세로 보인 때
         self.last_level = None
         self.camera_info = None
         self.last_warning = float("-inf")
@@ -108,6 +112,7 @@ class RealSenseFall(Node):
         """괜찮다고 하면 15초 경고 유지를 풀어, 그사이 다시 쓰러져도 새 낙상으로 알린다."""
         if action.type == RobotAction.FALL_OK:
             self.processor.dismiss_fall_alert()
+            self.down_since = None
             self.last_fall_evidence = self.last_depth_evidence = float("-inf")
             self.last_level = None
 
@@ -174,8 +179,40 @@ class RealSenseFall(Node):
     def report_lying(self, position, confidence):
         self.publish_event(self.lying_header, position, FallEvent.CONFIRMED, confidence)
 
+    def watch_down(self, header, status, now):
+        """거리를 못 잰 낙상을 지켜본다. 계속 지켜보거나 여기서 끝냈으면 True"""
+        measured = status["rapid_motion"] and status["depth_confirmed"]
+        if status["people"] > 1 or measured:   # 거리로 확인되면 기다리지 않고 바로 알린다
+            self.down_since = None
+            return False
+        # 사람이 안 보이면 화면 아래로 쓰러졌을 수 있어 일어났다고 보지 않는다
+        if status["people"] == 1:
+            if status["fall_like"]:
+                self.down_at = now
+            elif now - self.down_at > ROSE_S:
+                self.get_logger().info(f"낙상 아님 · {now - self.down_since:.1f}초 만에 일어남")
+                self.down_since = None
+                self.last_fall_evidence = self.last_depth_evidence = float("-inf")
+                self.processor.dismiss_fall_alert()
+                return True
+        if now - self.down_since >= STAY_DOWN_S:
+            self.down_since = None
+            position = self.fall_position(status)
+            self.publish_event(header, position, FallEvent.SUSPECT)
+            self.publish_event(header, position, FallEvent.CONFIRMED, UNMEASURED_CONFIDENCE)
+        return True
+
+    @staticmethod
+    def fall_position(status):
+        position = (status["depth_x_m"], status["depth_y_m"], status["depth_m"])
+        if not all(value is not None and math.isfinite(value) for value in position) or position[2] <= 0:
+            return (math.nan, math.nan, math.nan)
+        return position
+
     def handle_status(self, header, status):
         now = time.monotonic()
+        if self.down_since is not None and self.watch_down(header, status, now):
+            return
         if status["people"] != 1:
             self.last_fall_evidence = self.last_depth_evidence = float("-inf")
             if status["state"] != "FALL SUSPECT":
@@ -191,18 +228,19 @@ class RealSenseFall(Node):
             return
         if self.last_level == FallEvent.CONFIRMED:
             return
-        position = (status["depth_x_m"], status["depth_y_m"], status["depth_m"])
-        if not all(value is not None and math.isfinite(value) for value in position) or position[2] <= 0:
-            position = (math.nan, math.nan, math.nan)
+        position = self.fall_position(status)
         duration = self.processor.tracker.fall_hold_seconds + 0.6
         confirmed = now - self.last_fall_evidence <= duration
+        if confirmed and now - self.last_depth_evidence > duration:
+            # 카메라에 가까우면 골반이 화면 밖이라 거리를 못 재고, 몸을 숙이기만 해도 낙상처럼 보인다.
+            # 거리로 확인하지 못한 낙상은 계속 누워 있는지 지켜본 뒤 안부만 묻고, 가족에게는 알리지 않게 신뢰도를 낮춘다.
+            self.down_since = now - self.processor.tracker.fall_hold_seconds
+            self.down_at = now
+            return
         if self.last_level is None:
             self.publish_event(header, position, FallEvent.SUSPECT)
         if confirmed:
-            # 카메라에 가까우면 골반이 화면 밖이라 거리를 못 재고, 몸을 숙이기만 해도 낙상처럼 보인다.
-            # 거리로 확인하지 못한 낙상은 안부만 묻고 가족에게는 알리지 않게 신뢰도를 낮춘다.
-            measured = now - self.last_depth_evidence <= duration
-            self.publish_event(header, position, FallEvent.CONFIRMED, 1.0 if measured else UNMEASURED_CONFIDENCE)
+            self.publish_event(header, position, FallEvent.CONFIRMED)
 
     def publish_event(self, header, position, level, confidence=1.0):
         event = FallEvent()

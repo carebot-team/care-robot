@@ -33,7 +33,8 @@ def watch(monkeypatch):
     node = realsense_fall.RealSenseFall.__new__(realsense_fall.RealSenseFall)
     node.processor = SimpleNamespace(tracker=tracker, dismiss_fall_alert=tracker.dismiss_fall_alert)
     node.last_fall_evidence = node.last_depth_evidence = float("-inf")
-    node.last_level = None
+    node.last_level = node.down_since = None
+    node.get_logger = lambda: SimpleNamespace(info=lambda text: None)
     sure = []
 
     def publish(header, position, level, confidence=1.0):
@@ -51,10 +52,19 @@ def watch(monkeypatch):
             metrics = FallMetrics(wide=False, tilted=False, low=False, depth_x_m=0.0, depth_m=2.0, **posture)
             state, _, motion = tracker.update(metrics, now[0])
             node.handle_status(Header(), dict(motion, state=state, people=1, depth_x_m=0.0,
+                                              fall_like=posture["fall_like"],
                                               depth_y_m=posture["depth_y_m"], depth_m=2.0))
 
+    def gone(seconds):
+        """화면에 사람이 안 보인다."""
+        for _ in range(round(seconds * 10)):
+            now[0] += 0.1
+            state, _, motion = tracker.update(None, now[0])
+            node.handle_status(Header(), dict(motion, state=state, people=0, fall_like=False, depth_x_m=None,
+                                              depth_y_m=None, depth_m=None))
+
     see(STAND, 3)
-    return SimpleNamespace(node=node, see=see, sure=sure, falls=lambda: events.count(FallEvent.CONFIRMED))
+    return SimpleNamespace(gone=gone, node=node, see=see, sure=sure, falls=lambda: events.count(FallEvent.CONFIRMED))
 
 
 def test_second_fall_soon_after_okay_is_reported(watch):
@@ -69,7 +79,29 @@ def test_second_fall_soon_after_okay_is_reported(watch):
 def test_fall_without_distance_only_asks(watch):
     """카메라에 가까워 거리를 못 재면 안부만 묻게 신뢰도를 낮춘다."""
     watch.see(dict(STAND, depth_y_m=None), 3)
-    watch.see(dict(LIE, depth_y_m=None), 5)
+    watch.see(dict(LIE, depth_y_m=None), 4)
+    assert watch.sure == []
+    watch.see(dict(LIE, depth_y_m=None), 3)
+    assert watch.sure == [realsense_fall.UNMEASURED_CONFIDENCE]
+
+
+def test_bending_down_is_not_a_fall(watch):
+    """가까이서 숙였다 3초 만에 일어나기를 되풀이해도 묻지 않고, 그 뒤 진짜 낙상은 바로 받는다."""
+    near = dict(depth_y_m=None)
+    for _ in range(3):
+        watch.see(dict(STAND, **near), 3)
+        watch.see(dict(LIE, **near), 3)
+    watch.see(dict(STAND, **near), 3)
+    assert watch.sure == []
+    watch.see(STAND, 3)
+    watch.see(LIE, 2)
+    assert watch.sure == [1.0]
+
+
+def test_falling_out_of_view_is_still_asked(watch):
+    watch.see(dict(STAND, depth_y_m=None), 3)
+    watch.see(dict(LIE, depth_y_m=None), 2)
+    watch.gone(4)
     assert watch.sure == [realsense_fall.UNMEASURED_CONFIDENCE]
 
 

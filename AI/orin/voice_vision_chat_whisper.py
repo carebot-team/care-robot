@@ -215,7 +215,7 @@ STT_MAX_HINT_CHARS = 512
 
 
 class WhisperEngine:
-    def __init__(self, model, *, remote_url=None, log_transcript=True, cpu_threads=0):
+    def __init__(self, model, *, remote_url=None, log_transcript=True, cpu_threads=0, device="cpu"):
         self.remote_url = (os.environ.get("STT_URL", "") if remote_url is None else remote_url).strip()
         self.log_transcript = log_transcript
         self.last_remote_warning = float("-inf")
@@ -226,7 +226,9 @@ class WhisperEngine:
             from faster_whisper import WhisperModel
         except ImportError as error:
             raise SystemExit("현재 Python 환경에 faster-whisper가 필요합니다.") from error
-        self.model = WhisperModel(model, device="cpu", compute_type="int8", cpu_threads=cpu_threads)
+        self.device = device
+        self.model = WhisperModel(model, device=device, cpu_threads=cpu_threads,
+                                  compute_type="int8_float16" if device == "cuda" else "int8")
         # 예전 faster-whisper에는 없는 설정이라 있을 때만 쓴다
         limited = "max_new_tokens" in inspect.signature(self.model.transcribe).parameters
         self.limit = {"max_new_tokens": STT_MAX_NEW_TOKENS} if limited else {}

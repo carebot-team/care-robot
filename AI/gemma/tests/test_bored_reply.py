@@ -38,7 +38,9 @@ class BoredReply(unittest.TestCase):
             first, second = self.reply(said, promise, promise), self.reply(said, promise, promise)
             self.assertTrue(first.endswith("어떠세요?"), first)
             self.assertNotEqual(first, second)
-        self.assertIn("이것 하나만", self.asked[0])
+        self.assertIn(rr.BORED_HINT, self.asked[0])
+        self.assertFalse(any(idea in self.asked[0] for idea in rr.IDEAS))   # 정해 둔 것만 권하지 않게 목록은 주지 않는다
+        self.assertEqual(self.reply("심심해", "화분에 물을 주시는 건 어떠세요?"), "화분에 물을 주시는 건 어떠세요?")
 
     def test_every_idea_passes_the_filters(self):
         for idea in rr.IDEAS:

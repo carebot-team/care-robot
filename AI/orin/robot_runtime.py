@@ -1681,8 +1681,10 @@ def vague_answer(user_text):
     return VAGUE_REPLY if user_text and VAGUE_ONLY.fullmatch(user_text) else None
 
 
-# 심심하다거나 뭘 할지 물으면 권할 것을 하나씩 돌아가며 준다 (12/30 "심심해" → "조용히 계시네요", "오늘 뭐 할까?" → "잘 모르겠어요")
+# 심심하다거나 뭘 할지 물으면 Gemma가 자유롭게 권하고, 대답이 다 걸러졌을 때만 IDEAS를 돌아가며 쓴다 (12/30 "심심해" → "조용히 계시네요", "오늘 뭐 할까?" → "잘 모르겠어요")
 BORED = re.compile(r"심심|지루|무료해|(?:뭐|뭘|무얼|무엇을) ?(?:할까|하지(?! ?마)|하면 좋|하고 놀)|할 ?(?:일|게|거)(?:이|가|도)? ?없|놀아 ?줘|놀자")
+BORED_HINT = ("[참고] 심심하시거나 할 일을 찾으시는 거야. 어르신이 직접 하실 수 있는 것이나 너와 말로 할 수 있는 것을 "
+              "자유롭게 하나 골라 '~ 어떠세요?'처럼 권해. 앞에서 권한 것과 다른 것으로 해.")
 IDEAS = ["어릴 적 이야기를 저한테 들려주시는 건", "어깨를 천천히 돌리면서 스트레칭해 보시는 건", "좋아하시는 노래를 한 곡 불러 보시는 건",
          "가족분께 안부 전화를 해 보시는 건", "창밖을 보면서 잠깐 쉬시는 건", "좋아하시는 음식 이야기를 같이 나누는 건",
          "종이에 그림을 그려 보시는 건"]
@@ -1851,9 +1853,9 @@ def slm_line(kind, st, user_text, history, fallback):
         lines.append(f"[어르신의 말] {user_text}")
         lines += [f"[참고] {h}" for h in hints_for(user_text)]
         note_refusal(user_text, history)
-    idea = next_idea() if kind == "reply" and BORED.search(user_text or "") else None
-    if idea:
-        lines.append(f"[참고] 심심하시거나 할 일을 찾으시는 거야. '{idea} 어떠세요?'처럼 이것 하나만 다정하게 권해.")
+    bored = kind == "reply" and bool(BORED.search(user_text or ""))
+    if bored:
+        lines.append(BORED_HINT)
     if refused_now():
         lines.append(f"[참고] 어르신이 거절한 것: {', '.join(refused_now())}. 이건 다시 권하지 말고 다른 종류로 제안해.")
     robot_hint = robot_emotion_hint(st)
@@ -1890,8 +1892,8 @@ def slm_line(kind, st, user_text, history, fallback):
         line = ""
         if temp is None:
             messages[-1]["content"] += "\n" + RETRY_HINT
-    if idea and (not line or HANJA.search(line)):
-        return f"{idea} 어떠세요?"
+    if bored and (not line or HANJA.search(line)):
+        return f"{next_idea()} 어떠세요?"
     if not line or HANJA.search(line):
         return fallback_for(kind, user_text, fallback)
     return line

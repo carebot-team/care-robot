@@ -94,7 +94,8 @@ def robot(tmp_path, monkeypatch):
     monkeypatch.setattr(talk, "FALL_RESULT_WAIT_S", 0.5)
     rclpy.init(args=["--ros-args", "-p", f"runtime_dir:={tmp_path}", "-p", "proactive:=false"])
     talker, fall = talk.Conversation(), FallResponse()
-    fall.set_parameters([Parameter("check_reply", value=True), Parameter("reply_timeout_s", value=0.6)])
+    fall.set_parameters([Parameter("check_reply", value=True), Parameter("reply_timeout_s", value=0.6),
+                         Parameter("retry_timeout_s", value=0.6)])
     results = []
     listener = rclpy.create_node("fall_test")
     listener.create_subscription(RobotAction, "/emotion/action", lambda a: results.append(a.type), 10)

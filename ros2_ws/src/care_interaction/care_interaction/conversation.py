@@ -395,6 +395,10 @@ class Conversation(Node):
                     self.check_ids.clear()
                     self.fall_until = (0.0 if action.type == RobotAction.FALL_OK
                                        else time.monotonic() + FALL_ALERT_S)
+                    if action.type == RobotAction.FALL_OK and not action.action_id:
+                        # 대응이 끝난 뒤 "괜찮아"라고 하신 것. 평소 대화가 대답하므로 표시만 푼다
+                        self.show_fall_status("")
+                        continue
                     if action.type == RobotAction.FALL_NO_RESPONSE:
                         self.show_fall_status(FALL_NO_RESPONSE_STATUS)
                         if heard:   # 무응답 처리 직후에 받아쓴 말도 버리지 않고 대답

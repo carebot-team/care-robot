@@ -34,15 +34,30 @@ def test_looking_down_with_a_sad_sign_is_sad(kwargs):
     assert face_for("head_down", **kwargs) in ("sad", "cry")
 
 
+def test_a_waving_stranger_is_welcome_unless_alarmed():
+    faces = []
+    for caution in (0.68, 0.80):
+        agg = StateAggregator()
+        agg.update_camera(CameraPerceptionPacket(stamp=1.0, person_detected=True, num_people=1, rel_dist_m=1.2, qwen_action="wave"))
+        agg.emotion.caution = caution
+        faces.append(SafetyShield().filter(PolicyAction(intent=HighLevelIntent.WAIT), agg).esp32_expression)
+    assert faces == ["excited", "worried"]
+
+
 def test_covering_the_face_is_still_sad():
     assert face_for("cover_face") in ("sad", "cry")
 
 
-def test_caution_noise_around_the_threshold_does_not_toggle():
+def test_frown_starts_at_065_and_stops_below_045():
     shield = SafetyShield()
-    noise = np.random.default_rng(0).uniform(-0.04, 0.04, 200)
-    assert changes([shield._wary(0.55 + n, 0.55) for n in noise]) <= 1
-    assert not shield._wary(0.44, 0.55)
+    levels = [0.64, 0.65, 0.55, 0.45, 0.44, 0.60, 0.65]
+    assert [shield._wary(c, shield.FROWN_CAUTION) for c in levels] == [False, True, True, True, False, False, True]
+
+
+def test_usual_caution_noise_does_not_toggle_the_frown():
+    shield = SafetyShield()
+    noise = np.random.default_rng(0).uniform(-0.09, 0.09, 200)  # spread measured with an unknown person at 1.2 m
+    assert changes([shield._wary(0.56 + n, shield.FROWN_CAUTION) for n in noise]) <= 1
 
 
 def test_alternating_faces_are_held():

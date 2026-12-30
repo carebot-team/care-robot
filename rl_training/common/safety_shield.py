@@ -50,7 +50,12 @@ class SafetyShield:
     NECK_PITCH_MAX = NECK_PITCH_MAX_RAD  # +30 deg up CAD clearance (STS3215 ID 2)
     NECK_MAX_SLEW_RAD = 0.28
     NECK_PITCH_MAX_SLEW_RAD = 0.18
-    FACE_HYSTERESIS = 0.10  # once a caution level shows on the face, caution must fall this far below it to clear
+    # Frown at caution >= 0.65 and stop below 0.45. Measured in simulation (10 Hz): the caution toward an unknown
+    # person 1.2 m away spreads 0.47-0.65 (5-95%), so a narrower band keeps toggling. A known person stays below 0.2.
+    FROWN_CAUTION = 0.65
+    ALARMED_CAUTION = 0.72  # above this, even a friendly gesture does not hide the worry
+    PUZZLED_CAUTION = 0.42
+    FACE_HYSTERESIS = 0.20  # once a caution level shows on the face, caution must fall this far below it to clear
     DRIVE_FLOOR_SCAN_PITCH_RAD = -0.18  # -10.3 deg downward tilt while driving to spot low obstacles below LiDAR
 
     def __init__(
@@ -445,7 +450,7 @@ class SafetyShield:
                     target_dist_m = max(target_dist_m, 1.85)
                 motion_style = "hesitant" if caution >= 0.50 else "cautious"
                 speed_scale = min(speed_scale, 0.55)
-                face = "worried" if self._wary(caution, 0.55) else "confused"
+                face = "worried" if self._wary(caution, self.FROWN_CAUTION) else "confused"
                 gaze = "follow"
 
         # Priority 0: STM32 MPU-6050 lift or excessive tilt (HARD PHYSICAL SAFETY — ALWAYS ACTIVE!)
@@ -790,7 +795,9 @@ class SafetyShield:
         touched = stm.body_touch or esp.head_touch
         is_stroke = stm.touch_gesture == "stroke" or esp.touch_gesture == "stroke"
 
-        wary = self._wary(emo.caution, 0.60)
+        alarmed = self._wary(emo.caution, self.ALARMED_CAUTION)
+        friendly = cam.qwen_action in ("wave", "smile", "clap", "hug")
+        wary = alarmed or (self._wary(emo.caution, self.FROWN_CAUTION) and not friendly)
         # Looking down (reading, using a phone) is not sadness by itself: it needs a sad face or sad words too
         looks_sad = cam.face_emotion == "sad" or cam.valence <= -0.3 or mic.utterance_sentiment < -0.2
         head_down = cam.qwen_action == "head_down"
@@ -823,8 +830,7 @@ class SafetyShield:
         if cam.person_detected and cam.qwen_action == "sleepy":
             face, gesture = "sleepy", "none"
         elif wary:
-            face = "worried" if self._wary(emo.caution, 0.72) else "confused"
-            gesture = "droop"
+            face, gesture = ("worried" if alarmed else "confused"), "droop"
         elif mood == "worried":
             face, gesture = "worried", "nod"
         elif mood == "sad":
@@ -847,8 +853,8 @@ class SafetyShield:
             else:
                 face, gesture = "happy", ("nod" if exp_gain >= 0.5 else "none")
         else:
-            if self._wary(emo.caution, 0.42):
-                face, gesture = "confused", "none"
+            if self._wary(emo.caution, self.PUZZLED_CAUTION):
+                face, gesture = "confused", ("droop" if emo.caution >= 0.60 else "none")
             elif mic.interaction_state == "thinking":
                 face, gesture = "working_hard", "none"
             elif action.intent == HighLevelIntent.WAIT and mic.since_last_chat_min >= 20.0:

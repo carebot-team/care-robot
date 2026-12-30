@@ -133,7 +133,7 @@ face_ui_set_expression(FACE_EXPR_HAPPY);   /* 표정 바꾸기 (부드럽게 변
 |---|---|
 | `face_ui.c/.h` | 바깥에서 부르는 창구, 표정 목록(`face_expr_t`) |
 | `robot_eyes.c/.h` | 눈 그리기, 표정 프리셋 표 `s_presets[]`, 깜빡임·둘러보기 |
-| `robot_fx.c/.h` | 주변 효과: 통통·반짝이·볼터치·눈물·땀·하트·zzz |
+| `robot_fx.c/.h` | 주변 효과: 통통·반짝이·볼터치·눈물·땀·하트·zzz·펄쩍·깜짝 선 |
 
 ### 표정 목록
 
@@ -143,7 +143,7 @@ face_ui_set_expression(FACE_EXPR_HAPPY);   /* 표정 바꾸기 (부드럽게 변
 | `FACE_EXPR_HAPPY` | 기쁨 (초승달 눈) | 통통, 반짝이, 볼터치 |
 | `FACE_EXPR_WORRIED` | 걱정 | 땀 |
 | `FACE_EXPR_SAD` | 슬픔 (눈꼬리 처짐) | 눈물 |
-| `FACE_EXPR_SURPRISED` | 놀람 (큰 눈) | |
+| `FACE_EXPR_SURPRISED` | 놀람 (가장 큰 눈, 둘러보지 않고 정면만 봄) | 펄쩍 한 번, 깜짝 선 |
 | `FACE_EXPR_ANGRY` | 화남 (눈꼬리 올라감) | |
 | `FACE_EXPR_SLEEPY` | 졸림 (반쯤 감은 눈) | zzz |
 | `FACE_EXPR_WINK` | 윙크 | 반짝이, 볼터치 |
@@ -162,7 +162,7 @@ face_ui_set_expression(FACE_EXPR_HAPPY);   /* 표정 바꾸기 (부드럽게 변
 
 ### 표정 추가·수정
 
-`robot_eyes.c`의 `s_presets[]`에서 표정마다 한 줄이다: 눈 크기, 모서리 둥글기, 세로 위치, 윗눈꺼풀·기울기, 아래 초승달, 눈마다 뜬 정도, 켤 효과(`FX_*`).
+`robot_eyes.c`의 `s_presets[]`에서 표정마다 한 줄이다: 눈 크기, 모서리 둥글기, 세로 위치, 윗눈꺼풀·기울기, 아래 초승달, 눈마다 뜬 정도, 켤 효과(`FX_*`), 정면 응시(`.stare`, 안 적으면 0).
 새 표정은 `face_ui.h`의 `face_expr_t`와 `face_ui.c`의 이름 표에도 한 줄씩 추가한다.
 
 ### 규칙

@@ -61,6 +61,7 @@ typedef struct {
     int32_t open_l;     /* 왼쪽 눈 뜬 정도 (%) — 100=다 뜸, 작으면 감은 선 (윙크 등 짝짝이 눈) */
     int32_t open_r;     /* 오른쪽 눈 뜬 정도 (%) */
     uint32_t fx;        /* 켤 효과 (robot_fx.h 의 FX_* 를 | 로 묶음) — 보간하지 않고 바로 바뀜 */
+    int32_t stare;      /* 정면 응시 (%) — 100이면 둘러보기를 멈추고 앞만 봄. 표에서 안 적으면 0 */
 } eye_preset_t;
 
 /* 표정별 숫자 표 — face_expr_t(face_ui.h) 와 같은 순서 */
@@ -70,7 +71,7 @@ static const eye_preset_t s_presets[FACE_EXPR_COUNT] = {
     [FACE_EXPR_HAPPY]        = { 210,   220,   100,  -10,   0,    0,  45,   100, 100, FX_BOUNCE | FX_SPARKLE | FX_BLUSH },
     [FACE_EXPR_WORRIED]      = { 190,   230,    90,   10,  10,  -20,   0,   100, 100, FX_SWEAT },
     [FACE_EXPR_SAD]          = { 190,   200,    80,   30,  15,  -30,   0,   100, 100, FX_TEARS },
-    [FACE_EXPR_SURPRISED]    = { 230,   290,   115,  -10,   0,    0,   0,   100, 100, FX_NONE },
+    [FACE_EXPR_SURPRISED]    = { 250,   310,   125,   25,   0,    0,   0,   100, 100, FX_JUMP | FX_SHOCK, .stare = 100 },
     [FACE_EXPR_ANGRY]        = { 210,   200,    40,   10,  10,   35,   0,   100, 100, FX_NONE },
     [FACE_EXPR_SLEEPY]       = { 210,   250,   100,   20,  55,    0,   0,   100, 100, FX_ZZZ },
     [FACE_EXPR_WINK]         = { 210,   240,   100,   -5,   0,    0,   0,   100,   6, FX_SPARKLE | FX_BLUSH },
@@ -108,6 +109,7 @@ static void apply_eyes(void)
 {
     robot_eye_geom_t geom[2];
     int32_t y = s_cur.ofs_y + robot_fx_bounce_y();
+    int32_t look = s_look_x * (100 - s_cur.stare) / 100;    /* 놀람은 정면만 본다 */
     for(int i = 0; i < 2; i++) {
         lv_obj_t *eye = s_eyes[i];
         int32_t open_h = s_cur.h * (i ? s_cur.open_r : s_cur.open_l) / 100; /* 이 눈의 뜬 높이 */
@@ -115,12 +117,12 @@ static void apply_eyes(void)
         if(h < 8) h = 8;                                    /* 완전히 0이 되면 사라지므로 최소 두께 */
         lv_obj_set_size(eye, s_cur.w, h);
         lv_obj_set_style_radius(eye, s_cur.radius, 0);
-        lv_obj_set_pos(eye, s_base_x[i] + s_look_x, y);     /* 정렬(가운데) 기준점에서 떨어진 거리 */
+        lv_obj_set_pos(eye, s_base_x[i] + look, y);         /* 정렬(가운데) 기준점에서 떨어진 거리 */
         lv_obj_invalidate(eye);                             /* 눈꺼풀 모양이 바뀌었을 수 있으니 다시 그리게 함 */
 
         /* 효과 위치용: 깜빡임·한쪽 눈 감기는 빼고 표정의 눈 높이 기준
          * (깜빡이거나 윙크할 때 볼터치 등이 눈 따라 출렁이지 않게) */
-        geom[i].x = s_base_x[i] + s_look_x;
+        geom[i].x = s_base_x[i] + look;
         geom[i].y = y;
         geom[i].w = s_cur.w;
         geom[i].h = s_cur.h;
@@ -235,6 +237,7 @@ static void expr_anim_cb(void *var, int32_t t)
     s_cur.lid_bottom = lerp(s_from.lid_bottom, s_to.lid_bottom, t);
     s_cur.open_l     = lerp(s_from.open_l,     s_to.open_l,     t);
     s_cur.open_r     = lerp(s_from.open_r,     s_to.open_r,     t);
+    s_cur.stare      = lerp(s_from.stare,      s_to.stare,      t);
     apply_eyes();
 }
 

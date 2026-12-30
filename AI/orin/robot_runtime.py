@@ -16,6 +16,7 @@ import argparse
 import csv
 import json
 import os
+import random
 import re
 import subprocess
 import sys
@@ -202,8 +203,9 @@ SLM_SYSTEM = (
     "- 사람이 말을 했으면 그 말에 먼저 대답해. 사람이 한 말을 그대로 따라 하지 마.\n"
     "- 모르는 건 지어내지 말고 솔직하게 모른다고 해.\n"
     "- 부탁을 하면 되묻지 말고 구체적으로 하나 제안해.\n"
+    # 노래와 옛날이야기도 못 하지만 여기 적으면 오히려 그 말만 꺼내서 뺐다 (12/30 학습 전후 모델 모두). cannot_do가 거른다
     # 할 수 있는 일을 늘어놓으면 그것만 되풀이해 권할 수 있어 못 하는 일만 적는다. 새는 약속은 cannot_do와 offer_only가 거른다
-    "- 너는 말로만 도울 수 있어. 요리, 청소, 물건 가져오기, 부축, 기기 조작, 전화, 주문, 알람, 노래, 옛날이야기는 못 하니 해 주겠다고 하지 마.\n"
+    "- 너는 말로만 도울 수 있어. 요리, 청소, 물건 가져오기, 부축, 기기 조작, 전화, 주문, 알람은 못 하니 해 주겠다고 하지 마.\n"
     "- 앞에서 한 말이나 질문을 반복하지 마.\n"
     "- [참고]가 있으면 반드시 그대로 지켜."
 )
@@ -1488,20 +1490,20 @@ def beyond_words(end):
         r"찍어|녹음해|검색해|찾아봐|잠가|받아|충전해|말려|갈아|갈아입혀|입혀|신겨|먹여|발라|붙여|재어|측정해|진찰해|진단해|처방해|"
         r"송금해|운전해|태워|(?<!신경 )(?<!마음 )(?<!힘 )써|적어|인쇄해|들어 ?올려|안내해|바래다)" + end + "|"
         r"(?:노래|자장가|동요|트로트|가요|한 ?곡)[^.?!]{0,8}(?:불러|들려|해)" + end + "|"      # 목소리는 글을 읽을 뿐 음을 못 넣는다
-        r"(?:이야기|얘기|동화|전설)(?:를|을)?(?: ?(?:하나|한 ?편|한번))? ?(?:들려|읽어)" + end + "|"      # 대사가 두 문장까지라 시작만 하고 끊긴다. "들어 드릴게요"는 된다
+        r"(?:이야기|얘기|동화|전설)(?:를|을|로)?(?: ?(?:하나|한 ?편|한 ?번))? ?(?:들려|읽어)" + end + "|"      # 대사가 두 문장까지라 시작만 하고 끊긴다. "들어 드릴게요"는 된다
         r"(?:음악|라디오|영상|유튜브|뉴스|드라마|사진)(?:을|를|도)? ?(?:들려|보여|알려)" + end + "|"
         r"(?:청소|요리|설거지|빨래|정리|운전|주문|예약|전화|연락|배달|간호|진료)(?:를|을)? ?(?:할게요|해 ?둘게요|해 ?놓을게요|하겠습니다)|"
         r"(?:가져|(?<![가-힣])사|다녀|데리고|모시고|데리러|마중) ?(?:올|갈|나갈|오|가|나가)(?:게요|겠습니다|까요)|(?:켜|꺼|열어|닫아|치워|챙겨|적어|준비해) ?(?:둘게요|놓을게요)|"
         r"(?:책|신문|소설|잡지|편지|성경)[^.?!]{0,8}읽어" + end + "|"      # 가진 글이 없어 지어내게 된다 (12/30 "함께 책을 읽어드릴까요?")
         r"(?:119|구급차|의사|간호사|병원|택시|보호자|가족|아드님|따님|아들|딸|자녀)[^.?!]{0,12}"
         r"(?:불러|전화해|연락해|연락드려|알려|전해)" + end + "|"
-        r"(?:전화|문자|연락)(?:를|을)? ?(?:걸어|해|보내|넣어)" + end + "|"
+        r"(?:전화|문자|연락)(?:를|을)? ?(?:한 ?번 ?)?(?:걸어|해|보내|넣어)" + end + "|"
         r"(?:이따|나중에|시간(?:이|에)? ?(?:되면|맞춰)|\d+시에)[^.?!]{0,12}(?:알려|말씀해|말해)" + end)
 
 
 PROMISE_CANNOT = beyond_words(WILL)
 PROMISE_STORY = re.compile(r"(?:이야기|얘기)(?:를|을)?(?: ?하나)? ?해" + WILL + "|"
-                           r"(?:옛날 ?|옛 ?|재미있는 |재밌는 )(?:이야기|얘기)(?:를|을)?(?: ?하나)? ?들어 ?(?:보|볼)")   # "무슨 일인지 얘기해 줘"는 부탁이 아니라 따로 둔다
+                           r"(?:옛날 ?|옛 ?|재미있는 |재밌는 )(?:이야기|얘기)(?:를|을)?(?: ?하나)? ?(?:한 ?번 ?)?(?:들어 ?(?:보|볼)|들을까요)")   # "무슨 일인지 얘기해 줘"는 부탁이 아니라 따로 둔다
 
 # 못 하는 일을 시키면 Gemma에게 묻지 않고 못 한다고 바로 말한다 (12/30 가빈: 돌려 말하지 말고 할 수 없다고 하기)
 ASK = r" ?(?:좀 ?)?(?:줘(?!서|도|야)|줄래|주세요|주실래|주겠|줄 ?수 ?있|주라|주렴|다오)"
@@ -1704,15 +1706,25 @@ def vague_answer(user_text):
 # 심심하다거나 뭘 할지 물으면 Gemma가 자유롭게 권하고, 대답이 다 걸러졌을 때만 IDEAS를 돌아가며 쓴다 (12/30 "심심해" → "조용히 계시네요", "오늘 뭐 할까?" → "잘 모르겠어요")
 BORED = re.compile(r"[심힘]심(?:해|하|한|허)|지루|무료해|(?:뭐|뭘|무얼|무엇을) ?(?:할까|하지(?! ?마)|하면 좋|하고 놀)|할 ?(?:일|게|거)(?:이|가|도)? ?없|놀아 ?줘|놀자")
 BORED_HINT = ("[참고] 심심하시거나 할 일을 찾으시는 거야. 어르신이 직접 하실 수 있는 것이나 너와 말로 할 수 있는 것을 "
-              "자유롭게 하나 골라 (활동적인 것도 좋아) '~ 해 보실래요?'처럼 신나게 권해. 몸은 어르신만 움직이고 너는 말로 거들어. 앞에서 권한 것과 다른 것으로 해. 뭘 하고 싶은지 되묻지 마. "
-              "이야기나 노래를 들려주겠다는 말은 빼.")
+              "자유롭게 하나 골라 (활동적인 것도 좋아) '~ 해 보실래요?'처럼 신나게 권해. 몸은 어르신만 움직이고 너는 말로 거들어. 앞에서 권한 것과 다른 것으로 해. 뭘 하고 싶은지 되묻지 마.")
 IDEAS = ["앉아서 어깨를 천천히 돌려 보시는 건", "박자에 맞춰 손뼉을 쳐 보시는 건", "좋아하시는 노래를 한 곡 불러 보시는 건",
          "집 안을 천천히 한 바퀴 걸어 보시는 건", "종이에 그림을 그려 보시는 건", "가족분께 안부 전화를 해 보시는 건",
          "어릴 적 이야기를 저한테 들려주시는 건"]
 _idea_count = 0
 # 권할 것의 목록은 주지 않는다. 주면 그 안에서만 고른다 (12/30 가빈). 대신 온도를 높이고 최근에 권한 말을 알려 주며 다른 것을 고르게 한다
 IDEA_TEMPERATURE = 0.8
+# 하나만 고르라고 하면 늘 제일 뻔한 것(된장찌개, 차)이 나온다. 여러 개를 말하게 하고 거르기를 통과한 것 중에서 뽑는다
+MANY_HINT = "[참고] 이번 대답만 서로 전혀 다른 네 가지를 한 줄에 하나씩, 줄마다 짧은 한 문장으로 써."
 _suggested = deque(maxlen=5)
+
+
+def pick_idea(raw, passed):
+    """여러 줄로 권한 말에서 거르기를 통과하고 최근에 권한 것과 덜 비슷한 하나. 없으면 ''"""
+    rows = re.split(r"\n+|(?<=[.?!])\s+(?=\d[.)]\s)", raw)
+    rows = [passed(re.sub(r"^\s*(?:[-*•]|\d+[.)])\s*", "", row)) for row in rows]
+    rows = [row for row in rows if row]
+    fresh = [row for row in rows if not any(SequenceMatcher(None, row, old).ratio() >= 0.7 for old in _suggested)]
+    return random.choice(fresh or rows or [""])
 
 
 def other_than():
@@ -1734,8 +1746,7 @@ def next_idea():
 
 
 # 12/30 "싫어" → "네, 알겠습니다."로 대화가 끊김
-REFUSE_HINT = ("[참고] 방금 네가 한 말을 거절하신 거야. '에이, 그럼 ~ 해 보실래요?'처럼 살갑게 받아주고 바로 다른 것을 하나 권해. "
-               "이야기나 노래를 들려주겠다는 말은 빼.")
+REFUSE_HINT = ("[참고] 방금 네가 한 말을 거절하신 거야. '에이, 그럼 ~ 해 보실래요?'처럼 살갑게 받아주고 바로 다른 것을 하나 권해.")
 # 음식을 권하던 중이면 "싫어", "다른 거"에 활동 말고 다른 음식을 권한다
 FOOD_HINT = ("[참고] 방금 권한 음식이 싫으신 거야. '에이, 그럼 ○○ 어떠세요?'처럼 살갑게 받아주고 "
              "국물, 면, 밥, 고기, 생선처럼 종류가 전혀 다른 메뉴를 하나만 권해. 음식을 만들어 주겠다고 하지 마.")
@@ -1911,6 +1922,8 @@ def slm_line(kind, st, user_text, history, fallback):
     choosing = bored or refusing or food
     if choosing and other_than():
         lines.append(other_than())
+    if choosing:
+        lines.append(MANY_HINT)
     if refused_now():
         lines.append(f"[참고] 어르신이 거절한 것: {', '.join(refused_now())}. 이건 다시 권하지 말고 다른 종류로 제안해.")
     robot_hint = robot_emotion_hint(st)
@@ -1924,6 +1937,16 @@ def slm_line(kind, st, user_text, history, fallback):
                                                         and lines[0].count(",") >= 1)
     weather_ok = real_weather or talk_weather
 
+    def passed(text):
+        """말하면 안 되는 문장을 지운 대답"""
+        said = clean_reply(text)
+        if not weather_ok:
+            said = drop_weather_talk(said)  # 날씨 지어낸 문장 삭제 (다 지워지면 아래에서 다시 생성)
+        said = offer_only(said)                   # "국을 끓여 드릴까요?"처럼 못 할 일은 권하는 말로
+        said = drop_unwanted(said, user_text, st["event"] if st else "")   # 못 지킬 약속·차 권하기 삭제
+        said = drop_refused(said)                 # 거절한 활동을 다시 제안한 문장 삭제
+        return drop_wrong_time(said, user_text)   # 시각과 안 맞는 인사 삭제 ("오후 4시에 점심시간이네요")
+
     recent = [m["content"] for m in history if m["role"] == "assistant"][-2:]
     line = ""
     for temp in ((IDEA_TEMPERATURE,) * 2 if choosing else (None, 0.7)):                # 반복이면 한 번 더 (조금 더 다양하게)
@@ -1932,15 +1955,9 @@ def slm_line(kind, st, user_text, history, fallback):
         except Exception as e:              # 서버 오류여도 대화는 계속
             print(f"  [sLM 오류] {e}")
             return fallback_for(kind, user_text, fallback)
-        line = clean_reply(raw)
+        line = pick_idea(raw, passed) if choosing else passed(raw)
         if SHOW_RAW and line != re.sub(r"\s+", " ", raw).strip():
             print(f"  [정리 전] {raw!r}")   # 끊긴 문장 등 원인 확인용
-        if not weather_ok:
-            line = drop_weather_talk(line)  # 날씨 지어낸 문장 삭제 (다 지워지면 아래에서 다시 생성)
-        line = offer_only(line)                   # "국을 끓여 드릴까요?"처럼 못 할 일은 권하는 말로
-        line = drop_unwanted(line, user_text, st["event"] if st else "")   # 못 지킬 약속·차 권하기 삭제
-        line = drop_refused(line)                 # 거절한 활동을 다시 제안한 문장 삭제
-        line = drop_wrong_time(line, user_text)   # 시각과 안 맞는 인사 삭제 ("오후 4시에 점심시간이네요")
         if line and not any(SequenceMatcher(None, line, r).ratio() >= SIMILAR_RATIO for r in recent):
             break
         print(f"  [대답 버림] {raw}")              # "잘 모르겠어요"가 나왔을 때 무엇이 걸러졌는지 보려고 남김

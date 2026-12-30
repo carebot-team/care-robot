@@ -79,6 +79,21 @@ class BoredReply(unittest.TestCase):
         self.reply("싫어", "그림 그려 보실래요?")
         self.assertIn(rr.REFUSE_HINT, self.asked[0])
 
+    def test_one_of_several_ideas_is_picked(self):
+        many = "1. 따뜻한 된장찌개 어떠세요?\n2. 옛날이야기 하나 들려드릴까요?\n- 잔치국수 어떠세요?\n4. 제가 불고기를 구워 드릴까요?"
+        said = {self.reply("저녁 메뉴 추천!", many) for _ in range(60)}
+        self.assertEqual(said, {"따뜻한 된장찌개 어떠세요?", "잔치국수 어떠세요?", "불고기 어떠세요?"})
+        self.assertIn(rr.MANY_HINT, self.asked[0])
+        self.assertEqual(self.reply("안녕", "안녕하세요! 반가워요."), "안녕하세요! 반가워요.")
+        self.assertNotIn(rr.MANY_HINT, self.asked[0])
+
+    def test_promises_seen_in_the_comparison(self):           # 2026-12-30 compare_lora에서 새어 나온 말
+        for said in ("제가 아드님께 전화 한 번 걸어 드릴까요?", "외로울 땐 저랑 같이 옛날이야기 들을까요?",
+                     "제가 재미있는 이야기로 들려드릴게요.", "같이 재미있는 옛날이야기 한 번 들어보실래요?"):
+            self.assertTrue(rr.cannot_do(said), said)
+        for said in ("아드님께 전화 한 번 걸어 보시는 건 어떠세요?", "저랑 같이 이야기 나눠요.", "무슨 이야기 하고 싶으세요?"):
+            self.assertFalse(rr.cannot_do(said), said)
+
     def test_first_refusal_is_received_warmly(self):
         rr._last_refusal_t = 0.0
         self.assertEqual(self.reply("싫어", "에이, 그럼 스트레칭은 어떠세요?"), "에이, 그럼 스트레칭은 어떠세요?")

@@ -1646,12 +1646,14 @@ def note_refusal(user_text, history):
 
 
 REFUSE_FIRM = re.compile(r"싫다고|싫다니까|그만 ?좀|그만하라|됐다니까|안 한다고|안 한다니까|하지 마")
-REFUSE_STREAK_SEC = 180             # 이 시간 안에 두 번째 거절이면 더 권하지 않음
+REFUSE_STREAK_SEC = 180             # 이 시간 안에 다시 거절하면 이어진 거절로 셈
 STOP_SUGGEST = "알겠어요, 더 권하지 않을게요. 저는 옆에 있을게요."
 AFTER_REFUSE = "알겠어요. 그럼 다른 걸 해 볼까요?"
 NOT_SURE = "제가 그건 잘 모르겠어요. 다르게 한 번 더 말씀해 주실래요?"
 QUESTION = re.compile(r"\?|뭐|어때|어떻|할까|알아|누구|언제|어디|왜|얼마|몇")
 _last_refusal_t = 0.0
+_refusal_count = 0
+REFUSE_STOP = 3                     # 이어서 이만큼 거절하면 더 권하지 않음 (그 전에는 바로 다른 것을 권함)
 
 
 def is_refusal(user_text):
@@ -1675,14 +1677,14 @@ def wants_idea(user_text):
 
 
 def refusal_answer(user_text, history):
-    """세게 거절하거나 3분 안에 두 번째 거절이면 대화 모델 없이 "더 권하지 않을게요" (대화 모델이 또 제안하지 않게)"""
-    global _last_refusal_t
+    """세게 거절하거나 3분 간격 안에서 세 번째 거절이면 대화 모델 없이 "더 권하지 않을게요" (대화 모델이 또 제안하지 않게)"""
+    global _last_refusal_t, _refusal_count
     if not is_refusal(user_text) or wants_idea(user_text):
         return None
     now = time.time()
-    again = now - _last_refusal_t < REFUSE_STREAK_SEC
+    _refusal_count = _refusal_count + 1 if now - _last_refusal_t < REFUSE_STREAK_SEC else 1
     _last_refusal_t = now
-    if REFUSE_FIRM.search(user_text) or again:
+    if REFUSE_FIRM.search(user_text) or _refusal_count >= REFUSE_STOP:
         note_refusal(user_text, history)      # 무엇을 거절했는지는 그대로 기억
         return STOP_SUGGEST
     return None
@@ -1700,15 +1702,17 @@ def vague_answer(user_text):
 # 심심하다거나 뭘 할지 물으면 Gemma가 자유롭게 권하고, 대답이 다 걸러졌을 때만 IDEAS를 돌아가며 쓴다 (12/30 "심심해" → "조용히 계시네요", "오늘 뭐 할까?" → "잘 모르겠어요")
 BORED = re.compile(r"[심힘]심(?:해|하|한|허)|지루|무료해|(?:뭐|뭘|무얼|무엇을) ?(?:할까|하지(?! ?마)|하면 좋|하고 놀)|할 ?(?:일|게|거)(?:이|가|도)? ?없|놀아 ?줘|놀자")
 BORED_HINT = ("[참고] 심심하시거나 할 일을 찾으시는 거야. 어르신이 직접 하실 수 있는 것이나 너와 말로 할 수 있는 것을 "
-              "자유롭게 하나 골라 '~ 어떠세요?'처럼 권해. 앞에서 권한 것과 다른 것으로 해. 뭘 하고 싶은지 되묻지 마. "
+              "자유롭게 하나 골라 '우리 ~ 해 볼까요?'처럼 신나게 권해. 앞에서 권한 것과 다른 것으로 해. 뭘 하고 싶은지 되묻지 마. "
               "이야기나 노래를 들려주겠다는 말은 빼.")
-IDEAS = ["어릴 적 이야기를 저한테 들려주시는 건", "어깨를 천천히 돌리면서 스트레칭해 보시는 건", "좋아하시는 노래를 한 곡 불러 보시는 건",
-         "가족분께 안부 전화를 해 보시는 건", "창밖을 보면서 잠깐 쉬시는 건", "좋아하시는 음식 이야기를 같이 나누는 건",
-         "종이에 그림을 그려 보시는 건"]
+IDEAS = ["앉아서 어깨를 천천히 돌려 보시는 건", "박자에 맞춰 손뼉을 쳐 보시는 건", "좋아하시는 노래를 한 곡 불러 보시는 건",
+         "집 안을 천천히 한 바퀴 걸어 보시는 건", "종이에 그림을 그려 보시는 건", "가족분께 안부 전화를 해 보시는 건",
+         "어릴 적 이야기를 저한테 들려주시는 건"]
 _idea_count = 0
 # 자유롭게 고르라고만 하면 늘 차와 옛날이야기만 권해서(12/30) 종류를 돌아가며 알려 주고, 무엇을 권할지는 Gemma가 정한다
-IDEA_KINDS = ["몸을 가볍게 움직이는 것", "손으로 꼼지락거리는 것", "가족이나 친구와 관련된 것", "눈이나 귀가 즐거운 것", "옛 추억을 떠올리는 것",
-              "집 안에서 하는 작은 일", "맛있는 것", "모비와 말로 하는 놀이"]
+# 활동적인 것 위주로 (12/30 가빈). 어르신이 넘어지지 않게 앉아서 하거나 천천히 하는 것으로 적는다
+IDEA_KINDS = ["앉아서 하는 가벼운 체조", "박수나 손뼉으로 하는 놀이", "집 안을 천천히 걷는 것", "좋아하는 노래에 맞춰 몸을 흔드는 것",
+              "손으로 만들거나 그리는 것", "화분이나 서랍처럼 집 안에서 하는 작은 일", "끝말잇기나 수수께끼처럼 모비와 말로 하는 놀이",
+              "가족이나 친구에게 연락하는 것"]
 IDEA_TEMPERATURE = 0.8
 _idea_kinds = []
 
@@ -1733,7 +1737,7 @@ def next_idea():
 
 
 # 12/30 "싫어" → "네, 알겠습니다."로 대화가 끊김
-REFUSE_HINT = ("[참고] 방금 네가 한 말을 거절하신 거야. '에이, 그럼 이건 어떠세요?'처럼 살갑게 받아주고 다른 것을 하나만 가볍게 권해. "
+REFUSE_HINT = ("[참고] 방금 네가 한 말을 거절하신 거야. '에이, 그럼 우리 ~ 해 볼까요?'처럼 살갑게 받아주고 바로 다른 것을 하나 권해. "
                "이야기나 노래를 들려주겠다는 말은 빼.")
 RETRY_HINT = ("[참고] 방금 하려던 말은 네가 못 하는 일이거나, 확인하지 않은 말이거나, 했던 말이라 버렸어. "
               "어르신의 말에 맞게 다른 말로 짧게 대답해.")
@@ -1929,8 +1933,8 @@ def slm_line(kind, st, user_text, history, fallback):
         line = ""
         if RETRY_HINT not in messages[-1]["content"]:
             messages[-1]["content"] += "\n" + RETRY_HINT
-    if bored and (not line or HANJA.search(line)):
-        return f"{next_idea()} 어떠세요?"
+    if (bored or refusing) and (not line or HANJA.search(line)):
+        return f"{'에이, 그럼 ' if refusing else ''}{next_idea()} 어떠세요?"
     if not line or HANJA.search(line):
         return fallback_for(kind, user_text, fallback)
     return line

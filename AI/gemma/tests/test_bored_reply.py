@@ -44,7 +44,7 @@ class BoredReply(unittest.TestCase):
 
     def test_another_idea_is_not_a_refusal(self):
         history = [{"role": "assistant", "content": "스트레칭은 어떠세요?"}]
-        rr._last_refusal_t = rr.time.time()                   # 방금 거절한 뒤
+        rr._last_refusal_t, rr._refusal_count = rr.time.time(), 2     # 방금 두 번 거절한 뒤
         for said in ("아니 싫어 다른거 추천해달라니까", "싫어. 싫어. 다른 거.", "다른 거 추천해줘", "그거 말고 다른 거 없어?", "로비야, 힘심해.", "힘심해 힘심해"):
             self.assertIsNone(rr.refusal_answer(said, history), said)
             self.assertTrue(rr.wants_idea(said), said)
@@ -66,7 +66,8 @@ class BoredReply(unittest.TestCase):
         rr._last_refusal_t = 0.0
         self.assertEqual(self.reply("싫어", "에이, 그럼 스트레칭은 어떠세요?"), "에이, 그럼 스트레칭은 어떠세요?")
         self.assertIn(rr.REFUSE_HINT, self.asked[0])
-        self.assertEqual(self.reply("싫어"), rr.STOP_SUGGEST)      # 이어서 또 거절하면 더 권하지 않는다
+        self.assertEqual(self.reply("싫어", "그럼 우리 손뼉 쳐 볼까요?"), "그럼 우리 손뼉 쳐 볼까요?")
+        self.assertEqual(self.reply("싫어"), rr.STOP_SUGGEST)      # 세 번 이어서 거절하면 더 권하지 않는다
 
     def test_what_gemma_said_when_bored(self):                # 2026-12-30 실제로 만든 대답
         for said, kept in (("따뜻한 차 한 잔 마시면서 옛날이야기 들어 보시는 건 어떠세요?", False),

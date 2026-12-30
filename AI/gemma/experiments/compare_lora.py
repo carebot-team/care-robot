@@ -43,6 +43,7 @@ def talk(lines, scale, first_temperature):
     """모비와 똑같은 힌트와 거르기를 거친 대답. [(모델이 처음 한 말, 모비가 할 말, 초)]"""
     rt._refused.clear()
     rt._last_refusal_t, rt._idea_count = 0.0, 0
+    rt._idea_kinds[:] = rt.IDEA_KINDS       # 네 가지 모두 같은 종류를 권하게 해서 비교한다
     history, answers = [], []
     for said in lines:
         raw = []

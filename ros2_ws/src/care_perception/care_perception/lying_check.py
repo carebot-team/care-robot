@@ -25,6 +25,9 @@ ASK_S = 3.0             # 이만큼 누워 있으면 Gemma에 미리 묻기 시�
 HOLD_S = 7.0            # 이만큼 계속 누워 있어야 결정
 LOST_S = 2.0            # 자세 인식이 잠깐 끊겨도 이어서 셈
 UP_S = 10.0             # 사람은 보이는데 누운 자세가 이만큼 없으면 일어난 것으로 봄
+STAND_S = 2.0           # 골반이 STAND_HIP_M보다 높은 채로 이만큼 지나면 바로 일어난 것으로 봄
+STAND_HIP_M = 0.6
+MOVE_M = 0.4            # 묻지 않고 넘어간 사람의 골반이 이만큼 옮겨 가면 새로 확인. 뒤척임보다 크게 잡음
 GONE_S = 30.0           # 아무도 안 보이면 이만큼 지나야 새로 확인
 MIN_IOU = 0.2           # 앞 프레임과 이만큼 겹치면 같은 사람
 FLOOR_HIP_M = 0.35      # 골반이 바닥에서 이보다 높으면 소파나 침대
@@ -100,10 +103,13 @@ class LyingCheck:
         self.box = None
         self.since = self.last_seen = self.no_person_at = self.busy_until = self.next_unsure = float("-inf")
         self.done = False               # 이번에 누운 것은 이미 확인했음
+        self.rest = None                # 묻지 않고 넘어갔을 때의 (위치, 골반 높이)
+        self.low_at = float("-inf")     # 서 있지 않은 것을 마지막으로 본 때
         self.restart()
 
     def restart(self):
         self.votes, self.heights = [], deque(maxlen=100)
+        self.spots = deque(maxlen=15)   # 최근 1초쯤의 골반 위치
         self.position = (math.nan, math.nan, math.nan)
         self.next_ask = float("-inf")
         self.cancel()
@@ -121,21 +127,28 @@ class LyingCheck:
 
     def handled(self, now):
         """낙상 규칙이 이미 알렸으면 같은 사람에게 또 묻지 않는다."""
-        self.done, self.last_seen = True, now
+        self.done, self.rest, self.last_seen = True, None, now
         self.cancel()
 
-    def step(self, now, people, lying, make_jpeg):
-        """프레임마다 부른다. lying은 누운 자세인 사람들의 {"box", "position"}."""
+    def step(self, now, people, lying, make_jpeg, position=(None, None, None)):
+        """프레임마다 부른다. lying은 누운 자세인 사람들의 {"box", "position"}, position은 한 명만 보일 때 그 사람의 골반."""
         if not people:
             self.no_person_at = now
         gone = now - self.last_seen
-        if gone >= GONE_S or (gone >= UP_S and now - self.no_person_at >= UP_S):
+        hip = hip_height(position, self.camera_height, self.camera_tilt)
+        if lying or people != 1 or hip is None or hip < STAND_HIP_M:
+            self.low_at = now
+        if gone >= GONE_S or (gone >= UP_S and now - self.no_person_at >= UP_S) or now - self.low_at >= STAND_S:
             self.done = False
         if self.follow(now, lying) is None:
             if gone > LOST_S:
                 self.box = None
                 self.cancel()
             return
+        if self.done and self.moved():
+            self.done = False
+            self.restart()
+            self.since = now
         lying_for = now - self.since
         if self.done or lying_for < ASK_S:
             return
@@ -175,7 +188,24 @@ class LyingCheck:
             self.heights.append(height)
         if all(v is not None and math.isfinite(v) for v in person["position"]) and person["position"][2] > 0:
             self.position = person["position"]
+            self.spots.append((self.position, height))
         return person
+
+    def spot(self):
+        """최근 골반 위치와 높이의 가운데 값. 아직 모자라면 None."""
+        if len(self.spots) < self.spots.maxlen:
+            return None
+        heights = [height for _, height in self.spots if height is not None]
+        return tuple(median(axis) for axis in zip(*(p for p, _ in self.spots))), median(heights) if heights else None
+
+    def moved(self):
+        """침대나 이불에서 바닥으로 내려왔는지. 이미 안부를 물은 사람은 보지 않는다 (다가간 로봇이 움직여도 위치가 바뀌므로)."""
+        spot = self.spot()
+        if self.rest is None or spot is None:
+            return False
+        (old, old_height), (new, height) = self.rest, spot
+        fell = None not in (old_height, height) and height <= FLOOR_HIP_M and old_height - height >= 0.15
+        return fell or math.dist(old, new) >= MOVE_M
 
     def collect(self, now):
         if self.future is None or not self.future.done():
@@ -189,7 +219,7 @@ class LyingCheck:
             self.votes.append("unknown")
 
     def finish(self, now, place, height):
-        self.done = True
+        self.done, self.rest = True, self.spot()
         self.cancel()
         text = (f"누운 자세 {now - self.since:.0f}초 · {PLACES[place]}"
                 f" (Gemma {'/'.join(PLACES[v] for v in self.votes) or '묻지 않음'})"
@@ -206,6 +236,7 @@ class LyingCheck:
         else:
             if place == "unknown":
                 self.next_unsure = now + UNSURE_GAP_S
+            self.rest = None
             self.log(f"{text} → 안부 묻기" + (" (알림 없이)" if place == "unknown" else ""))
             self.report(self.position, 1.0 if place == "floor" else 0.5)
 

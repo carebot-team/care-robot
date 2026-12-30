@@ -16,6 +16,8 @@ from care_perception.lying_check import LyingCheck, ask_gemma, decide, hip_heigh
 BOX, FAR_BOX = (100, 300, 400, 420), (450, 300, 630, 380)
 CAMERA_H = 0.6
 FLOOR, SOFA = (0.1, 0.45, 2.0), (0.1, 0.05, 2.0)   # 골반 높이 0.15m, 0.55m
+BESIDE = (0.8, 0.45, 2.0)                           # 이불 옆 맨바닥
+STANDING = (0.1, -0.3, 2.0)                         # 골반 높이 0.9m
 
 
 class Pool:
@@ -52,7 +54,7 @@ class Room:
         for _ in range(round(seconds * 10)):
             self.now += 0.1
             lying = [{"box": box, "position": position} for box in boxes]
-            self.check.step(self.now, len(boxes) if people is None else people, lying, lambda: b"jpeg")
+            self.check.step(self.now, len(boxes) if people is None else people, lying, lambda: b"jpeg", position)
         return self
 
 
@@ -114,6 +116,55 @@ def test_asks_again_only_after_getting_up():
     assert len(room.reports) == 1                 # 자세 인식이 잠깐 끊긴 것
     room.see(12, people=1).see(20, BOX)
     assert len(room.reports) == 2
+
+
+@pytest.mark.parametrize("box", [BOX, FAR_BOX])      # 화면에서 이어 보이든 떨어져 보이든
+def test_sliding_from_the_sofa_to_the_floor_is_asked(box):
+    room = Room("floor").see(60, BOX, position=SOFA).see(15, box)
+    assert room.reports == [(FLOOR, 1.0)]
+    assert len(room.see(300, box).reports) == 1
+
+
+@pytest.mark.parametrize("box", [BOX, FAR_BOX])
+def test_rolling_off_the_bedding_is_asked(box):
+    room = Room("bedding").see(60, BOX)
+    room.answers = ("floor",)
+    assert room.see(15, box, position=BESIDE).reports == [(BESIDE, 1.0)]
+
+
+def test_lying_down_elsewhere_right_after_getting_up_is_asked():
+    room = Room("floor").see(60, BOX, position=SOFA).see(5, people=1, position=STANDING).see(15, BOX)
+    assert room.reports == [(FLOOR, 1.0)]
+
+
+def test_falling_again_soon_after_standing_up_is_asked():
+    room = Room().see(20, BOX).see(6, people=1, position=STANDING).see(20, BOX)
+    assert len(room.reports) == 2
+
+
+def test_turning_over_in_bed_does_not_ask_gemma_again():
+    room = Room("bedding").see(60, BOX)
+    for x in (0.35, -0.1, 0.3, 0.1):
+        room.see(30, BOX, position=(x, 0.45, 2.0))
+    assert room.asked == 2 and room.reports == []
+
+
+@pytest.mark.parametrize("fell_fast", [False, True])
+def test_robot_moving_does_not_repeat_the_question(fell_fast):
+    """안부를 물으러 다가가면 가만히 있는 사람도 카메라 기준 위치가 바뀐다."""
+    room = Room().see(20, BOX) if not fell_fast else Room().see(1, BOX)
+    if fell_fast:
+        room.check.handled(room.now)
+    count = len(room.reports)
+    for z in (1.6, 1.2, 0.8):
+        room.see(30, BOX, position=(0.1, 0.45, z))
+    assert len(room.reports) == count
+
+
+def test_standing_visitor_or_short_glitch_is_not_getting_up():
+    room = Room().see(20, BOX).see(6, people=2, position=STANDING).see(20, BOX)
+    room.see(1.5, people=1, position=STANDING).see(20, BOX)
+    assert len(room.reports) == 1
 
 
 def test_fall_already_reported_is_not_asked_again():
@@ -217,7 +268,7 @@ def test_node_reports_a_slow_fall(gemma, tmp_path, monkeypatch):
     from sensor_msgs.msg import CameraInfo, Image
     from care_perception import realsense_fall
 
-    status = dict(people=2, state="NORMAL", rapid_motion=False, depth_confirmed=False, depth_valid=True,
+    status = dict(people=2, state="NORMAL", depth_x_m=None, depth_y_m=None, depth_m=None, rapid_motion=False, depth_confirmed=False, depth_valid=True,
                   lying=[{"box": BOX, "position": FLOOR}])
     runtime = ModuleType("pose_fall_runtime")
     runtime.FallPoseProcessor = lambda engine: SimpleNamespace(

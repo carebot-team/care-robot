@@ -165,7 +165,8 @@ class RealSenseFall(Node):
             self.lying.handled(now)
         self.lying_header = header
         self.lying.step(now, status["people"], status["lying"],
-                        lambda: self.cv2.imencode(".jpg", image)[1].tobytes())
+                        lambda: self.cv2.imencode(".jpg", image)[1].tobytes(),
+                        (status["depth_x_m"], status["depth_y_m"], status["depth_m"]))
 
     def report_lying(self, position, confidence):
         self.publish_event(self.lying_header, position, FallEvent.CONFIRMED, confidence)

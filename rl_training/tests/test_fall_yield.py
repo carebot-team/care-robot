@@ -41,6 +41,14 @@ def test_yield_outlasts_the_longest_fall_response(adapter):
     assert not adapter.step(2.0 + 120.1).yielded_to_fall_response
 
 
+def test_yield_ends_when_the_fall_response_does(adapter):
+    fall(adapter, 2.0, "confirmed")
+    adapter.end_fall(2.1)                                          # a face sent just before the fall
+    assert adapter.step(2.2).yielded_to_fall_response
+    adapter.end_fall(12.0)
+    assert not adapter.step(12.1).yielded_to_fall_response
+
+
 def test_losing_sight_of_the_person_does_not_end_the_yield(adapter):
     fall(adapter, 2.0, "confirmed")
     adapter.ingest_person_array(2.5, "camera", [])
@@ -149,3 +157,13 @@ def test_face_and_action_are_sent_again_after_the_yield(node):
     assert tick(False) == (1, 1)      # unchanged: not repeated
     assert tick(True) == (1, 1)       # fall_response.py owns both topics
     assert tick(False) == (2, 2)      # same face and action as before the fall, sent again
+
+
+def test_face_is_sent_again_when_the_fall_response_lets_go(node):
+    ended = []
+    node.adapter.end_fall = ended.append
+    node._last_expr_key = ("love", "none", "hold", "")
+    CarePolicyNode._on_expression(node, SimpleNamespace(face="worried"))
+    assert node._last_expr_key and not ended
+    CarePolicyNode._on_expression(node, SimpleNamespace(face="neutral"))
+    assert node._last_expr_key is None and ended == [10.0]

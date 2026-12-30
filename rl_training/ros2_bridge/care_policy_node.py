@@ -431,6 +431,15 @@ class PolicyRuntimeAdapter:
             cam.fall_hold_sec = 0.0
             self._fall_event_stamp = -1000.0
 
+    def end_fall(self, now_sec: float) -> None:
+        """fall_response.py went back to neutral: the fall is over, so do not wait for the time limit."""
+        cam = self.aggregator.camera
+        if cam.fall_level == "confirmed" and now_sec - self._fall_event_stamp >= 1.0:  # not a face sent just before it
+            cam.fall_level = ""
+            cam.fall_prob = 0.0
+            cam.fall_hold_sec = 0.0
+            self._fall_event_stamp = -1000.0
+
     def _settle_reactions(self, now_sec: float, dt: float) -> None:
         """Let one-shot reactions fade, so the face returns to normal after a touch or an utterance."""
         agg = self.aggregator
@@ -1168,6 +1177,7 @@ class CarePolicyNode(Node):  # pragma: no cover - requires ROS 2 Jazzy + care_in
 
         self.pub_emotion = self.create_publisher(EmotionState, "/emotion/state", 10)
         self.pub_expression = self.create_publisher(Expression, "/robot/expression", state_qos)
+        self.create_subscription(Expression, "/robot/expression", self._on_expression, 10)
         self.pub_action = self.create_publisher(RobotAction, "/emotion/action", 10)
         self.pub_shadow = self.create_publisher(String, "/rl/shadow_decision", 10)
         self.pub_speed_limit = (
@@ -1238,6 +1248,14 @@ class CarePolicyNode(Node):  # pragma: no cover - requires ROS 2 Jazzy + care_in
             person_id=msg.person_id or Person.UNKNOWN_ID,
             xyz=(float(msg.position.x), float(msg.position.y), float(msg.position.z)),
         )
+
+    def _on_expression(self, msg: Any) -> None:
+        """fall_response.py sends neutral when it lets go of the face. Ours is sent only on change, so send it again."""
+        if msg.face != "neutral":
+            return
+        self.adapter.end_fall(self._now_sec())
+        if self._last_expr_key is not None and self._last_expr_key[0] != "neutral":
+            self._last_expr_key = None
 
     def _on_touch(self, msg: Any) -> None:
         self.adapter.ingest_touch(self._now_sec(), part=msg.part, gesture=msg.gesture)

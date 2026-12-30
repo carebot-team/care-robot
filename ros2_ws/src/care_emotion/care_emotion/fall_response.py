@@ -2,7 +2,7 @@
 
 check_reply=True(실물): "괜찮으세요?" 다음 /interaction/heard를 보고 판단한다.
   괜찮아요 → 표정·LED 되돌림 / 도와주세요·무응답 → 걱정 표정 유지 + [모의] 가족 알림 (실제 발송 없음)
-  신뢰도가 ALERT_CONFIDENCE보다 낮은 낙상(누운 이유를 모름)은 대답이 없어도 알리지 않는다.
+  신뢰도가 ALERT_CONFIDENCE보다 낮은 낙상(누운 이유를 모르거나 떨어진 거리를 못 잼)은 대답이 없어도 알리지 않는다.
   대답이 없으면 한 번 더 묻는다. 결과는 FALL_*로 대화 노드에 보내 안내를 말하게 한다.
 check_reply=False(Gazebo): 말하기가 끝나면 바로 되돌림 (대답은 fall_check_in의 모의 응답이 처리)
 
@@ -173,6 +173,11 @@ class FallResponse(Node):
             self.get_logger().info(f"[대답] 판단 못 함, 계속 기다림 · \"{utterance.text}\"")
 
     def check_timeout(self):
+        if self.phase == "idle" and self.alert is not None and time.monotonic() >= self.alert_until:
+            # 다른 노드는 표정이 바뀔 때만 보내므로, 걱정 표정을 놓았다고 알려야 자기 표정을 다시 보낸다
+            self.alert = None
+            self.publish_expression("neutral", Expression.GAZE_HOLD)
+            return
         if self.phase_deadline is None or time.monotonic() < self.phase_deadline:
             return
         if self.phase == "awaiting_reply" and not self.retried:
@@ -188,7 +193,7 @@ class FallResponse(Node):
         if self.sure:
             self.get_logger().warning(f"[모의] 가족 알림 발생 · {reason}")
         else:
-            self.get_logger().info(f"[기록] 가족 알림 없음 · 누운 이유를 확인하지 못함 · {reason}")
+            self.get_logger().info(f"[기록] 가족 알림 없음 · 낙상인지 확실하지 않음 · {reason}")
         self.finish(keep_alert=self.sure)
 
     def finish(self, keep_alert=False):

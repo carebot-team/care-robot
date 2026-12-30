@@ -410,8 +410,9 @@ def test_help_face_is_kept_then_released(robot, other, monkeypatch):
     until(lambda: talk.FALL_HELP_TEXT in robot.rt.said)
     other.show("neutral")
     assert other.shown[-1] == ("worried", "follow")
+    until(lambda: other.shown[-1] == ("neutral", "hold"))   # 시간이 지나면 놓았다고 알림
     count = len(other.shown)
-    time.sleep(1.5)
+    time.sleep(1.0)
     assert len(other.shown) == count              # 서로 되풀이해 보내지 않음
     other.show("sleepy")
     assert other.shown[-1] == ("sleepy", "hold")

@@ -32,10 +32,14 @@ def watch(monkeypatch):
     monkeypatch.setattr(realsense_fall, "time", SimpleNamespace(monotonic=lambda: now[0]))
     node = realsense_fall.RealSenseFall.__new__(realsense_fall.RealSenseFall)
     node.processor = SimpleNamespace(tracker=tracker, dismiss_fall_alert=tracker.dismiss_fall_alert)
-    node.last_fall_evidence, node.last_level = float("-inf"), None
+    node.last_fall_evidence = node.last_depth_evidence = float("-inf")
+    node.last_level = None
+    sure = []
 
-    def publish(header, position, level):
+    def publish(header, position, level, confidence=1.0):
         events.append(level)
+        if level == FallEvent.CONFIRMED:
+            sure.append(confidence)
         node.last_level = level
 
     node.publish_event = publish
@@ -50,7 +54,7 @@ def watch(monkeypatch):
                                               depth_y_m=posture["depth_y_m"], depth_m=2.0))
 
     see(STAND, 3)
-    return SimpleNamespace(node=node, see=see, falls=lambda: events.count(FallEvent.CONFIRMED))
+    return SimpleNamespace(node=node, see=see, sure=sure, falls=lambda: events.count(FallEvent.CONFIRMED))
 
 
 def test_second_fall_soon_after_okay_is_reported(watch):
@@ -60,6 +64,18 @@ def test_second_fall_soon_after_okay_is_reported(watch):
     watch.see(STAND, 4)   # 첫 낙상에서 9초 뒤, 15초 경고 유지 안
     watch.see(LIE, 3)
     assert watch.falls() == 2
+
+
+def test_fall_without_distance_only_asks(watch):
+    """카메라에 가까워 거리를 못 재면 안부만 묻게 신뢰도를 낮춘다."""
+    watch.see(dict(STAND, depth_y_m=None), 3)
+    watch.see(dict(LIE, depth_y_m=None), 5)
+    assert watch.sure == [realsense_fall.UNMEASURED_CONFIDENCE]
+
+
+def test_measured_fall_alerts(watch):
+    watch.see(LIE, 5)
+    assert watch.sure == [1.0]
 
 
 def test_staying_down_after_okay_is_not_a_new_fall(watch):

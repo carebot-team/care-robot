@@ -1659,13 +1659,25 @@ def note_refusal(user_text, history):
 
 REFUSE_FIRM = re.compile(r"싫다고|싫다니까|그만 ?좀|그만하라|됐다니까|안 한다고|안 한다니까|하지 마")
 REFUSE_STREAK_SEC = 180             # 이 시간 안에 다시 거절하면 이어진 거절로 셈
-STOP_SUGGEST = "알겠어요, 더 권하지 않을게요. 저는 옆에 있을게요."
+# 예전의 "더 권하지 않을게요. 저는 옆에 있을게요."는 너무 자주 나오고 대화가 끊겨서 뺐다 (12/30 가빈)
+STOP_REPLIES = ["알겠어요. 편하게 쉬고 계세요, 심심하시면 불러 주세요.", "네, 그만할게요. 하고 싶은 거 생기면 말씀해 주세요."]
+ASK_WISH = ["그럼 뭐 하고 싶으세요?", "제가 자꾸 엉뚱한 걸 권했네요. 요즘 뭐가 제일 재미있으세요?"]
+ASK_FOOD_WISH = ["그럼 뭐 드시고 싶으세요?", "제가 입맛을 못 맞췄네요. 평소에 뭐 좋아하세요?"]
+_reply_count = Counter()
+
+
+def in_turn(options):
+    """같은 말이 이어지지 않게 차례로 하나"""
+    _reply_count[options[0]] += 1
+    return options[(_reply_count[options[0]] - 1) % len(options)]
+
+
 AFTER_REFUSE = "알겠어요. 그럼 다른 걸 해 볼까요?"
 NOT_SURE = "제가 그건 잘 모르겠어요. 다르게 한 번 더 말씀해 주실래요?"
 QUESTION = re.compile(r"\?|뭐|어때|어떻|할까|알아|누구|언제|어디|왜|얼마|몇")
 _last_refusal_t = 0.0
 _refusal_count = 0
-REFUSE_STOP = 3                     # 이어서 이만큼 거절하면 더 권하지 않음 (그 전에는 바로 다른 것을 권함)
+REFUSE_STOP = 3                     # 이어서 이만큼 거절하면 또 권하지 않고 무엇을 원하시는지 여쭤봄
 
 
 def is_refusal(user_text):
@@ -1689,7 +1701,7 @@ def wants_idea(user_text):
 
 
 def refusal_answer(user_text, history):
-    """세게 거절하거나 3분 간격 안에서 세 번째 거절이면 대화 모델 없이 "더 권하지 않을게요" (대화 모델이 또 제안하지 않게)"""
+    """세게 거절하면 그만하고, 3분 간격 안에서 세 번째 거절이면 원하시는 것을 여쭤본다 (대화 모델이 또 제안하지 않게)"""
     global _last_refusal_t, _refusal_count
     asks_other = WANT_OTHER.search(user_text or "") and not REFUSE_FIRM.search(user_text)   # "저녁 메뉴 다른 거 된장찌개 말고"
     if not is_refusal(user_text) or asks_other or wants_idea(user_text):
@@ -1700,7 +1712,10 @@ def refusal_answer(user_text, history):
     _last_refusal_t = now
     if REFUSE_FIRM.search(user_text) or _refusal_count >= REFUSE_STOP:
         note_refusal(user_text, history)      # 무엇을 거절했는지는 그대로 기억
-        return STOP_SUGGEST
+        _refusal_count = 0
+        if REFUSE_FIRM.search(user_text):
+            return in_turn(STOP_REPLIES)
+        return in_turn(ASK_FOOD_WISH if _talking_food else ASK_WISH)
     return None
 
 

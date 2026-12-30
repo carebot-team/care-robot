@@ -52,9 +52,8 @@ class BoredReply(unittest.TestCase):
         for said in ("아니 싫어 다른거 추천해달라니까", "싫어. 싫어. 다른 거.", "다른 거 추천해줘", "그거 말고 다른 거 없어?", "로비야, 힘심해.", "힘심해 힘심해"):
             self.assertIsNone(rr.refusal_answer(said, history), said)
             self.assertTrue(rr.wants_idea(said), said)
-        rr._refusal_count = 2
-        for said in ("싫어", "싫다고", "그만하라니까", "싫다니까 다른 거 말고"):
-            self.assertEqual(rr.refusal_answer(said, history), rr.STOP_SUGGEST, said)
+        for said in ("싫다고", "그만하라니까", "싫다니까 다른 거 말고"):
+            self.assertIn(rr.refusal_answer(said, history), rr.STOP_REPLIES, said)
         for said in ("다른 거 먹을래", "저녁 메뉴 추천해줘", "안녕"):
             self.assertFalse(rr.wants_idea(said), said)
 
@@ -108,7 +107,12 @@ class BoredReply(unittest.TestCase):
         self.assertEqual(self.reply("싫어", "에이, 그럼 스트레칭은 어떠세요?"), "에이, 그럼 스트레칭은 어떠세요?")
         self.assertIn(rr.REFUSE_HINT, self.asked[0])
         self.assertEqual(self.reply("싫어", "그럼 우리 손뼉 쳐 볼까요?"), "그럼 우리 손뼉 쳐 볼까요?")
-        self.assertEqual(self.reply("싫어"), rr.STOP_SUGGEST)      # 세 번 이어서 거절하면 더 권하지 않는다
+        self.assertIn(self.reply("싫어"), rr.ASK_WISH)           # 세 번째에는 또 권하지 않고 여쭤본다
+        self.assertEqual(self.reply("싫어", "그럼 그림 그려 보실래요?"), "그럼 그림 그려 보실래요?")
+        self.reply("저녁 뭐 먹을까?", "비빔밥 어떠세요?")
+        for _ in range(2):
+            self.reply("싫어", "국수 어떠세요?")
+        self.assertIn(self.reply("싫어"), rr.ASK_FOOD_WISH)
 
     def test_what_gemma_said_when_bored(self):                # 2026-12-30 실제로 만든 대답
         for said, kept in (("따뜻한 차 한 잔 마시면서 옛날이야기 들어 보시는 건 어떠세요?", False),

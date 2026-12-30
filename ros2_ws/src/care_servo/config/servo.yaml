@@ -1,0 +1,22 @@
+# 실제 서보 설정. care_servo의 servo_node가 쓴다.
+# 목록은 모두 이 순서다:
+#   neck_pan, neck_tilt, left_arm_pitch, left_arm_roll, right_arm_pitch, right_arm_roll
+servo_node:
+  ros__parameters:
+    # 화면 보드와 Nucleo도 ttyACM*로 잡혀 번호로는 구분할 수 없다. care_hardware/udev/99-mobi-serial.rules처럼 규칙을 만들거나
+    # /dev/serial/by-id/ 아래 이름을 적는다
+    port: /dev/mobi_servo
+    # 도/초. 토크 제한이 낮으면 서보도 느려진다. 이보다 빠른 몸짓은 각도를 지키고 천천히 재생한다.
+    # [가정] 12~15%에서 낼 수 있을 것으로 계산한 값. servo_test의 move로 잰 "실제 최고 속도"보다 낮게 둔다
+    max_speed_deg: 25.0
+    # rl_training/common/schema.py의 번호. 0이면 연결하지 않은 관절 (서보 하나만 시험할 때)
+    servo_ids: [1, 2, 3, 4, 5, 6]
+    # 관절이 0°일 때 서보가 읽는 각도. 조립 뒤 servo_test의 status로 읽어 적는다. -1이면 시작하지 않는다
+    servo_zero_deg: [-1.0, -1.0, -1.0, -1.0, -1.0, -1.0]
+    # 관절 + 방향(src/motion.cpp)으로 갈 때 서보 각도가 늘면 1, 줄면 -1. [가정] 조립 뒤 확인
+    servo_signs: [1, 1, 1, 1, 1, 1]
+    # 토크 제한 (%). 막힘 전류를 재기 전에는 올리지 않는다. H5는 서보 4개에 선 굵기를 몰라 12%
+    # [가정] 머리를 얹으면 neck_tilt는 여유가 작아 막힘으로 멈출 수 있다. 머리 없이 먼저 확인한다
+    torque_limits: [12.0, 12.0, 12.0, 12.0, 15.0, 15.0]
+    # 어댑터 커넥터. 같은 줄의 토크 제한 합이 60%를 넘으면 시작하지 않는다
+    servo_lines: [H5, H5, H5, H5, H3, H3]

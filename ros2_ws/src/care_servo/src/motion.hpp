@@ -1,0 +1,68 @@
+// 목·팔 서보 6개의 움직임 계산. ROS와 서보 없이 쓸 수 있다. 각도는 모두 도(°).
+//
+// 관절 이름, 범위, 몸짓 각도와 시간은 care_hardware/care_hardware/servo_motion.py를 그대로 옮긴 것이다.
+// 한쪽을 바꾸면 다른 쪽도 고친다.
+#pragma once
+
+#include <array>
+#include <map>
+#include <optional>
+#include <string>
+#include <tuple>
+#include <utility>
+#include <vector>
+
+enum Joint { NECK_PAN, NECK_TILT, L_ARM_PITCH, L_ARM_ROLL, R_ARM_PITCH, R_ARM_ROLL, JOINT_COUNT };
+
+struct JointInfo {
+    const char* name;
+    double low, high;       // [가정] 움직일 수 있는 범위
+};
+extern const std::array<JointInfo, JOINT_COUNT> JOINTS;
+
+using Pose = std::array<double, JOINT_COUNT>;
+using Partial = std::map<int, double>;                          // 일부 관절의 각도
+using Frames = std::vector<std::pair<double, Partial>>;         // (시각 초, 각도). 사이는 직선으로 잇는다
+
+struct Gesture {
+    Frames frames;
+    bool hold = false;      // 끝난 뒤에도 다음 몸짓이 올 때까지 마지막 자세를 유지한다
+    double length() const { return frames.back().first; }
+    double peak_speed() const;      // 가장 빠른 관절의 속도 (도/초)
+};
+extern const std::map<std::string, Gesture> GESTURES;
+
+using Point = std::array<double, 3>;
+using Look = std::pair<double, double>;     // (좌우, 위아래) 오차
+
+// 카메라 기준 사람 위치 -> 고개를 더 돌릴 각도. 위치를 모르면(NaN, inf, 뒤쪽) 빈 값.
+std::optional<Look> look_error(const Point& position, const std::string& frame_id);
+// 쳐다볼 사람의 위치. target_id가 있으면 그 사람만, 비었으면 가장 가까운 사람. 없으면 빈 값.
+std::optional<Point> pick_person(const std::vector<std::pair<std::string, Point>>& people,
+                                 const std::string& target_id, const std::string& frame_id);
+
+// 목표 자세를 정하고, 속도 제한을 지키며 현재 자세를 목표 쪽으로 옮긴다.
+class Motion {
+public:
+    explicit Motion(double max_speed);
+
+    bool set_gesture(const std::string& name, double now);      // 모르는 이름이면 false
+    bool set_gaze(const std::string& mode, double now);         // follow, search, hold
+    void see(const std::optional<Look>& error);
+    // dt초 동안 움직인 뒤의 자세와 속도(도/초)
+    std::pair<Pose, Pose> step(double now, double dt);
+    // 실제 서보 각도를 받아, 계산한 자세가 실제보다 lead도 넘게 앞서가지 않게 한다
+    void sync(const Partial& actual, double lead);
+
+    Pose current{};
+    const std::string& gaze_mode() const { return gaze_mode_; }
+
+private:
+    Pose target(double now);
+
+    double max_speed_;
+    std::string gaze_mode_ = "hold", gesture_ = "none", held_name_ = "none";
+    double gaze_[2] = {0, 0};       // 시선이 정한 목 방향 (몸짓 전)
+    double gesture_start_ = 0, search_start_ = 0;
+    Partial held_, pose_;           // hold 몸짓이 남긴 자세, 지금 몸짓이 정한 자세 (목은 차이값)
+};

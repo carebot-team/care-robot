@@ -55,6 +55,7 @@ struct Stopped : std::runtime_error { Stopped() : std::runtime_error("사용자�
 // 신호 처리기가 1로 바꾼다. 토크를 끄는 동작(release)은 이 값을 보지 않는다.
 extern std::atomic<int> g_stop;
 void check_stop();
+void catch_stop_signals();      // Ctrl+C, kill, SSH 끊김을 g_stop으로 바꾼다
 double now_s();                 // 뒤로 가지 않는 시계(초)
 void sleep_s(double seconds);
 
@@ -103,6 +104,7 @@ struct Row {
 // 서보에서 읽은 값을 모은다. CSV로 저장할 수 있다.
 struct Recorder {
     double t0 = now_s();
+    bool keep_rows = true;                  // false면 rows와 spikes를 쌓지 않는다
     std::vector<Row> rows;
     std::map<int, double> goal, limit;
     std::set<int> engaged;                  // 토크를 켠 서보
@@ -140,7 +142,11 @@ State read_state(Bus& bus, int id);
 void check_state(Bus& bus, int id, const State& s);
 void set_limit(Bus& bus, int id, double percent);
 void set_goal(Bus& bus, int id, double deg);
-// 움직이기 전 점검. 끝나면 현재 자세를 낮은 힘으로 버티고 있다. 현재 각도를 돌려준다.
+// 토크를 건드리지 않고 움직여도 되는 상태인지 본다. 현재 각도를 돌려준다.
+double inspect(Bus& bus, int id);
+// 토크 제한을 쓰고 확인한 뒤, deg를 목표로 토크를 켠다.
+void engage(Bus& bus, int id, double deg, double percent);
+// inspect와 engage를 이어서 한다. 끝나면 현재 자세를 낮은 힘으로 버티고 있다. 현재 각도를 돌려준다.
 double prepare(Bus& bus, int id, double percent);
 // 더 밀지 않게 한다: 목표를 현재 각도로, 힘은 HOLD_LIMIT 이하로. 쓴 토크 제한(%)을 돌려준다.
 double freeze(Bus& bus, int id, double deg);

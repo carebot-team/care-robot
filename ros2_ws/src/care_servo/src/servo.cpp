@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <csignal>
 #include <cstdarg>
 #include <cstdio>
 #include <fstream>
@@ -12,6 +13,15 @@ static_assert(std::atomic<int>::is_always_lock_free, "신호 처리기에서 쓰
 
 void check_stop() {
     if (g_stop) throw Stopped();
+}
+
+void catch_stop_signals() {
+    struct sigaction sa {};
+    sa.sa_handler = [](int) { g_stop = 1; };
+    sigemptyset(&sa.sa_mask);
+    for (int s : {SIGINT, SIGTERM, SIGHUP, SIGQUIT}) sigaction(s, &sa, nullptr);
+    std::signal(SIGPIPE, SIG_IGN);      // 출력 창이 먼저 닫혀도 토크는 꺼야 한다
+    std::signal(SIGTSTP, SIG_IGN);      // Ctrl+Z로 토크가 켜진 채 멈추지 않게 한다
 }
 
 double now_s() {
@@ -121,6 +131,7 @@ State read_state(Bus& bus, int id) {
     s.temp = d[p + 7];
     s.err = d[p + 9];
     s.amp = std::abs(signed_mag(le16(d, p + 13), 15)) * AMP_PER_COUNT;
+    if (!bus.rec.keep_rows) return s;
     auto g = bus.rec.goal.find(id);
     bus.rec.rows.push_back({now_s() - bus.rec.t0, id, s.deg,
                             g == bus.rec.goal.end() ? std::nullopt : std::optional<double>(g->second),
@@ -143,7 +154,7 @@ void check_state(Bus& bus, int id, const State& s) {
     if (s.temp >= TEMP_MAX) {                       // 실제 서보에서 한 번씩 튀는 값(92, 126도)이 나왔다
         if (std::count_if(temps.begin(), temps.end(), [](int t) { return t >= TEMP_MAX; }) >= 4)
             throw ServoError(fmt("서보 %d: %d도로 계속 뜨겁습니다. 전원을 끄고 식히세요", id, s.temp));
-        bus.rec.spikes.push_back(s.temp);
+        if (bus.rec.keep_rows) bus.rec.spikes.push_back(s.temp);
     }
     if (s.volt < VOLT_MIN || s.volt > VOLT_MAX)
         throw ServoError(fmt("서보 %d: 전압 %.1fV가 범위(%.1f~%.1fV) 밖입니다", id, s.volt, VOLT_MIN, VOLT_MAX));
@@ -168,7 +179,7 @@ void set_goal(Bus& bus, int id, double deg) {
     bus.rec.goal[id] = deg;
 }
 
-double prepare(Bus& bus, int id, double percent) {
+double inspect(Bus& bus, int id) {
     if (bus.read(id, A_MODE, 1)[0] != 0) throw ServoError(fmt("서보 %d: 위치 모드가 아닙니다 (주소 33)", id));
     const Bytes b = bus.read(id, A_MIN, 4);
     const int mn = le16(b, 0), mx = le16(b, 2);
@@ -184,6 +195,10 @@ double prepare(Bus& bus, int id, double percent) {
     const double deg = std::clamp(s.deg, 0.0, 4095 * STEP);
     if (std::fabs(s.deg - deg) > 1.0)
         throw ServoError(fmt("서보 %d: 현재 각도(%.1f도)가 0~360도 밖입니다", id, s.deg));
+    return deg;
+}
+
+void engage(Bus& bus, int id, double deg, double percent) {
     set_limit(bus, id, percent);                    // 반드시 목표·토크보다 먼저
     bus.write(id, A_ACC, {0});                      // 잔여 가속도 제한 해제
     bus.write(id, A_GOAL_TIME, {0, 0, 0, 0});       // 잔여 목표 시간(44)·목표 속도(46) 초기화
@@ -192,6 +207,11 @@ double prepare(Bus& bus, int id, double percent) {
     if (bus.read(id, A_TORQUE_ON, 1)[0] != 1)
         throw ServoError(fmt("서보 %d: 토크 스위치(주소 40)가 켜지지 않았습니다. 전원/오류 상태를 확인하세요", id));
     bus.rec.engaged.insert(id);
+}
+
+double prepare(Bus& bus, int id, double percent) {
+    const double deg = inspect(bus, id);
+    engage(bus, id, deg, percent);
     return deg;
 }
 

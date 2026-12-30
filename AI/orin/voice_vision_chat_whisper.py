@@ -194,6 +194,11 @@ def made_up_caption(text):
     return bool(CAPTION.fullmatch(re.sub(r"[\W_]+", "", text).casefold()))
 
 
+def short_laugh(text):
+    """웃음소리를 "ㅋ" 수백 개로 받아쓰면 셋으로 줄인다 (12/30)"""
+    return re.sub(r"([ㅋㅎ])(?:[\s\ufffd]*\1){3,}[\s\ufffd]*", r"\1\1\1 ", text).strip() if text else text
+
+
 def made_up_loop(text):
     """받아쓴 말이 같은 말의 되풀이뿐이면 True."""
     words = re.sub(r"[\d\W_]+", " ", text).split()
@@ -301,6 +306,7 @@ def install_whisper(runtime, engine, audio_only=False, accept=None):
         )
 
     def heard(text):
+        text = short_laugh(text)
         if text and (made_up_loop(text) or made_up_caption(text)) and not emergency_text(text):
             print("  [Whisper] 소음에서 지어낸 말로 보고 버림", flush=True)
             return ""

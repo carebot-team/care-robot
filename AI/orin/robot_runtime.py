@@ -173,6 +173,7 @@ TIME_ASK = ("몇 시", "몇시", "무슨 요일", "며칠이", "몇 월", "오�
 WEATHER_SAY = re.compile("맑|흐리|흐림|화창|햇볕|햇살|쌀쌀|추운|추워|추우|더운|더워|덥|비가|비 오|눈이 오|눈 오|"
                          "바람이|선선|포근|따뜻한 날|날씨가 좋|날씨도 좋|날씨가 좀|날씨가 참")
 WEEKDAY = "월화수목금토일"
+MENU_ASK = ("뭐 먹", "뭘 먹", "배고", "배 고", "메뉴", "다른 거 먹", "다른 음식")
 MENU_HINT = "너는 음식을 만들거나 가져다줄 수 없어. 메뉴를 하나만 골라 '○○ 어떠세요?'처럼 권하기만 해."
 HINTS = [
     (("뉴스",), INFO_UNKNOWN),
@@ -191,7 +192,7 @@ HINTS = [
      "너에게 나쁜 말을 한 거야. 화내지 말고 '그렇게 말씀하시면 조금 속상해요'처럼 네 마음만 짧게 말해. 다른 이야기는 하지 마."),
     (("미안해", "미안하다", "미안합니다", "화 풀", "삐지지", "삐치지"),
      "너에게 사과한 거야. '괜찮아요, 말씀해 주셔서 고마워요'처럼 다정하게 받아줘. 다른 이야기는 하지 마."),
-    (("뭐 먹", "뭘 먹", "배고", "배 고"), MENU_HINT),
+    (MENU_ASK, MENU_HINT),
 ]
 SLM_SYSTEM = (
     "너는 어르신 곁에서 지내는 다정한 돌봄 로봇 '모비'야.\n"
@@ -1678,7 +1679,9 @@ def wants_idea(user_text):
 def refusal_answer(user_text, history):
     """세게 거절하거나 3분 간격 안에서 세 번째 거절이면 대화 모델 없이 "더 권하지 않을게요" (대화 모델이 또 제안하지 않게)"""
     global _last_refusal_t, _refusal_count
-    if not is_refusal(user_text) or wants_idea(user_text):
+    asks_other = WANT_OTHER.search(user_text or "") and not REFUSE_FIRM.search(user_text)   # "저녁 메뉴 다른 거 된장찌개 말고"
+    if not is_refusal(user_text) or asks_other or wants_idea(user_text):
+        _refusal_count = 0                    # 다른 말을 했으면 이어진 거절이 아님 (12/30 메뉴를 처음 거절했는데 "더 권하지 않을게요")
         return None
     now = time.time()
     _refusal_count = _refusal_count + 1 if now - _last_refusal_t < REFUSE_STREAK_SEC else 1
@@ -1733,6 +1736,13 @@ def next_idea():
 # 12/30 "싫어" → "네, 알겠습니다."로 대화가 끊김
 REFUSE_HINT = ("[참고] 방금 네가 한 말을 거절하신 거야. '에이, 그럼 ~ 해 보실래요?'처럼 살갑게 받아주고 바로 다른 것을 하나 권해. "
                "이야기나 노래를 들려주겠다는 말은 빼.")
+# 음식을 권하던 중이면 "싫어", "다른 거"에 활동 말고 다른 음식을 권한다
+FOOD_HINT = ("[참고] 방금 권한 음식이 싫으신 거야. '에이, 그럼 ○○ 어떠세요?'처럼 살갑게 받아주고 "
+             "국물, 면, 밥, 고기, 생선처럼 종류가 전혀 다른 메뉴를 하나만 권해. 음식을 만들어 주겠다고 하지 마.")
+FOODS = ["비빔밥", "잔치국수", "생선구이", "계란말이", "김밥"]
+_talking_food = False
+
+
 RETRY_HINT = ("[참고] 방금 하려던 말은 네가 못 하는 일이거나, 확인하지 않은 말이거나, 했던 말이라 버렸어. "
               "어르신의 말에 맞게 다른 말로 짧게 대답해.")
 
@@ -1883,13 +1893,23 @@ def slm_line(kind, st, user_text, history, fallback):
         lines.append(f"[어르신의 말] {user_text}")
         lines += [f"[참고] {h}" for h in hints_for(user_text)]
         note_refusal(user_text, history)
+    global _talking_food
     bored = kind == "reply" and wants_idea(user_text)
-    if bored:
-        lines.append(BORED_HINT)
     refusing = kind == "reply" and not bored and is_refusal(user_text)
-    if refusing:
+    if kind == "reply":
+        asked_food = "약" not in user_text and any(w in user_text for w in MENU_ASK)
+        # "싫어"나 "다른 거"는 앞 주제를 잇고, "심심해"나 다른 말은 새 주제다
+        _talking_food = asked_food or (_talking_food and (refusing or bored and not BORED.search(user_text)))
+    food = kind == "reply" and _talking_food
+    if food:
+        if refusing or bored:
+            lines.append(FOOD_HINT)
+    elif bored:
+        lines.append(BORED_HINT)
+    elif refusing:
         lines.append(REFUSE_HINT)
-    if (bored or refusing) and other_than():
+    choosing = bored or refusing or food
+    if choosing and other_than():
         lines.append(other_than())
     if refused_now():
         lines.append(f"[참고] 어르신이 거절한 것: {', '.join(refused_now())}. 이건 다시 권하지 말고 다른 종류로 제안해.")
@@ -1906,7 +1926,7 @@ def slm_line(kind, st, user_text, history, fallback):
 
     recent = [m["content"] for m in history if m["role"] == "assistant"][-2:]
     line = ""
-    for temp in ((IDEA_TEMPERATURE,) * 2 if bored or refusing else (None, 0.7)):                # 반복이면 한 번 더 (조금 더 다양하게)
+    for temp in ((IDEA_TEMPERATURE,) * 2 if choosing else (None, 0.7)):                # 반복이면 한 번 더 (조금 더 다양하게)
         try:
             raw = slm_chat_fit(messages, temp).strip()
         except Exception as e:              # 서버 오류여도 대화는 계속
@@ -1927,9 +1947,10 @@ def slm_line(kind, st, user_text, history, fallback):
         line = ""
         if RETRY_HINT not in messages[-1]["content"]:
             messages[-1]["content"] += "\n" + RETRY_HINT
-    if bored or refusing:
+    if choosing:
         if not line or HANJA.search(line):
-            line = f"{'에이, 그럼 ' if refusing else ''}{next_idea()} 어떠세요?"
+            idea = next((f for f in FOODS if not any(f in s for s in _suggested)), FOODS[0]) if food else next_idea()
+            line = f"{'에이, 그럼 ' if refusing else ''}{idea} 어떠세요?"
         _suggested.append(line)
     if not line or HANJA.search(line):
         return fallback_for(kind, user_text, fallback)

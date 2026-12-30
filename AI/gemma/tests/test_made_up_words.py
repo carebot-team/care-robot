@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "orin"))
-from voice_vision_chat_whisper import made_up_caption, made_up_loop  # noqa: E402
+from voice_vision_chat_whisper import made_up_caption, made_up_loop, short_laugh  # noqa: E402
 
 from gemma.voice.direction import Direction  # noqa: E402
 
@@ -27,6 +27,10 @@ class MadeUpWords(unittest.TestCase):
             "아니 아니 아니 그게 아니고 물 좀 줘",
         ):
             self.assertFalse(made_up_loop(text), text)
+
+    def test_laughter_is_shortened(self):
+        for text, wanted in (("ㅋ ㅋ \ufffd\ufffdㅋ ㅋ " * 30, "ㅋㅋㅋ"), ("ㅋㅋㅋㅋㅋㅋ 웃기다", "ㅋㅋㅋ 웃기다"), ("ㅋㅋ", "ㅋㅋ"), ("안녕", "안녕")):
+            self.assertEqual(short_laugh(text), wanted)
 
     def test_captions_are_dropped(self):
         for text in ("MBC 뉴스 김성현입니다.", "MBC 뉴스 이덕영입니다.", "시청해주셔서 감사합니다.", "시청해 주셔서 감사합니다!",

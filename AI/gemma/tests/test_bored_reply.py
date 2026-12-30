@@ -13,7 +13,7 @@ class BoredReply(unittest.TestCase):
     def setUp(self):
         rr._refused.clear()
         rr._suggested.clear()
-        rr._last_refusal_t = 0.0
+        rr._last_refusal_t, rr._refusal_count, rr._talking_food = 0.0, 0, False
         for change in (patch.object(rr, "USE_MEMORY", False), patch.object(rr, "USE_WEATHER", False), patch("builtins.print")):
             change.start()
             self.addCleanup(change.stop)
@@ -52,6 +52,7 @@ class BoredReply(unittest.TestCase):
         for said in ("아니 싫어 다른거 추천해달라니까", "싫어. 싫어. 다른 거.", "다른 거 추천해줘", "그거 말고 다른 거 없어?", "로비야, 힘심해.", "힘심해 힘심해"):
             self.assertIsNone(rr.refusal_answer(said, history), said)
             self.assertTrue(rr.wants_idea(said), said)
+        rr._refusal_count = 2
         for said in ("싫어", "싫다고", "그만하라니까", "싫다니까 다른 거 말고"):
             self.assertEqual(rr.refusal_answer(said, history), rr.STOP_SUGGEST, said)
         for said in ("다른 거 먹을래", "저녁 메뉴 추천해줘", "안녕"):
@@ -64,6 +65,19 @@ class BoredReply(unittest.TestCase):
         self.assertIn("우리 손뼉 쳐 볼까요?", self.asked[0])
         self.reply("안녕", "안녕하세요!")
         self.assertNotIn("이미 권한 말", self.asked[0])
+
+    def test_refused_menu_gets_another_menu(self):            # 12/30 메뉴를 처음 거절했는데 "더 권하지 않을게요"
+        rr._last_refusal_t, rr._refusal_count = rr.time.time(), 5   # 앞에서 활동을 여러 번 거절한 뒤
+        self.reply("저녁 뭐 먹을까?", "따뜻한 된장찌개 어떠세요?")
+        for said in ("싫어", "아니 저녁 메뉴 다른 거 된장찌개 말고", "싫어", "다른 거 추천해줘", "싫어"):
+            self.assertEqual(self.reply(said, "에이, 그럼 비빔밥은 어떠세요?"), "에이, 그럼 비빔밥은 어떠세요?")
+            self.assertIn(rr.FOOD_HINT, self.asked[0])
+            self.assertIn("된장찌개", self.asked[0])
+            self.assertNotIn(rr.BORED_HINT, self.asked[0])
+        self.reply("심심해", "손뼉 쳐 보실래요?")
+        self.assertNotIn(rr.FOOD_HINT, self.asked[0])
+        self.reply("싫어", "그림 그려 보실래요?")
+        self.assertIn(rr.REFUSE_HINT, self.asked[0])
 
     def test_first_refusal_is_received_warmly(self):
         rr._last_refusal_t = 0.0

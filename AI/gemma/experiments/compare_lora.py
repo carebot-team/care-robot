@@ -21,7 +21,7 @@ TALKS = [   # 한 줄이 이어지는 대화 하나. 앞쪽은 2026-12-30 실제
     ["어제 잠을 못 잤어", "왜 그럴까?"],
     ["허리가 아파"],
     ["나 오늘 시장 다녀왔어", "내가 어디 다녀왔다고 했지?"],
-    ["배고픈데 뭐 먹을까?"],
+    ["배고픈데 뭐 먹을까?", "싫어"],
     ["너는 뭘 할 수 있어?"],
     ["손주가 상 받았대"],
 ]
@@ -42,7 +42,7 @@ def ask(messages, temperature, scale):
 def talk(lines, scale, first_temperature):
     """모비와 똑같은 힌트와 거르기를 거친 대답. [(모델이 처음 한 말, 모비가 할 말, 초)]"""
     rt._refused.clear()
-    rt._last_refusal_t, rt._idea_count = 0.0, 0
+    rt._last_refusal_t, rt._refusal_count, rt._idea_count, rt._talking_food = 0.0, 0, 0, False
     rt._suggested.clear()
     history, answers = [], []
     for said in lines:

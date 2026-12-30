@@ -1,4 +1,4 @@
-"""같은 말에 학습한 Gemma(Q LoRA)와 학습 전 Gemma가 어떻게 대답하는지 나란히 보여 준다.
+"""같은 말에 학습한 Gemma(Q LoRA)와 학습 전 Gemma가 어떻게 대답하는지, 온도 0과 0.6에서 나란히 보여 준다.
 
 Orin에서 PC Gemma가 켜져 있을 때 실행한다. 실행 중인 모비의 설정은 바꾸지 않는다 (요청마다 LoRA 배율만 다르게 보냄).
   python3 ~/care-robot-gemma/AI/gemma/experiments/compare_lora.py
@@ -27,16 +27,19 @@ TALKS = [   # 한 줄이 이어지는 대화 하나. 앞쪽은 2026-12-30 실제
 ]
 
 
+WAYS = (("학습 O", 1.0, 0.0), ("학습 X", 0.0, 0.0), ("학습 O 다양", 1.0, 0.6), ("학습 X 다양", 0.0, 0.6))   # 이름, LoRA 배율, 온도
+
+
 def ask(messages, temperature, scale):
     body = {"messages": messages, "max_tokens": rt.SLM_MAX_TOKENS,
-            "temperature": rt.SLM_TEMPERATURE if temperature is None else temperature,
+            "temperature": temperature,
             "chat_template_kwargs": {"enable_thinking": False}, "lora": [{"id": 0, "scale": scale}]}
     request = urllib.request.Request(rt.SLM_URL, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(request, timeout=30) as response:
         return json.load(response)["choices"][0]["message"]["content"].strip()
 
 
-def talk(lines, scale):
+def talk(lines, scale, first_temperature):
     """모비와 똑같은 힌트와 거르기를 거친 대답. [(모델이 처음 한 말, 모비가 할 말, 초)]"""
     rt._refused.clear()
     rt._last_refusal_t, rt._idea_count = 0.0, 0
@@ -45,7 +48,7 @@ def talk(lines, scale):
         raw = []
 
         def chat(messages, temperature):
-            raw.append(ask(messages, temperature, scale))
+            raw.append(ask(messages, first_temperature if temperature is None else temperature, scale))
             return raw[-1]
 
         rt.slm_chat_fit = chat
@@ -62,15 +65,15 @@ def main():
     same = total = 0
     for lines in TALKS:
         print("-" * 60)
-        for said, trained, base in zip(lines, talk(lines, 1.0), talk(lines, 0.0)):
+        for said, *answers in zip(lines, *(talk(lines, scale, heat) for _, scale, heat in WAYS)):
             total += 1
-            same += trained[0] == base[0]
+            same += answers[0][0] == answers[1][0]
             print(f"나: {said}")
-            for name, (raw, line, spent) in (("학습 O", trained), ("학습 X", base)):
+            for (name, _, _), (raw, line, spent) in zip(WAYS, answers):
                 dropped = f"   (처음 한 말은 걸러짐: {raw})" if raw and rt.clean_reply(raw) != line else ""
                 print(f"  {name}: {line}  [{spent:.1f}초]{dropped}")
     print("-" * 60)
-    print(f"{total}개 중 {same}개가 똑같음" + (" → 이 서버는 요청별 LoRA 배율을 받지 않는 것 같습니다" if same == total else ""))
+    print(f"{total}개 중 {same}개가 학습 O와 X에서 똑같음" + (" → 이 서버는 요청별 LoRA 배율을 받지 않는 것 같습니다" if same == total else ""))
 
 
 if __name__ == "__main__":

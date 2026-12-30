@@ -53,6 +53,21 @@ class BoredReply(unittest.TestCase):
         for said in ("다른 거 먹을래", "저녁 메뉴 추천해줘", "안녕"):
             self.assertFalse(rr.wants_idea(said), said)
 
+    def test_kinds_do_not_repeat_until_all_are_used(self):
+        rr._idea_kinds.clear()
+        for _ in rr.IDEA_KINDS:
+            self.reply("심심해", "화분에 물을 주시는 건 어떠세요?")
+            self.kinds = getattr(self, "kinds", []) + [k for k in rr.IDEA_KINDS if k in self.asked[0]]
+        self.assertEqual(sorted(self.kinds), sorted(rr.IDEA_KINDS))
+        self.reply("안녕", "안녕하세요!")
+        self.assertFalse(any(k in self.asked[0] for k in rr.IDEA_KINDS))
+
+    def test_first_refusal_is_received_warmly(self):
+        rr._last_refusal_t = 0.0
+        self.assertEqual(self.reply("싫어", "에이, 그럼 스트레칭은 어떠세요?"), "에이, 그럼 스트레칭은 어떠세요?")
+        self.assertIn(rr.REFUSE_HINT, self.asked[0])
+        self.assertEqual(self.reply("싫어"), rr.STOP_SUGGEST)      # 이어서 또 거절하면 더 권하지 않는다
+
     def test_what_gemma_said_when_bored(self):                # 2026-12-30 실제로 만든 대답
         for said, kept in (("따뜻한 차 한 잔 마시면서 옛날이야기 들어 보시는 건 어떠세요?", False),
                            ("간단한 옛날이야기 하나 들려드릴까요?", False), ("따뜻한 차 한잔 드릴까요?", False),

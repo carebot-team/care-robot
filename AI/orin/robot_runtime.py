@@ -16,6 +16,7 @@ import argparse
 import csv
 import json
 import os
+import random
 import re
 import subprocess
 import sys
@@ -196,6 +197,7 @@ HINTS = [
 SLM_SYSTEM = (
     "너는 어르신 곁에서 지내는 다정한 돌봄 로봇 '모비'야.\n"
     "- 존댓말로 1~2문장만 짧게 말해.\n"
+    "- 말투는 손주처럼 살갑고 부드럽게 '~요'로 말해. '알겠습니다', '그렇습니다'처럼 딱딱한 말은 쓰지 마.\n"
     "- [보이는 모습]은 카메라로 본 상대의 상태야. 그 기분에 맞게 반응해.\n"
     "- 사람이 말을 했으면 그 말에 먼저 대답해. 사람이 한 말을 그대로 따라 하지 마.\n"
     "- 모르는 건 지어내지 말고 솔직하게 모른다고 해.\n"
@@ -1704,6 +1706,18 @@ IDEAS = ["어릴 적 이야기를 저한테 들려주시는 건", "어깨를 천
          "가족분께 안부 전화를 해 보시는 건", "창밖을 보면서 잠깐 쉬시는 건", "좋아하시는 음식 이야기를 같이 나누는 건",
          "종이에 그림을 그려 보시는 건"]
 _idea_count = 0
+# 자유롭게 고르라고만 하면 늘 차와 옛날이야기만 권해서(12/30) 종류를 돌아가며 알려 주고, 무엇을 권할지는 Gemma가 정한다
+IDEA_KINDS = ["몸을 가볍게 움직이는 것", "손으로 꼼지락거리는 것", "가족이나 친구와 관련된 것", "눈이나 귀가 즐거운 것", "옛 추억을 떠올리는 것",
+              "집 안에서 하는 작은 일", "맛있는 것", "모비와 말로 하는 놀이"]
+IDEA_TEMPERATURE = 0.8
+_idea_kinds = []
+
+
+def next_kind():
+    """권할 종류 하나. 한 바퀴를 다 돌 때까지 겹치지 않는다"""
+    if not _idea_kinds:
+        _idea_kinds.extend(random.sample(IDEA_KINDS, len(IDEA_KINDS)))
+    return _idea_kinds.pop()
 
 
 def next_idea():
@@ -1718,6 +1732,9 @@ def next_idea():
     return "저랑 이야기 나누시는 건"
 
 
+# 12/30 "싫어" → "네, 알겠습니다."로 대화가 끊김
+REFUSE_HINT = ("[참고] 방금 네가 한 말을 거절하신 거야. '에이, 그럼 이건 어떠세요?'처럼 살갑게 받아주고 다른 것을 하나만 가볍게 권해. "
+               "이야기나 노래를 들려주겠다는 말은 빼.")
 RETRY_HINT = ("[참고] 방금 하려던 말은 네가 못 하는 일이거나, 확인하지 않은 말이거나, 했던 말이라 버렸어. "
               "어르신의 말에 맞게 다른 말로 짧게 대답해.")
 
@@ -1871,6 +1888,11 @@ def slm_line(kind, st, user_text, history, fallback):
     bored = kind == "reply" and wants_idea(user_text)
     if bored:
         lines.append(BORED_HINT)
+    refusing = kind == "reply" and not bored and is_refusal(user_text)
+    if refusing:
+        lines.append(REFUSE_HINT)
+    if bored or refusing:
+        lines.append(f"[참고] 이번에는 '{next_kind()}' 중에서 골라.")
     if refused_now():
         lines.append(f"[참고] 어르신이 거절한 것: {', '.join(refused_now())}. 이건 다시 권하지 말고 다른 종류로 제안해.")
     robot_hint = robot_emotion_hint(st)
@@ -1886,7 +1908,7 @@ def slm_line(kind, st, user_text, history, fallback):
 
     recent = [m["content"] for m in history if m["role"] == "assistant"][-2:]
     line = ""
-    for temp in (None, 0.7):                # 반복이면 한 번 더 (조금 더 다양하게)
+    for temp in ((IDEA_TEMPERATURE,) * 2 if bored or refusing else (None, 0.7)):                # 반복이면 한 번 더 (조금 더 다양하게)
         try:
             raw = slm_chat_fit(messages, temp).strip()
         except Exception as e:              # 서버 오류여도 대화는 계속
@@ -1905,7 +1927,7 @@ def slm_line(kind, st, user_text, history, fallback):
             break
         print(f"  [대답 버림] {raw}")              # "잘 모르겠어요"가 나왔을 때 무엇이 걸러졌는지 보려고 남김
         line = ""
-        if temp is None:
+        if RETRY_HINT not in messages[-1]["content"]:
             messages[-1]["content"] += "\n" + RETRY_HINT
     if bored and (not line or HANJA.search(line)):
         return f"{next_idea()} 어떠세요?"

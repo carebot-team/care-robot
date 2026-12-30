@@ -40,6 +40,7 @@ from care_interfaces.action import RegisterFace
 from care_interaction.dashboard_link import DashboardLink
 from care_interaction.people_state import PeopleState, person_dict
 from care_interaction.sound_watch import SoundWatch
+from care_interaction.talk_memory import TalkMemory
 from care_interaction.wake_gate import WakeGate
 from care_perception.people_utils import SCENE_ACTIONS, SCENE_EVENT_MAX_CHARS
 
@@ -342,7 +343,7 @@ class Conversation(Node):
 
     def run(self):
         rt = self.rt
-        histories = {}
+        memory = TalkMemory()
         last_opener = last_talk = last_trend_opener = 0.0
         last_by_key = {}
         fall_check, fall_check_at = None, 0.0   # 대답을 기다리는 낙상 안부 (CHECK_ON)
@@ -360,8 +361,7 @@ class Conversation(Node):
             log.flush()
 
         def session(st):
-            key = rt.current_user_id(st) or "__unidentified__"
-            return key, histories.setdefault(key, [])
+            return memory.session(rt.current_user_id(st), *self.people.company())
 
         def opener_ok(reason):
             """먼저 말 걸어도 되는지. 스스로 말 걸 때와 GREET 요청이 같은 간격 규칙을 쓴다."""
@@ -375,7 +375,7 @@ class Conversation(Node):
             line, t_line = self.say("reply", st, user_text, history)
             history += [{"role": "user", "content": f"[어르신의 말] {user_text}"},
                         {"role": "assistant", "content": line}]
-            histories[key] = history[-rt.HISTORY_TURNS * 2:]
+            memory.keep(key, history)
             write("대답", st, user_text, line, t_line)
 
         try:
@@ -429,7 +429,7 @@ class Conversation(Node):
                         line, t_line = self.say("opener", st, "", history, opener="appear")
                         last_by_key["appear"] = time.time()
                     history.append({"role": "assistant", "content": line})
-                    histories[key] = history[-rt.HISTORY_TURNS * 2:]
+                    memory.keep(key, history)
                     write("낙상안부" if action.type == RobotAction.CHECK_ON else "인사", st, "", line, t_line)
                     last_opener = last_talk = time.time()
 
@@ -456,7 +456,7 @@ class Conversation(Node):
                     key, history = session(st)
                     line, t_line = self.say("opener", st, "", history, opener=reason)
                     history.append({"role": "assistant", "content": line})
-                    histories[key] = history[-rt.HISTORY_TURNS * 2:]
+                    memory.keep(key, history)
                     write("먼저말걸기", st, "", line, t_line)
                     last_opener = time.time()
 

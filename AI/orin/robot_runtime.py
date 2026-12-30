@@ -185,9 +185,9 @@ HINTS = [
     (("무서", "겁나", "겁이", "두려"),
      "'무서우시겠어요'처럼 공감하고, 뭐가 무서운지 부드럽게 한 가지만 물어봐."),
     (("아까 내가", "내가 뭐라", "내가 말한", "내가 말했", "기억나", "기억해", "기억하니"),     # 11/19 v5: 없는 "따님"을 지어냄
-     "앞 대화나 [기억]에 있는 것만 말해. 없으면 지어내지 말고 '제가 그건 못 들었어요. 다시 말씀해 주실래요?'처럼 말해."),
+     "앞 대화나 [앞서 하신 말], [기억]에 있는 것만 말해. 없으면 지어내지 말고 '제가 그건 못 들었어요. 다시 말씀해 주실래요?'처럼 말해."),
     (("뭐 했", "뭐했", "뭘 했", "뭐 하였"),                   # 12/30 "오늘 실내에서 휴식을 취하셨어요"라고 지어냄
-     "앞 대화나 [기억]에 있는 것만 말해. 없으면 지어내지 말고 '저는 잘 모르겠어요. 오늘 뭐 하셨어요?'처럼 물어봐."),
+     "앞 대화나 [앞서 하신 말], [기억]에 있는 것만 말해. 없으면 지어내지 말고 '저는 잘 모르겠어요. 오늘 뭐 하셨어요?'처럼 물어봐."),
     # 짧은 말의 뜻을 놓치고 딴소리를 해서 넣음 (12/30 "바보야" → "저녁 식사로 따뜻한 국을 드릴까요?")
     (("바보", "파보", "빠보", "멍청", "꺼져", "닥쳐", "쓸모없"),
      "너에게 나쁜 말을 한 거야. 화내지 말고 '그렇게 말씀하시면 조금 속상해요'처럼 네 마음만 짧게 말해. 다른 이야기는 하지 마."),
@@ -1088,7 +1088,7 @@ def make_line(kind, st, user_text, image_bytes, history, opener=None):
         ask = f"{state_text(st)}\n(사람은 아직 말하지 않았어) 지금 상황을 보고 먼저 다정하게 한 마디 말을 걸어."
     else:
         ask = f"{state_text(st)}\n사람이 한 말: {user_text}"
-    messages = [{"role": "system", "content": PERSONA}] + history
+    messages = [{"role": "system", "content": PERSONA}] + history[-HISTORY_TURNS * 2:]
     messages.append({"role": "user", "content": ask, "images": [image_bytes]})
     line = vlm_chat(messages, max_tokens=100).strip()
     if not line or HANJA.search(line):      # 비었거나 한자가 섞이면 템플릿으로 대신
@@ -1895,6 +1895,33 @@ def fit_history(fixed_chars, history):
     return [m for pair in pairs for m in pair]
 
 
+# 최근 문답(HISTORY_TURNS)보다 앞에서 하신 말은, 다시 물으시거나 같은 이야기를 꺼내실 때만 보낸다. 늘 보내면 지난 이야기만 되풀이한다
+RECALL = re.compile(r"아까|기억|(?:했|그랬|갔|왔|먹었|였|였었|말했)(?:지|더라|나|었지)\W*$|라고 ?했|다고 ?했|뭐였|누구였|어디였")
+SAID_TAG = "[어르신의 말] "
+BEFORE_CHARS = 160
+
+
+def _stems(text):
+    return {w[:2] for w in re.findall(r"[가-힣]{2,}", text)} - {"오늘", "내일", "어제", "그거", "이거", "지금", "너무", "정말", "진짜", "모비", "내가", "제가", "그냥"}
+
+
+def said_before(user_text, history, kept_turns):
+    """Gemma에 보내는 최근 문답보다 앞에서 어르신이 하신 말 한 줄. 필요 없으면 None"""
+    answers = [i for i, m in enumerate(history) if m["role"] == "assistant"]
+    first = answers[-kept_turns] - 1 if kept_turns and len(answers) >= kept_turns else len(history)
+    recall, stems, picked = bool(RECALL.search(user_text or "")), _stems(user_text or ""), []
+    for m in history[:max(first, 0)]:
+        said = m["content"].removeprefix(SAID_TAG).strip()
+        if (m["role"] != "user" or said in picked or len(re.findall(r"[가-힣]", said)) < 4 or QUESTION.search(said)
+                or is_refusal(said) or wants_idea(said)):
+            continue
+        if recall or stems & _stems(said):
+            picked.append(said)
+    while picked and len(" / ".join(picked)) > BEFORE_CHARS:
+        picked.pop(0)
+    return f"[앞서 하신 말] {' / '.join(picked)}" if picked else None
+
+
 def slm_chat_fit(messages, temperature):
     """slm_chat과 같되, 서버가 400(문맥 2048토큰 초과 등)으로 거절하면 대화 기록을 빼고 한 번만 다시 요청.
     글자 수 한도(SLM_PROMPT_CHARS)는 토큰 수의 어림값이라 드물게 넘을 수 있어서 둠.
@@ -2008,7 +2035,13 @@ def slm_line(kind, st, user_text, history, fallback):
     if robot_hint:
         lines.append(robot_hint)
     current = "\n".join(lines)
-    messages += fit_history(len(messages[0]["content"]) + len(current), history)
+    fitted = fit_history(len(messages[0]["content"]) + len(current), history[-HISTORY_TURNS * 2:])
+    if kind == "reply":
+        before = said_before(user_text, history, sum(m["role"] == "assistant" for m in fitted))
+        if before:
+            current = f"{before}\n{current}"
+            fitted = fit_history(len(messages[0]["content"]) + len(current), history[-HISTORY_TURNS * 2:])
+    messages += fitted
     messages.append({"role": "user", "content": current})
     # 날씨를 말해도 되는 경우: 날씨 이야기 중일 때 (실제 값도 이때만 넣음)
     real_weather = any("날씨:" in l for l in lines) or (bool(lines) and lines[0].startswith("[지금 상황]")

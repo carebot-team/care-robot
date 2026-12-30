@@ -44,6 +44,7 @@ class PeopleState:
         self.timeline = deque()               # (시각, 사람 수, 감정, 행동)
         self.last_timeline = float("-inf")
         self.last_seen = float("-inf")
+        self.left_at = float("-inf")          # 마지막으로 아무도 안 보이게 된 시각
         self.last_message = float("-inf")
         self.people = []
         self.state = None                     # {"present", "emotion", "action"}
@@ -58,6 +59,8 @@ class PeopleState:
                 self.last_seen = now
                 self.people = people
             elif now - self.last_seen >= ABSENT_AFTER_SEC:
+                if self.people:
+                    self.left_at = now
                 self.people = []
             first = self.people[0] if self.people else None
             self.baseline.update(now, bool(first and face_found(first)), first["valence"] if first else None)
@@ -85,6 +88,11 @@ class PeopleState:
     def fresh(self, now, max_age):
         with self.lock:
             return now - self.last_message <= max_age
+
+    def company(self):
+        """(보이는 사람 수, 마지막으로 아무도 안 보이게 된 시각)"""
+        with self.lock:
+            return len(self.people), self.left_at
 
     def bearings(self):
         """보이는 사람들의 방향(카메라 정면이 0, 왼쪽이 +인 라디안). 위치를 모르는 사람이 있으면 빈 목록"""

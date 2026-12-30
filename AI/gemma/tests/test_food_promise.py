@@ -1,15 +1,11 @@
-"""로봇이 몸으로 못 하는 음식 약속을 권하는 말로 바꾸는지 확인한다. robot_runtime은 카메라 모듈이 필요해 규칙만 꺼내 본다."""
+"""로봇이 못 하는 약속을 찾아내고, 음식 약속은 권하는 말로 바꾸는지 확인한다."""
 
 from pathlib import Path
-import re
+import sys
 import unittest
 
-SOURCE = (Path(__file__).resolve().parents[2] / "orin/robot_runtime.py").read_text(encoding="utf-8")
-RULES = {"re": re}
-exec(re.search(r"^COOK_PROMISE = .*?(?=^THING_TALK)", SOURCE, re.S | re.M).group(0), RULES)
-offer_only = RULES["offer_only"]
-exec(re.search(r"^PROMISE_BODY = .*?(?=^PROMISE_HELP)", SOURCE, re.S | re.M).group(0), RULES)
-cannot_do = RULES["cannot_do"]
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "orin"))
+from robot_runtime import cannot_do, offer_only  # noqa: E402
 
 
 class FoodPromise(unittest.TestCase):

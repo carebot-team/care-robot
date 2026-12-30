@@ -45,7 +45,7 @@ flowchart TB
 
 | 분야 | 지금 되는 것 | 남은 일 |
 |---|---|---|
-| [얼굴 화면](firmware/esp32_face/README.md) | 표정 17개를 실물 보드에서 표시, PC 시뮬레이터 | 머리 터치와 시리얼 통신 |
+| [얼굴 화면](firmware/esp32_face/README.md) | 표정 17개를 실물 보드에서 표시, 머리 터치와 Orin 시리얼 통신, PC 시뮬레이터 | 감정 노드까지 이은 시험 |
 | [음성 대화](AI/README.md) | Gemma 대화, "모비야" 호출, 낙상 호소 대응 | 실제 XVF3800 마이크로 확인, ROS 대화 노드를 Gemma로 전환 |
 | [ROS 2](ros2_ws/src/README.md) | 사람 인식 노드와 대시보드를 Orin에서 실행, Gazebo용 낙상 접근 흐름 | 시리얼 브리지와 터치 감정 노드를 전체 실행에 연결, 실물 주행 |
 | [서보](ros2_ws/src/care_hardware/README.md) | 가짜 서보로 목·팔 움직임 계산 | 실제 STS3215 구동 |

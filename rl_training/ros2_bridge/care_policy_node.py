@@ -36,6 +36,7 @@ from rl_training.common.safety_shield import SafetyShield
 from rl_training.common.schema import (
     DEPTH_GRID_SIZE,
     ESP32_FACES,
+    GEMMA_SCHEMA_VERSION,
     QWEN_SCENE_ACTIONS,
     TOTAL_ACTION_DIM,
     CameraPerceptionPacket,
@@ -194,6 +195,7 @@ class PolicyRuntimeAdapter:
     # Last-resort limit. fall_response.py can take 112 s (approach 60 + check-on 20 + speaking 20 + reply 12),
     # so keep this >= that; matches touch_emotion.py fall_pause_s.
     FALL_CONFIRMED_DECAY_SEC = 120.0
+    SITTING_TORSO_DEG = 20.0
 
     def __init__(
         self,
@@ -251,6 +253,8 @@ class PolicyRuntimeAdapter:
         self._prev_raw_action: np.ndarray | None = None
         self._last_chat_time_sec: float = -3600.0
         self._scene_context: tuple[float, str, str] | None = None  # (stamp, person_id, action)
+        self._torso: tuple[float, float] | None = None  # (stamp, torso angle in deg from the pose model)
+        self._posture: tuple[float, str] | None = None  # (stamp, "standing"/"sitting"/"lying" from Gemma)
         self._transitions: dict[str, list[np.ndarray | float]] = {
             "obs": [],
             "action": [],
@@ -421,6 +425,7 @@ class PolicyRuntimeAdapter:
                 fall_prob=prev.fall_prob,
                 fall_level=prev.fall_level,
                 fall_hold_sec=prev.fall_hold_sec,
+                torso_angle_deg=self._torso_angle(now_sec),
                 appearance_sig=app_sig,
                 identity_source=identity_source,
                 identity_mismatch=identity_mismatch,
@@ -428,6 +433,22 @@ class PolicyRuntimeAdapter:
                 depth_grid=prev.depth_grid,
             )
         )
+
+    def ingest_posture(self, now_sec: float, torso_angle_deg: float) -> None:
+        """Ingest `/perception/posture` (5 Hz torso tilt: 0 = upright, 90 = lying) for obs[9]."""
+        if not np.isfinite(torso_angle_deg):
+            return
+        self._torso = (now_sec, float(np.clip(torso_angle_deg, 0.0, 90.0)))
+        if self.aggregator.camera.person_detected:
+            self.aggregator.camera.torso_angle_deg = self._torso_angle(now_sec)
+
+    def _torso_angle(self, now_sec: float) -> float:
+        """Measured torso tilt (at most 1 s old). A person sitting toward the camera also measures ~0 deg,
+        so a recent Gemma "sitting" raises it to SITTING_TORSO_DEG, far below the fall range (~80 deg)."""
+        angle = self._torso[1] if self._torso is not None and now_sec - self._torso[0] <= 1.0 else 0.0
+        if self._posture is not None and self._posture[1] == "sitting" and now_sec - self._posture[0] <= 12.0:
+            angle = max(angle, self.SITTING_TORSO_DEG)
+        return angle
 
     def ingest_scene_context(self, now_sec: float, payload: dict[str, Any]) -> None:
         """Ingest `/perception/scene_context` (or `/perception/gemma_context`) JSON.
@@ -439,7 +460,14 @@ class PolicyRuntimeAdapter:
         if not isinstance(payload, dict) or not payload:
             return
         pkt = parse_gemma_scene_context(payload, now_sec=now_sec)
-        vlm_res = self.aggregator.update_gemma_vlm(pkt, now_sec=now_sec)
+        last = self.aggregator.gemma
+        if "schema_version" not in payload and last.schema_version == GEMMA_SCHEMA_VERSION and last.stamp >= 0.0:
+            # The legacy message repeats at 5 Hz without obs[53..59]; it must not erase the last gemma_scene_v2 values.
+            vlm_res = {"filtered_non_real": False}
+        else:
+            vlm_res = self.aggregator.update_gemma_vlm(pkt, now_sec=now_sec)
+        if "posture" in payload:
+            self._posture = (now_sec, str(payload["posture"]))
 
         pid = pkt.person_id
         act = pkt.action
@@ -887,6 +915,7 @@ class CarePolicyNode(Node):  # pragma: no cover - requires ROS 2 Jazzy + care_in
         self.create_subscription(PersonArray, "/perception/people", self._on_people, 10)
         self.create_subscription(String, "/perception/scene_context", self._on_scene_context, 1)
         self.create_subscription(String, "/perception/gemma_context", self._on_scene_context, 1)
+        self.create_subscription(String, "/perception/posture", self._on_posture, 1)
         self.create_subscription(FallEvent, "/perception/fall", self._on_fall, 10)
         self.create_subscription(Touch, "/hardware/touch", self._on_touch, 10)
         self.create_subscription(BodyEvent, "/hardware/body", self._on_body, 10)
@@ -954,6 +983,13 @@ class CarePolicyNode(Node):  # pragma: no cover - requires ROS 2 Jazzy + care_in
             return
         if isinstance(payload, dict):
             self.adapter.ingest_scene_context(self._now_sec(), payload)
+
+    def _on_posture(self, msg: Any) -> None:
+        try:
+            angle = float(json.loads(msg.data)["torso_angle_deg"])
+        except (ValueError, KeyError, TypeError):
+            return
+        self.adapter.ingest_posture(self._now_sec(), angle)
 
     def _on_fall(self, msg: Any) -> None:
         self.adapter.ingest_fall_event(

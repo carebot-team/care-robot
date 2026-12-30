@@ -192,3 +192,23 @@ def test_face_is_sent_again_when_the_fall_response_lets_go(node):
     assert node._last_expr_key and not ended
     CarePolicyNode._on_expression(node, SimpleNamespace(face="neutral"))
     assert node._last_expr_key is None and ended == [10.0]
+
+
+def _lean_in(adapter, person_id, start):
+    """Stand at 1.1 m, then come to 0.45 m within 0.8 s, as the camera reports it at 5 Hz."""
+    for i, z in enumerate([1.1] * 5 + [0.94, 0.78, 0.61, 0.45, 0.45]):
+        person = dict(person_id=person_id, id_confidence=0.9, x=0.0, y=0.0, z=z, action="none", face_emotion="neutral")
+        adapter.ingest_person_array(start + i * 0.2, "camera", [person])
+
+
+def test_a_registered_person_leaning_in_stays_close(adapter):
+    _lean_in(adapter, "ga_bin", 1.0)
+    before = adapter.aggregator.get_person_memory("ga_bin")[0]
+    for k in range(4):
+        _lean_in(adapter, "ga_bin", 10.0 + 10 * k)
+    assert adapter.aggregator.get_person_memory("ga_bin")[0] >= before
+
+
+def test_a_guest_rushing_in_counts_once(adapter):
+    _lean_in(adapter, "guest_1", 1.0)
+    assert adapter.aggregator.person_memory["guest_1"]["negative_events"] == 1.0

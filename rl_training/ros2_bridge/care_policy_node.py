@@ -320,6 +320,7 @@ class PolicyRuntimeAdapter:
     """Framework-agnostic 10 Hz inference + Shadow Mode + RLPD transition logger."""
 
     FALL_SUSPECT_DECAY_SEC = 10.0
+    CROWDING_ONCE_SEC = 5.0  # one rush toward the robot spans several camera frames; count it once
     FALL_TAKEN_SEC = 2.0  # fall_response.py shows its worried face at once when it takes a fall
     # Last-resort limit. fall_response.py can take 112 s (approach 60 + check-on 20 + speaking 20 + reply 12),
     # so keep this >= that; matches touch_emotion.py fall_pause_s.
@@ -408,6 +409,7 @@ class PolicyRuntimeAdapter:
         self._prev_obs: np.ndarray | None = None
         self._prev_raw_action: np.ndarray | None = None
         self._last_chat_time_sec: float = -3600.0
+        self._last_crowding_sec: float = -1000.0
         self._scene_context: tuple[float, str, str] | None = None  # (stamp, person_id, action)
         self._torso: tuple[float, float] | None = None  # (stamp, torso angle in deg from the pose model)
         self._posture: tuple[float, str] | None = None  # (stamp, "standing"/"sitting"/"lying" from Gemma)
@@ -616,7 +618,11 @@ class PolicyRuntimeAdapter:
         if prev_rec is not None:
             dt_p = max(0.02, now_sec - prev_rec[1])
             closing_mps = (prev_rec[0] - dist_m) / dt_p
-            if dt_p <= 1.5 and closing_mps >= 0.55 and dist_m <= 0.72:
+            # A registered person who leans in is not rude. Counting that made the robot wary of its own family.
+            registered = pid != "unknown" and conf >= 0.45 and not pid.startswith("guest_")
+            crowding = dt_p <= 1.5 and closing_mps >= 0.55 and dist_m <= 0.72 and not registered
+            if crowding and now_sec - self._last_crowding_sec >= self.CROWDING_ONCE_SEC:
+                self._last_crowding_sec = now_sec
                 intimacy, p_fam, imp = self.aggregator.record_social_interaction(
                     pid, "rude_approach", intensity=1.0, dt=dt_p
                 )

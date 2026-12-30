@@ -55,6 +55,7 @@ class SafetyShield:
     FROWN_CAUTION = 0.65
     ALARMED_CAUTION = 0.72  # above this, even a friendly gesture does not hide the worry
     PUZZLED_CAUTION = 0.42
+    CRY_VALENCE = -0.70  # cry along only with a very sad face (valence relative to that person's usual face)
     FACE_HYSTERESIS = 0.20  # once a caution level shows on the face, caution must fall this far below it to clear
     DRIVE_FLOOR_SCAN_PITCH_RAD = -0.18  # -10.3 deg downward tilt while driving to spot low obstacles below LiDAR
 
@@ -799,7 +800,7 @@ class SafetyShield:
         friendly = cam.qwen_action in ("wave", "smile", "clap", "hug")
         wary = alarmed or (self._wary(emo.caution, self.FROWN_CAUTION) and not friendly)
         # Looking down (reading, using a phone) is not sadness by itself: it needs a sad face or sad words too
-        looks_sad = cam.face_emotion == "sad" or cam.valence <= -0.3 or mic.utterance_sentiment < -0.2
+        looks_sad = cam.face_emotion == "sad" or cam.valence <= -0.4 or mic.utterance_sentiment < -0.2
         head_down = cam.qwen_action == "head_down"
 
         # 1) Determine EmotionState.mood (6 official values matching ROBOT_MOOD_KO)
@@ -834,7 +835,7 @@ class SafetyShield:
         elif mood == "worried":
             face, gesture = "worried", "nod"
         elif mood == "sad":
-            face, gesture = ("cry" if intensity > 0.85 else "sad"), "droop"
+            face, gesture = ("cry" if cam.face_emotion == "sad" and cam.valence <= self.CRY_VALENCE else "sad"), "droop"
         elif mood == "sulky":
             face = "sad" if intensity >= 0.65 else "confused"
             gesture = "droop"

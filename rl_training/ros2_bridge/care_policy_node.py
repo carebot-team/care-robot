@@ -242,6 +242,54 @@ class SteadyFace:
         return face
 
 
+class UsualValence:
+    """The expression model reads some calm faces as negative (measured: about -0.35 for a neutral face).
+
+    Learn each person's usual value while Gemma calls the face neutral, and return the valence relative to it.
+    -1, 0 (now the usual face) and +1 keep their meaning, as in the simulator the policy was trained in.
+    """
+
+    MIN_SAMPLES = 15  # 3 s at 5 Hz
+    RATE = 0.02  # about 10 s at 5 Hz
+    LIMIT = 0.6
+
+    def __init__(self) -> None:
+        self._usual: dict[str, tuple[float, int]] = {}
+
+    def update(self, person_id: str, valence: float, neutral: bool) -> float:
+        if not math.isfinite(valence):
+            return 0.0
+        mean, count = self._usual.get(person_id, (0.0, 0))
+        if neutral:
+            count += 1
+            mean += (valence - mean) * max(self.RATE, 1.0 / count)
+            self._usual[person_id] = (mean, count)
+        if count < self.MIN_SAMPLES:
+            return valence
+        usual = float(np.clip(mean, -self.LIMIT, self.LIMIT))
+        room = 1.0 + usual if valence < usual else 1.0 - usual
+        return float(np.clip((valence - usual) / room, -1.0, 1.0))
+
+
+class CryLimit:
+    """Cry for a few seconds, then stay sad: a robot that keeps crying is a burden, not a comfort."""
+
+    CRY_SEC = 4.0
+    REST_SEC = 20.0
+
+    def __init__(self) -> None:
+        self._since: float | None = None
+
+    def update(self, face: str, now_sec: float) -> str:
+        if self._since is not None and not 0.0 <= now_sec - self._since < self.CRY_SEC + self.REST_SEC:
+            self._since = None
+        if face != "cry":
+            return face
+        if self._since is None:
+            self._since = now_sec
+        return "cry" if now_sec - self._since < self.CRY_SEC else "sad"
+
+
 class PolicyRuntimeAdapter:
     """Framework-agnostic 10 Hz inference + Shadow Mode + RLPD transition logger."""
 
@@ -281,6 +329,8 @@ class PolicyRuntimeAdapter:
         self._tilt_sec: float = -1000.0
         self._organic_sec: float = -1000.0
         self._steady_face = SteadyFace()
+        self._cry_limit = CryLimit()
+        self._usual_valence = UsualValence()
         self.shadow_mode = shadow_mode
         self.log_dir = log_dir
 
@@ -450,7 +500,9 @@ class PolicyRuntimeAdapter:
                 self._scene_context = None
             elif (now_sec - sc_stamp) <= self.SCENE_ACTION_HOLD_SEC and sc_pid == pid and sc_act in QWEN_SCENE_ACTIONS:
                 act_name = sc_act
-        valence = float(primary.get("valence", 0.0))
+        valence = self._usual_valence.update(
+            pid, float(primary.get("valence", 0.0)), neutral=emo_name == "neutral" and face_visible and act_name == "none"
+        )
         # Estimate arousal proxy from discrete emotion & action until Person.msg adds arousal
         arousal = (
             0.08
@@ -941,7 +993,8 @@ class PolicyRuntimeAdapter:
         if cmd.yielded_to_fall_response:
             self._steady_face.reset()  # fall_response.py owns the face now
         else:
-            cmd.esp32_expression = self._steady_face.update(cmd.esp32_expression, now_sec)
+            face = self._cry_limit.update(cmd.esp32_expression, now_sec)
+            cmd.esp32_expression = self._steady_face.update(face, now_sec)
 
         if self._prev_obs is not None and self._prev_raw_action is not None:
             self._transitions["obs"].append(self._prev_obs)

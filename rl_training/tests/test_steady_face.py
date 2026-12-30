@@ -6,7 +6,7 @@ import pytest
 from rl_training.common.safety_shield import SafetyShield
 from rl_training.common.schema import CameraPerceptionPacket, HighLevelIntent, MicInteractionPacket, PolicyAction
 from rl_training.common.state_aggregator import StateAggregator
-from rl_training.ros2_bridge.care_policy_node import SteadyFace
+from rl_training.ros2_bridge.care_policy_node import CryLimit, SteadyFace, UsualValence
 
 
 def changes(faces):
@@ -88,3 +88,39 @@ def test_a_touch_does_not_wait_for_the_hold():
     steady.release()
     assert steady.update("love", 0.2) == "love"
     assert steady.update("worried", 0.3) == "love"  # only one change is let through
+
+
+def test_a_usual_face_read_as_negative_becomes_zero():
+    usual, rng = UsualValence(), np.random.default_rng(0)
+    for _ in range(100):
+        last = usual.update("elder", -0.35 + rng.uniform(-0.2, 0.12), neutral=True)  # measured on a neutral face
+    assert abs(last) < 0.35
+    assert abs(usual.update("elder", -0.37, neutral=False)) < 0.1
+    assert usual.update("elder", -0.55, neutral=False) > -0.4  # the lowest neutral reading is not sadness
+    assert usual.update("elder", -0.85, neutral=False) <= SafetyShield.CRY_VALENCE
+    assert usual.update("elder", -1.0, neutral=False) == -1.0
+    assert usual.update("guest", -0.35, neutral=False) == -0.35  # learned per person
+
+
+def test_a_sad_face_does_not_become_the_usual_face():
+    usual = UsualValence()
+    for _ in range(200):
+        usual.update("elder", -0.9, neutral=False)
+    assert usual.update("elder", -0.9, neutral=False) == -0.9
+
+
+def test_crying_stops_after_four_seconds():
+    limit = CryLimit()
+    shown = [limit.update("cry", t * 0.1) for t in range(200)]
+    assert shown[:40] == ["cry"] * 40 and set(shown[40:]) == {"sad"}
+    assert limit.update("happy", 20.0) == "happy"
+    assert limit.update("cry", 30.0) == "cry"
+
+
+@pytest.mark.parametrize("valence, face", [(-0.6, "sad"), (-0.7, "cry")])
+def test_cry_threshold(valence, face):
+    agg = StateAggregator()
+    agg.update_camera(CameraPerceptionPacket(
+        stamp=1.0, person_detected=True, num_people=1, person_id="elder", face_match_conf=0.9,
+        rel_dist_m=1.2, face_emotion="sad", valence=valence))
+    assert SafetyShield().filter(PolicyAction(intent=HighLevelIntent.WAIT), agg).esp32_expression == face

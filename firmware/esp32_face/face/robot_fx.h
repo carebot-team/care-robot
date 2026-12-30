@@ -1,7 +1,7 @@
 #ifndef ROBOT_FX_H
 #define ROBOT_FX_H
 
-/* 로봇 눈 주변 효과 (통통 튀기·반짝이·볼터치·눈물·땀·하트·zzz·느낌표)
+/* 로봇 눈 주변 효과 (통통 튀기·반짝이·볼터치·눈물·땀·하트·zzz·느낌표·떨림)
  * kawaii_face 의 효과 아이디어를 작은 도형 + lv_anim 으로 다시 만든 것.
  * robot_eyes.c 안에서만 쓴다. */
 
@@ -20,6 +20,7 @@ enum {
     FX_ZZZ     = 1 << 7, /* 오른쪽 눈 위로 떠오르는 Z Z Z (졸림) */
     FX_JUMP    = 1 << 8, /* 켜질 때 얼굴이 한 번 펄쩍 (놀람). FX_BOUNCE 와 같이 쓰지 않는다 */
     FX_BANG    = 1 << 9, /* 오른쪽 눈 바깥 위에 튀어나오는 느낌표 (놀람) */
+    FX_TREMBLE = 1 << 10, /* 눈이 가끔 좌우로 짧게 떨림 (걱정) */
 };
 
 /* 눈 하나의 지금 위치·크기 (화면 가운데 기준, 눈 중심) — 효과 위치 계산용 */
@@ -36,6 +37,9 @@ void robot_fx_set(uint32_t fx);
 
 /* 지금 통통 튀는 만큼의 세로 이동량 (px) */
 int32_t robot_fx_bounce_y(void);
+
+/* 지금 떨리는 만큼의 가로 이동량 (px) */
+int32_t robot_fx_tremble_x(void);
 
 /* 눈 위치가 바뀔 때마다 불러서 효과들을 눈 옆으로 따라 옮긴다 */
 void robot_fx_layout(const robot_eye_geom_t eyes[2]);

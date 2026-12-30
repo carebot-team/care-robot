@@ -8,10 +8,11 @@
  *   반짝이 : 작은 노란 원의 배경 투명도를 깜빡깜빡
  *   볼터치 : 분홍 타원을 서서히 나타나게
  *   눈물   : 하늘색 물방울이 진행값 0→100 에 따라 아래로 떨어지며 흐려짐
- *   땀     : 눈물과 같은 방식, 오른쪽 눈 바깥 위에서 조금만 흘러내림
+ *   땀     : 눈물보다 큰 물방울이 오른쪽 눈 바깥 위에서 조금만 흘러내리다 끝에서 흐려짐
  *   하트   : 원 2개 + 삼각형으로 그린 하트가 위로 떠오르며 흐려짐
  *   zzz    : 선 3개로 그린 Z 가 오른쪽 위로 떠오르며 커지고, 나타났다 사라짐 (3개가 차례로)
  *   펄쩍   : 통통과 같은 세로 이동값을 한 번만 위로 튀겼다 제자리로
+ *   떨림   : 가로 이동값을 가끔 좌우로 짧게 흔든다 (눈·땀이 함께 움직임)
  *   느낌표 : 굵은 선 + 점으로 그린 ! 가 오른쪽 눈 바깥 위에 튀어나와 그대로 머문다
  *
  * 투명도는 bg_opa(배경만)로 바꾼다. 오브젝트 전체 opa 를 바꾸면
@@ -40,6 +41,11 @@
 #define JUMP_UP_MS   110 /* 올라가는 시간 */
 #define JUMP_DOWN_MS 260 /* 내려오는 시간 */
 
+#define TREMBLE_PX        4    /* 떨 때 좌우로 움직이는 폭 (각각) */
+#define TREMBLE_STEP_MS   66   /* 한쪽에 머무는 시간 — 화면 갱신 30ms 두 번 정도 */
+#define TREMBLE_ON_MS     700  /* 한 주기에서 떠는 시간 */
+#define TREMBLE_PERIOD_MS 1800 /* 떨림 한 주기 */
+
 #define BANG_W       84  /* 느낌표가 들어가는 상자 (px) */
 #define BANG_H       184
 #define BANG_MS      260 /* 느낌표가 튀어나오는 시간 */
@@ -52,6 +58,7 @@ static void (*s_on_bounce)(void);         /* 통통 값이 바뀌면 부를 함�
 static robot_eye_geom_t s_geom[2];        /* 마지막으로 받은 눈 위치 */
 
 static int32_t s_bounce;                  /* 통통 세로 이동량 (px) */
+static int32_t s_tremble;                 /* 떨림 가로 이동량 (px) */
 static int32_t s_tear_p[2];               /* 눈물 진행값 0~100 (눈마다) */
 static int32_t s_sweat_p;                 /* 땀 진행값 0~100 */
 static int32_t s_heart_p[2];              /* 하트 진행값 0~100 (2개) */
@@ -231,7 +238,9 @@ static void relayout(void)
     /* 땀: 오른쪽 눈 바깥 위에서 60px 흘러내림 */
     const robot_eye_geom_t *g = &s_geom[1];
     lv_obj_set_pos(s_sweat, g->x + g->w / 2 + 30, g->y - g->h / 2 + 20 + s_sweat_p * 60 / 100);
-    lv_obj_set_style_bg_opa(s_sweat, (lv_opa_t)(255 - s_sweat_p * 255 / 100), 0);
+    /* 앞 60% 동안은 또렷하게, 나머지 동안 흐려짐 */
+    lv_opa_t sweat_opa = s_sweat_p < 60 ? LV_OPA_COVER : (lv_opa_t)((100 - s_sweat_p) * 255 / 40);
+    lv_obj_set_style_bg_opa(s_sweat, sweat_opa, 0);
 
     /* zzz: 오른쪽 눈 바깥 위 모서리에서 오른쪽 위로 떠오르며 커짐 */
     for(int k = 0; k < ZZZ_COUNT; k++) {
@@ -352,6 +361,35 @@ static void jump_on(void)
     lv_anim_start(&a);
 }
 
+/* 떨림: v 는 한 주기 안에서 지난 시간(ms). 앞부분에서만 좌우로 떨고 나머지는 가만히 있는다 */
+static void tremble_anim_cb(void *var, int32_t v)
+{
+    int32_t x = 0;
+    if(v < TREMBLE_ON_MS) x = (v / TREMBLE_STEP_MS) % 2 ? TREMBLE_PX : -TREMBLE_PX;
+    if(x == *(int32_t *)var) return;                 /* 가만히 있는 동안 눈을 다시 그리지 않게 */
+    *(int32_t *)var = x;
+    if(s_on_bounce) s_on_bounce();
+}
+
+static void tremble_on(void)
+{
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, &s_tremble);
+    lv_anim_set_exec_cb(&a, tremble_anim_cb);
+    lv_anim_set_values(&a, 0, TREMBLE_PERIOD_MS);
+    lv_anim_set_duration(&a, TREMBLE_PERIOD_MS);
+    lv_anim_set_repeat_count(&a, LV_ANIM_REPEAT_INFINITE);
+    lv_anim_start(&a);
+}
+
+static void tremble_off(void)
+{
+    lv_anim_delete(&s_tremble, NULL);
+    s_tremble = 0;
+    if(s_on_bounce) s_on_bounce();
+}
+
 static void bang_anim_cb(void *var, int32_t v)
 {
     *(int32_t *)var = v;
@@ -416,7 +454,7 @@ void robot_fx_init(lv_obj_t *parent, void (*on_bounce)(void))
         lv_obj_add_flag(s_heart[s], LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_event_cb(s_heart[s], heart_draw_cb, LV_EVENT_DRAW_MAIN, (void *)(intptr_t)s);
     }
-    s_sweat = make_dot(parent, 20, 30, WATER_COLOR);
+    s_sweat = make_dot(parent, 36, 54, WATER_COLOR);
 
     s_bang = lv_obj_create(parent);                 /* 느낌표도 그리기 함수로만 그린다 */
     lv_obj_remove_style_all(s_bang);
@@ -449,6 +487,10 @@ void robot_fx_set(uint32_t fx)
     if(off & (FX_BOUNCE | FX_JUMP)) bounce_off();
     if(on & FX_JUMP) jump_on();
     else if((on & FX_BOUNCE) || ((fx & FX_BOUNCE) && speed_changed)) bounce_on(fast);
+
+    /* 떨림 */
+    if(on & FX_TREMBLE) tremble_on();
+    if(off & FX_TREMBLE) tremble_off();
 
     /* 느낌표 */
     if(on & FX_BANG) bang_on();
@@ -510,4 +552,9 @@ void robot_fx_layout(const robot_eye_geom_t eyes[2])
     s_geom[0] = eyes[0];
     s_geom[1] = eyes[1];
     relayout();
+}
+
+int32_t robot_fx_tremble_x(void)
+{
+    return s_tremble;
 }

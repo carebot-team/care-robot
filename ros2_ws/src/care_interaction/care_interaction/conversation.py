@@ -47,6 +47,7 @@ from care_perception.people_utils import SCENE_ACTIONS, SCENE_EVENT_MAX_CHARS
 
 EMOTION_MAX_AGE_S = 3.0
 FALL_RESULTS = (RobotAction.FALL_OK, RobotAction.FALL_HELP, RobotAction.FALL_URGENT, RobotAction.FALL_NO_RESPONSE)
+GREET_KNOW_S = 3.0       # 인사하기 전에 누구인지 알아볼 때까지 기다리는 시간 (켜자마자 아는 분께 처음 뵌 것처럼 인사하지 않게)
 FALL_OK_TEXT = "다행이에요. 불편한 곳이 생기면 바로 말씀해 주세요."
 FALL_HELP_TEXT = "가까운 분에게 도움을 요청해 주세요."
 FALL_NO_RESPONSE_STATUS = "응답 없음 · 사람 확인 필요"
@@ -281,6 +282,16 @@ class Conversation(Node):
             return None
         return self.people.snapshot()
 
+    def wait_to_know(self):
+        """인사할 사람이 누구인지 알아볼 때까지 잠깐 기다린 관찰 상태. 급한 요청이 오거나 사람이 가면 바로 끝낸다"""
+        until = time.monotonic() + GREET_KNOW_S
+        while True:
+            st = self.observation()
+            if (st is None or not st["present"] or self.rt.current_user_id(st) or time.monotonic() >= until
+                    or not self.actions.empty() or self.stop_event.is_set()):
+                return st
+            time.sleep(0.1)
+
     def with_robot_emotion(self, st, person_id):
         emotion = self.robot_emotion
         if st is None or not person_id or person_id == Person.UNKNOWN_ID or emotion is None:
@@ -418,7 +429,7 @@ class Conversation(Node):
                     self.get_logger().info("인사 요청 건너뜀 · 낙상 대응 중이거나 방금 말했거나 늦은 요청")
                     action = None
                 if action is not None:
-                    st = self.observation()
+                    st = self.wait_to_know() if action.type == RobotAction.GREET else self.observation()
                     key, history = session(st)
                     if action.type == RobotAction.CHECK_ON:
                         self.show_fall_status("")
@@ -452,6 +463,16 @@ class Conversation(Node):
                         pending, last_trend_opener = ("trend_down", st_now), now
                     elif rt.face_mood(st_now) and rt.face_mood(st_now)[0] == "down":
                         pending, last_trend_opener = ("trend_down", st_now), now
+                if pending and pending[0] == "appear" and opener_ok("appear"):
+                    st_now = self.wait_to_know()
+                    if st_now is None or not st_now["present"]:
+                        pending = None         # 그사이 지나간 사람
+                    elif not self.actions.empty():
+                        with self.people.lock:
+                            self.people.pending = self.people.pending or pending   # 급한 요청부터 하고 인사한다
+                        continue
+                    else:
+                        pending = ("appear", st_now)
                 if pending and opener_ok(pending[0]):
                     reason, st = pending
                     last_by_key[reason] = now

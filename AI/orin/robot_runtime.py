@@ -225,12 +225,17 @@ EMOJI = re.compile("[\U0001F000-\U0001FAFF☀-➿️‍]")
 
 # 고정 문장 (템플릿 모드, 그리고 대화 모델이 안 될 때 = C플랜). 이유마다 2~3개를 차례대로 돌아가며 씀 (pick_line)
 OPENERS = {
-    "appear": ["안녕하세요! 오늘 기분은 어떠세요?",
-               "안녕하세요, 어르신! 오늘 하루는 어떻게 보내고 계세요?",
-               "안녕하세요! 필요한 거 있으시면 불러 주세요.",
+    "appear": ["안녕하세요! 오늘 기분은 어떠세요?",                    # 아는 분
+               "또 뵈니까 좋네요! 오늘 하루는 어떻게 보내고 계세요?",
                "어서 오세요! 기다리고 있었어요.",
-               "반가워요! 저 모비예요. 심심하시면 말 걸어 주세요.",
-               "오셨어요? 오늘 있었던 일 저한테도 들려주세요."],
+               "오셨어요? 오늘 있었던 일 저한테도 들려주세요.",
+               "반가워요! 별일 없으셨죠?",
+               "오셨네요! 심심하시면 저랑 이야기해요."],
+    "meet": ["안녕하세요, 처음 뵙겠습니다! 저는 모비예요.",             # 모르는 분
+             "안녕하세요! 저는 돌봄 로봇 모비라고 해요. 만나서 반가워요.",
+             "처음 뵙는 것 같아요. 저는 모비예요, 편하게 말 걸어 주세요!",
+             "반갑습니다! 저는 이야기 나누는 걸 좋아하는 모비예요.",
+             "안녕하세요! 저는 모비예요. 뭐라고 불러 드리면 좋을까요?"],
     "sad": ["기분이 좀 안 좋아 보여요. 제가 옆에 있을게요.",
             "조금 지쳐 보이세요. 이야기하고 싶으시면 언제든 말씀하세요.",
             "괜찮으세요? 힘든 일 있으시면 들려주세요."],
@@ -1093,6 +1098,8 @@ def make_line(kind, st, user_text, image_bytes, history, opener=None):
     if kind == "opener":
         _greeted.load()
         options = OPENERS.get(opener) or OPENERS["appear"]
+        if options is OPENERS["appear"] and not current_user_id(st):
+            options = OPENERS["meet"]
         unused = [line for line in options if line not in _greeted]
         # 최근에 하지 않은 인사, 다 했으면 가장 오래된 인사
         fallback = random.choice(unused) if unused else min(options, key=lambda line: max(i for i, old in enumerate(_greeted) if old == line))
@@ -1839,6 +1846,7 @@ class RecentLines(deque):
 
 _suggested = RecentLines("recent_suggestions.json", 8)
 _felt = RecentLines("recent_feelings.json", 6)
+KNOWS_YOU = re.compile(r"오셨(?:네|어|군)|또 (?:뵈|뵙|만나|오)|다시 (?:뵈|뵙|만나|오)|기다렸|기다리고|보고 싶었|오랜만|별일 없|여전|지난번|저번")
 _greeted = RecentLines("recent_greetings.json", 8)   # 다른 분께 한 인사일 수 있어 Gemma에는 보내지 않고 코드에서만 비교한다
 
 
@@ -2301,7 +2309,8 @@ def slm_line(kind, st, user_text, history, fallback):
     greeting = kind == "opener"
     if greeting:
         _greeted.load()
-        lines.append("[참고] 전에도 뵌 분이야. 반갑게 맞아 줘." if user_id else "[참고] 누구신지 아직 몰라. 아는 척하지 마.")
+        lines.append("[참고] 전에도 뵌 분이야. 오랜 친구처럼 반갑게 맞아 줘. 자기소개는 하지 마." if user_id
+                     else "[참고] 처음 뵙는 분이야. 모비라는 네 이름을 말하면서 처음 만난 사람에게 하듯 인사해. 전에 본 것처럼 말하지 마.")
     if choosing or greeting:
         lines.append(MANY_HINT)
     if refused_now():
@@ -2334,6 +2343,8 @@ def slm_line(kind, st, user_text, history, fallback):
         said = clean_reply(text, IDEA_SENTENCES, IDEA_CHARS) if telling else clean_reply(text)
         if not weather_ok:
             said = drop_weather_talk(said)  # 날씨 지어낸 문장 삭제 (다 지워지면 아래에서 다시 생성)
+        if greeting and not user_id and KNOWS_YOU.search(said):
+            return ""
         if not looking and not show_scene:
             said = drop_unseen(said)
         said = offer_only(said)                   # "국을 끓여 드릴까요?"처럼 못 할 일은 권하는 말로

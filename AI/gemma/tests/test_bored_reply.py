@@ -16,7 +16,7 @@ class BoredReply(unittest.TestCase):
             change.start()
             self.addCleanup(change.stop)
 
-    def reply(self, said, *answers):
+    def reply(self, said, *answers, st=None):
         self.asked, left = [], list(answers)
 
         def chat(messages, temperature):
@@ -24,7 +24,7 @@ class BoredReply(unittest.TestCase):
             return left.pop(0)
 
         with patch.object(rr, "slm_chat_fit", chat):
-            return rr.slm_line("reply", None, said, [], "네, 듣고 있어요.")
+            return rr.slm_line("reply", st, said, [], "네, 듣고 있어요.")
 
     def test_bored_words(self):   # 앞의 네 개는 2026-12-30 실제로 한 말
         for said in ("아니 오늘 뭐 할까?", "오늘 뭐 할까?", "심심해", "심심하다고.", "뭐 하지?", "할 일이 없네", "나랑 놀아줘"):
@@ -48,6 +48,19 @@ class BoredReply(unittest.TestCase):
     def test_refused_idea_is_skipped(self):
         rr._refused["노래"] = rr.time.time()
         self.assertFalse(any("노래" in rr.next_idea() for _ in range(20)))
+
+    def test_camera_notes_only_when_asked_or_not_calm(self):
+        calm = {"present": True, "emotion": "neutral", "action": "none", "event": "A person holding a cup", "qwen_scene": True}
+        for said in ("심심해", "뭐지?", "안녕"):       # 12/30 "심심해" → "평온한 얼굴이네요"
+            self.reply(said, "네, 말씀하세요.", st=calm)
+            self.assertNotIn("보이는 모습", self.asked[0], said)
+        for said in ("이거 뭐야?", "내 표정 어때?", "나 지금 뭐 하고 있어?"):
+            self.reply(said, "컵을 들고 계시네요.", st=calm)
+            self.assertIn("A person holding a cup", self.asked[0], said)
+        with patch.object(rr, "vlm_dark_doubtful", lambda st: False):
+            self.reply("안녕", "괜찮으세요?", st=dict(calm, emotion="sad"))
+        self.assertIn("슬퍼 보임", self.asked[0])
+        self.assertNotIn("cup", self.asked[0])
 
     def test_retry_is_told_why(self):
         line = self.reply("요즘 재미가 없어", "노래를 불러 드릴까요?", "요즘 많이 적적하셨군요.")

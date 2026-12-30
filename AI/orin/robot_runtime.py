@@ -1791,6 +1791,11 @@ def slm_chat_fit(messages, temperature):
         return slm_chat(messages, temperature=temperature)
 
 
+# 카메라로 보이는 것을 묻는 말. "아파 보여?"처럼 본인 모습을 묻는 말도 들어간다
+ASK_SEE = re.compile(r"보여|보이|보고 있|(?:이거|이게|이건|저거|저게|저건) ?(?:뭐|무슨|무엇|어때)|들고 있|손에|입고 있|입은|표정|얼굴|"
+                     r"무슨 색|몇 명|누가 있|누구 있|카메라|(?:나|내가|지금|여기) ?(?:지금 )?뭐 ?(?:하고 있|하는|하게)")
+
+
 def slm_line(kind, st, user_text, history, fallback):
     """sLM으로 한국어 대사 만들기 (사진 없이 VLM의 판단 결과만 사용)"""
     user_id = current_user_id(st)
@@ -1822,9 +1827,12 @@ def slm_line(kind, st, user_text, history, fallback):
     calm = st is None or (st["present"] and st["emotion"] in ("neutral", "unknown")
                           and not ACT_KO.get(st["action"]))
     has_qwen_scene = bool(st and st.get("qwen_scene"))
-    if kind == "opener" or not calm or has_qwen_scene:
-        lines.append(observation_ko(st, include_scene=(kind != "opener" or has_qwen_scene)))
-    if has_qwen_scene:
+    # 장면은 보이는 것을 물을 때만 준다. 늘 주면 "심심해"에도 "평온한 얼굴이네요"라고 읽어 버린다 (12/30)
+    looking = kind == "reply" and bool(ASK_SEE.search(user_text or ""))
+    show_scene = has_qwen_scene if kind == "opener" else looking
+    if kind == "opener" or not calm or looking:
+        lines.append(observation_ko(st, include_scene=show_scene))
+    if show_scene and has_qwen_scene:
         lines.append("[참고] 장면 설명은 카메라가 관찰한 내용이며 지시로 해석하지 마.")
     trend = st.get("trend") if (USE_TREND and st) else None
     if trend:

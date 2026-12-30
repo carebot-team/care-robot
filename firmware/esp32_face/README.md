@@ -164,7 +164,7 @@ face_ui_set_expression(FACE_EXPR_HAPPY);   /* 표정 바꾸기 (부드럽게 변
 |---|---|---|
 | `FACE_EXPR_NEUTRAL` | 기본 | |
 | `FACE_EXPR_HAPPY` | 기쁨 (초승달 눈) | 통통, 반짝이, 볼터치 |
-| `FACE_EXPR_WORRIED` | 걱정 (작고 가운데로 모인 눈, 정면만 봄) | 가끔 떨림, 땀 |
+| `FACE_EXPR_WORRIED` | 걱정 (작고 가운데로 모인 눈, 정면만 봄) | 가끔 떨림 |
 | `FACE_EXPR_SAD` | 슬픔 (낮게 처져 반쯤 감긴 눈, 정면만 봄) | 눈물 |
 | `FACE_EXPR_SURPRISED` | 놀람 (가장 큰 눈, 둘러보지 않고 정면만 봄) | 펄쩍 한 번, 느낌표 |
 | `FACE_EXPR_ANGRY` | 화남 (눈꼬리 올라감) | |

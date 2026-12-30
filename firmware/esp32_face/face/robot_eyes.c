@@ -70,7 +70,7 @@ static const eye_preset_t s_presets[FACE_EXPR_COUNT] = {
     /*                         w     h   radius ofs_y lid_top slope lid_bot open_l open_r  fx */
     [FACE_EXPR_NEUTRAL]      = { EYE_W, EYE_H, EYE_R,  0,   0,    0,   0,   100, 100, FX_NONE },
     [FACE_EXPR_HAPPY]        = { 210,   220,   100,  -10,   0,    0,  45,   100, 100, FX_BOUNCE | FX_SPARKLE | FX_BLUSH },
-    [FACE_EXPR_WORRIED]      = { 150,   210,    75,  -10,   0,  -22,   0,   100, 100, FX_SWEAT | FX_TREMBLE, .gather = 45, .stare = 100 },
+    [FACE_EXPR_WORRIED]      = { 150,   210,    75,  -10,   0,  -22,   0,   100, 100, FX_TREMBLE, .gather = 45, .stare = 100 },
     [FACE_EXPR_SAD]          = { 220,   190,    85,   55,  38,  -22,   0,   100, 100, FX_TEARS, .stare = 100 },
     [FACE_EXPR_SURPRISED]    = { 280,   360,   140,   45,   0,    0,   0,   100, 100, FX_JUMP | FX_BANG, .stare = 100 },
     [FACE_EXPR_ANGRY]        = { 210,   200,    40,   10,  10,   35,   0,   100, 100, FX_NONE },

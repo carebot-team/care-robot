@@ -8,11 +8,11 @@
  *   반짝이 : 작은 노란 원의 배경 투명도를 깜빡깜빡
  *   볼터치 : 분홍 타원을 서서히 나타나게
  *   눈물   : 하늘색 물방울이 진행값 0→100 에 따라 아래로 떨어지며 흐려짐
- *   땀     : 눈물보다 큰 물방울이 오른쪽 눈 바깥 위에서 조금만 흘러내리다 끝에서 흐려짐
+ *   땀     : 눈물과 같은 방식, 오른쪽 눈 바깥 위에서 조금만 흘러내림
  *   하트   : 원 2개 + 삼각형으로 그린 하트가 위로 떠오르며 흐려짐
  *   zzz    : 선 3개로 그린 Z 가 오른쪽 위로 떠오르며 커지고, 나타났다 사라짐 (3개가 차례로)
  *   펄쩍   : 통통과 같은 세로 이동값을 한 번만 위로 튀겼다 제자리로
- *   떨림   : 가로 이동값을 가끔 좌우로 짧게 흔든다 (눈·땀이 함께 움직임)
+ *   떨림   : 가로 이동값을 가끔 좌우로 짧게 흔든다 (두 눈이 함께 움직임)
  *   느낌표 : 굵은 선 + 점으로 그린 ! 가 오른쪽 눈 바깥 위에 튀어나와 그대로 머문다
  *
  * 투명도는 bg_opa(배경만)로 바꾼다. 오브젝트 전체 opa 를 바꾸면
@@ -238,9 +238,7 @@ static void relayout(void)
     /* 땀: 오른쪽 눈 바깥 위에서 60px 흘러내림 */
     const robot_eye_geom_t *g = &s_geom[1];
     lv_obj_set_pos(s_sweat, g->x + g->w / 2 + 30, g->y - g->h / 2 + 20 + s_sweat_p * 60 / 100);
-    /* 앞 60% 동안은 또렷하게, 나머지 동안 흐려짐 */
-    lv_opa_t sweat_opa = s_sweat_p < 60 ? LV_OPA_COVER : (lv_opa_t)((100 - s_sweat_p) * 255 / 40);
-    lv_obj_set_style_bg_opa(s_sweat, sweat_opa, 0);
+    lv_obj_set_style_bg_opa(s_sweat, (lv_opa_t)(255 - s_sweat_p * 255 / 100), 0);
 
     /* zzz: 오른쪽 눈 바깥 위 모서리에서 오른쪽 위로 떠오르며 커짐 */
     for(int k = 0; k < ZZZ_COUNT; k++) {
@@ -454,7 +452,7 @@ void robot_fx_init(lv_obj_t *parent, void (*on_bounce)(void))
         lv_obj_add_flag(s_heart[s], LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_event_cb(s_heart[s], heart_draw_cb, LV_EVENT_DRAW_MAIN, (void *)(intptr_t)s);
     }
-    s_sweat = make_dot(parent, 36, 54, WATER_COLOR);
+    s_sweat = make_dot(parent, 20, 30, WATER_COLOR);
 
     s_bang = lv_obj_create(parent);                 /* 느낌표도 그리기 함수로만 그린다 */
     lv_obj_remove_style_all(s_bang);

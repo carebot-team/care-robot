@@ -44,7 +44,7 @@ class PcDialogue(unittest.TestCase):
     def test_sends_exactly_what_the_pc_version_sends(self):
         calm = {"present": True, "emotion": "neutral", "action": "none", "event": "A person holding a cup", "qwen_scene": True,
                 "robot_emotion": ("happy", 0.5, 0.9)}
-        for said in ("오늘 좀 외롭네", "손주가 상 받았대", "그걸로 뭐 만들까?", "너 이름이 뭐야?", "오늘 뭐 할까?", "저녁 뭐 먹을까?"):
+        for said in ("오늘 좀 외롭네", "손주가 상 받았대", "그걸로 뭐 만들까?", "너 이름이 뭐야?"):
             rr._suggested.clear()
             rr._reply_count.clear()
             with patch.object(rr, "LISTEN_NOTE", False):
@@ -52,9 +52,10 @@ class PcDialogue(unittest.TestCase):
             system, prompt, turns = dialogue_request(said, PC)
             self.assertEqual(self.asked[0], [{"role": "system", "content": system}, *turns, {"role": "user", "content": prompt}], said)
 
-    def test_long_answers_are_not_cut(self):
+    def test_ideas_are_two_sentences(self):
         said = "종이접기를 해 보시는 건 어떠세요? 손을 움직이면 머리도 맑아지고 기분도 좋아져요. 어렵지 않은 종이배부터 시작해 보세요. 산책이나 화분 돌보기도 좋아요."
-        self.assertEqual(self.reply("오늘 뭐 할까?", said), said)
+        self.assertEqual(self.reply("오늘 뭐 할까?", said), "종이접기를 해 보시는 건 어떠세요? 손을 움직이면 머리도 맑아지고 기분도 좋아져요.")
+        self.assertEqual(self.reply("외롭네", said), said)      # 다른 대답은 자르지 않음
         self.assertEqual(self.reply("허허", "좋은 일 있으셨나 봐요. 저도 궁금한데"), "좋은 일 있으셨나 봐요.")     # 끊긴 문장
 
     def test_promises_and_made_up_things_are_still_removed(self):
@@ -104,7 +105,7 @@ class PcDialogue(unittest.TestCase):
             self.assertIn("되묻지 말고", self.asked[0][-1]["content"])
         self.assertIn("전혀 다른 것", self.reply("싫어", "에이, 그럼 종이접기 어떠세요?") and self.asked[0][-1]["content"])
         self.reply("배고파", "잔치국수 어떠세요?")
-        self.assertIn("메뉴를 구체적으로", self.asked[0][-1]["content"])
+        self.assertIn("메뉴를 하나만", self.asked[0][-1]["content"])
 
     def test_yes_continues_with_the_same_idea(self):
         for ask, idea, yes, word in (("심심해", "종이접기 어떠세요?", "좋아 그거 하자", "첫 단계"), ("저녁 뭐 먹을까?", "비빔밥 어떠세요?", "좋아", "맛있게")):
@@ -152,6 +153,27 @@ class PcDialogue(unittest.TestCase):
         self.assertNotEqual(self.reply("아들이 이리 와서 좋았어", "반가우셨겠어요."), rr.COME_REPLY)
         self.assertTrue(self.reply("할 말이 없네", "요즘 어떤 노래를 들으세요?").endswith("요즘 어떤 노래를 들으세요?"))
         self.assertEqual(self.reply("그래서 말이야", "네, 알겠습니다."), "네, 알겠어요.")
+
+    def test_play_is_spoken_and_follow_up_is_kept(self):
+        self.reply("나랑 놀아줘", "끝말잇기 어떠세요? 저랑 바로 할 수 있어요.")
+        self.assertIn(rr.PLAY_HOW, self.asked[0][-1]["content"])
+        idea = rr._suggested[-1]
+        history = [{"role": "user", "content": "나랑 놀아줘"}, {"role": "assistant", "content": idea},
+                   {"role": "user", "content": "그거 어떻게 하는 건데?"}, {"role": "assistant", "content": "앞 낱말의 끝 글자로 시작하는 말을 이어 가요."}]
+        self.assertTrue(rr.accepts_idea("좋아 하자", history))
+        rr._refused["퍼즐"] = rr.time.time()
+        self.assertEqual(self.reply("그다음엔?", "가장자리부터 퍼즐을 맞춰 보세요."), "가장자리부터 퍼즐을 맞춰 보세요.")
+
+    def test_no_going_out_in_bad_weather_and_no_alcohol(self):
+        now = dict(sky="구름 조금", temp=-2, feels=-5, humid=87, rain=0, pop=100, tmin=-4, tmax=3, wind="약함")
+        with patch.object(rr, "USE_WEATHER", True), patch.object(rr.weather, "get_weather", lambda: now):
+            self.assertEqual(self.reply("오늘 뭐 할까?", "공원에서 산책 어떠세요?", "사진첩을 꺼내 보시는 건 어떠세요?"), "사진첩을 꺼내 보시는 건 어떠세요?")
+            self.assertIn(rr.STAY_IN, self.asked[0][-1]["content"])
+        self.assertEqual(self.reply("저녁 뭐 먹을까?", "해물파전에 막걸리 어떠세요?", "잔치국수 어떠세요?"), "잔치국수 어떠세요?")
+
+    def test_leaked_instructions_and_third_person(self):
+        self.assertEqual(self.reply("그냥 그래", "친근한 한국어 존댓말로 대화하고 요청하신 정보를 빠짐없이 답변해 드릴게요.", "그런 날도 있지요."), "그런 날도 있지요.")
+        self.assertEqual(self.reply("밥은 먹었어?", "모비는 로봇이라 밥을 먹지 않아요."), "저는 로봇이라 밥을 먹지 않아요.")
 
     def test_umbrella(self):
         now = dict(sky="구름 조금", temp=-2, feels=-5, humid=87, rain=0, pop=60, tmin=-4, tmax=3, wind="약함")

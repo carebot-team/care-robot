@@ -185,6 +185,8 @@ HINTS = [
      "네 이름은 모비야. '저는 돌봄 로봇 모비예요'처럼 말해."),
     (("아파", "아프", "통증", "쑤셔", "결려"),
      "진단하지 말고, 보호자나 의료진에게 알리자고 꼭 말해."),
+    (("어지러", "어지럽", "핑 돌", "휘청"),
+     "넘어지지 않게 먼저 앉거나 누우시라고 말하고, 계속되면 보호자나 의료진에게 알리자고 해."),
     (("무서", "겁나", "겁이", "두려"),
      "'무서우시겠어요'처럼 공감하고, 뭐가 무서운지 부드럽게 한 가지만 물어봐."),
     (("아까 내가", "내가 뭐라", "내가 말한", "내가 말했", "기억나", "기억해", "기억하니"),     # 11/19 v5: 없는 "따님"을 지어냄
@@ -1923,7 +1925,7 @@ def starter_answer(user_text):
         made = slm_chat_fit([{"role": "user", "content": (
             f"대화 상대가 무슨 말을 할지 고민하고 있어요. 상대에게 {theme}에 관해 직접 건넬 부담 없는 질문 하나만 짧은 존댓말로 쓰세요. "
             "따옴표, 설명, 인사 없이 물음표로 끝내세요.")}], 0.5).strip(" \n“”\"")
-        if re.fullmatch(r"[^.!?“”\"\n]{6,60}(?:요|까요)\?", made) and not cannot_do(made) and not HANJA.search(made):
+        if re.fullmatch(r"[^.!?“”\"\n]{6,60}(?:요|까요)\?", made) and not cannot_do(made) and not HANJA.search(made) and not re.search(r"만한 거|(?:게|것이|거) 있을까요", made):
             question = made
     except Exception as error:                # 서버 오류면 준비한 질문
         print(f"  [sLM 오류] {error}")
@@ -2123,7 +2125,15 @@ LISTEN_NOTE = True           # 들려주신 이야기를 따라 말하기만 하
 LISTEN = "[참고] 이야기를 들려준 것입니다. 들은 말을 그대로 되풀이하지 말고, 마음을 알아주거나 그 이야기를 자연스럽게 이어 가세요. 두 문장 이내로 말하세요."
 MISSING = "[참고] 그리운 마음을 말한 것입니다. 세상을 떠난 분일 수도 있으니 어디 있는지 묻지 마세요."
 MISSING_SAY = re.compile("(?:" + PEOPLE + r")[^.?!]{0,6}(?:보고 ?싶|그립|그리워|그리운|생각나|생각이 나)")
-TOGETHER = " 모비는 말로만 함께할 수 있으니 무엇을 해 주겠다고 하지 마세요."
+# PC 버전은 이유와 대안까지 말하게 해서 소리로 들으면 15초가 넘는다 (12/31 talk_check). 로봇은 하나만 짧게 권한다
+CHOOSE = ("친근한 한국어 존댓말로 대화하세요. 상대는 집에 계신 어르신입니다. 되묻지 말고 {what} 하나만 골라 '어떠세요?'처럼 구체적으로 권하고, "
+          "왜 좋은지 짧은 한 문장만 덧붙이세요. 광고처럼 꾸미지 말고 옆에서 말하듯 쉽게 말하세요. 다른 대안은 말하지 마세요. 모비는 말로만 함께할 수 있으니 무엇을 해 주겠다고 하지 마세요.")
+PLAY = re.compile(r"놀아|놀자|놀래|같이 ?(?:하자|놀)|게임|놀이")
+PLAY_HOW = " 도구 없이 모비와 말로만 주고받을 수 있는 놀이여야 합니다."
+STAY_IN = " 지금은 밖이 춥거나 덥거나 눈비가 와서 나가는 일은 권하지 마세요."
+OUTSIDE = re.compile(r"산책|공원|나들이|피크닉|소풍|등산|카페|시장에|바깥|밖에|나가")
+DRINK = re.compile(r"막걸리|소주|맥주|와인|술(?:을|도|이|과|한| )|한잔 ?걸치")
+LEAKED = re.compile(r"존댓말|빠짐없이|사용자|지시문|\[참고\]")      # 지시문을 읽어 버린 말 (12/31 "그냥 그래")
 DISLIKED = " 방금 권한 것이 싫다는 뜻이니 '에이, 그럼'처럼 가볍게 받아주고 전혀 다른 것을 권하세요."
 _DO = r"(?:하자|할래|할게|그럴게|해 ?보자|해 ?볼까|해 ?볼래|해 ?볼게|먹자|먹을래|먹을게|먹어야겠다)"
 ACCEPT = re.compile(r"\W*(?:(?:응|네|예|그래|어|오|와|아|모비야|그럼|진짜|아주|나|나도|좋아|그것도)\W*)*"
@@ -2131,7 +2141,7 @@ ACCEPT = re.compile(r"\W*(?:(?:응|네|예|그래|어|오|와|아|모비야|그�
 # 물음표도 "너"도 없는 "저녁은 먹었어"는 본인이 드셨다는 말이다
 ASK_ATE = re.compile(r"(?=.*(?:\?|니\W*$|냐\W*$|너|넌|모비[는도]))\W*(?:모비야?\W*)?(?:너는?|넌|너도|모비는|모비도)? ?(?:밥|아침|점심|저녁)(?:은|을|도)? ?(?:먹었어|먹었니|먹었냐|드셨어)요?\W*")
 ATE = "[참고] 모비가 밥을 먹었는지 묻는 말입니다. 모비는 로봇이라 밥을 먹지 않는다고 먼저 대답하세요."
-SMALL_TALK = re.compile(r"안녕|잘 ?자|고마|고맙|감사|사랑|반가|괜찮|아니|그게|이걸|그걸|그냥|줘|주세요|알려|말해|[.…]{2,}\s*$")
+SMALL_TALK = re.compile(r"안녕|잘 ?자|고마|고맙|감사|사랑|반가|괜찮|아니|그게|이걸|그걸|줘|주세요|알려|말해|[.…]{2,}\s*$")
 
 
 def is_story(text):
@@ -2141,10 +2151,16 @@ def is_story(text):
 
 def accepts_idea(text, history):
     """모비가 방금 권한 것을 하시겠다는 말인지"""
-    last = next((m["content"] for m in reversed(history) if m["role"] == "assistant"), None)
-    return bool(last and _suggested and _suggested[-1] == last and ACCEPT.fullmatch(text)
+    lately = [m["content"] for m in history if m["role"] == "assistant"][-2:]      # "그거 어떻게 하는 건데?" 다음의 "좋아 하자"까지
+    return bool(_suggested and _suggested[-1] in lately and ACCEPT.fullmatch(text)
                 and not is_refusal(text) and not WANT_OTHER.search(text)
                 and not re.search(r"나중|이따|다음에|내일|그만", text))
+
+
+def bad_outside():
+    """지금 나가시라고 권하면 안 되는 날씨인지. 모르면 False"""
+    now = weather.get_weather() if USE_WEATHER else None
+    return bool(now and (now["rain"] > 0 or now["pop"] >= 50 or now["feels"] < 0 or now["feels"] >= 31))
 
 
 _pc = None
@@ -2198,12 +2214,19 @@ def pc_line(st, user_text, history, user_id, fallback):
     danger = bool(DANGER_TALK.search(user_text))
     ate, story = bool(ASK_ATE.fullmatch(user_text)), LISTEN_NOTE and not (choosing or accepted or looking or danger) and is_story(user_text)
     other = refusing or bool(WANT_OTHER.search(user_text))
-    if choosing and not looking and (other or prompts.request_kind(user_text) not in ("food", "activity")):
+    indoors = choosing and not food and bad_outside()
+    if choosing and not looking:
         # "심심해", "싫어", "배고파"도 PC 버전의 "오늘 뭐 할까?"처럼 되묻지 않고 권한다 (12/31 "싫어" → "다른 것을 해드릴까요?")
-        ask = (prompts.SUGGEST.replace("활동", "메뉴").replace("할 일을", "메뉴를") if food else prompts.SUGGEST) + TOGETHER
+        ask = CHOOSE.format(what="메뉴를" if food else "할 거리를")
+        if food:
+            ask += " 술은 권하지 마세요."
+        elif PLAY.search(user_text):
+            ask += PLAY_HOW
+        if indoors:
+            ask += STAY_IN
         if other:
             ask += DISLIKED
-        prompt = f"{prompts.spoken_prompt('').split(chr(10))[0]}{ask}\n질문: {user_text}"
+        prompt = f"{ask}\n질문: {user_text}"
     elif accepted or ate or story:
         prompt = prompt.replace(prompts.SUGGEST, "")
     if any(DANGER_TALK.search(text) for text in [user_text, *(m["content"] for m in turns[-2:] if m["role"] == "user")]):
@@ -2220,7 +2243,7 @@ def pc_line(st, user_text, history, user_id, fallback):
     notes += [line for line in (memory, before, observation_ko(st, include_scene=False) if dark else None) if line]
     if accepted:
         notes.append("[참고] 방금 권한 것이 좋다는 뜻입니다. 새로 권하거나 되묻지 말고 반갑게 받아준 뒤, "
-                     + ("맛있게 드시라고 말하세요." if was_food else "바로 시작할 수 있게 첫 단계를 하나만 말해 주세요."))
+                     + ("맛있게 드시라고 말하세요." if was_food else "말로 하는 놀이면 모비가 먼저 시작하고, 아니면 첫 단계를 하나만 짧게 말해 주세요."))
     elif ate:
         notes.append(ATE)
     elif MISSING_SAY.search(user_text) and is_story(user_text):
@@ -2238,17 +2261,25 @@ def pc_line(st, user_text, history, user_id, fallback):
 
     def passed(text):
         """PC 버전처럼 길이는 자르지 않고, 못 하는 약속과 지어낸 말만 지운 대답"""
-        said = clean_reply(text, 20, 1000)
+        said = clean_reply(text, 2 if choosing else 20, 1000)
         if said and not re.search(r"[.!?。]$", said):         # 토큰 한도에서 끊긴 마지막 문장
             said = said[:max(said.rfind(mark) for mark in ".!?") + 1] or said
         said = drop_weather_talk(said).replace("알겠습니다", "알겠어요")
+        said = re.sub(r"(?<![가-힣])모비는 ", "저는 ", re.sub(r"(?<![가-힣])모비가 ", "제가 ", said))
+        if LEAKED.search(said):
+            return ""
+        if choosing and (indoors and OUTSIDE.search(said) or DRINK.search(said) and not DRINK.search(user_text)):
+            return ""
         if not looking:
             said = drop_unseen(said)
-        return drop_refused(drop_unwanted(offer_only(said), user_text, "tea"))   # "tea": 직접 드시라고 권하는 차는 둔다
+        said = drop_unwanted(offer_only(said), user_text, "tea")   # "tea": 직접 드시라고 권하는 차는 둔다
+        return drop_refused(said) if choosing else said            # 하기로 한 일을 이어 말할 때는 지우지 않는다 (12/31 "그다음엔?")
 
-    if WHAT_TO_SAY.fullmatch(user_text.strip(" .?!…~,")) and not guide.eligible(user_text, prompts.request_kind(user_text)):
+    text = re.sub(r"[^가-힣]", "", user_text)
+    if WHAT_TO_SAY.fullmatch(user_text.strip(" .?!…~,")) or guide.eligible(user_text, prompts.request_kind(user_text)) and (
+            re.search("질문|물어|할말|무슨말|대화.*(모르겠|막막)", text) or guide.last_was_opening and text.startswith(("다른", "또"))):
         guide.previous = guide.last_was_opening = True         # "할 말이 없네"도 "뭘 물어봐야 하지?"처럼
-        return starter_answer(user_text)
+        return starter_answer("뭘 물어봐야 하지?")              # Guide.opening은 켤 때마다 같은 주제로 시작해서 쓰지 않는다
     more = guide.previous
     guide.previous = not prompts.needs_local_evidence(user_text) and guide.eligible(user_text, prompts.request_kind(user_text))
     if guide.previous:
@@ -2277,7 +2308,7 @@ def pc_line(st, user_text, history, user_id, fallback):
     messages = [{"role": "system", "content": system}, *turns, {"role": "user", "content": prompt}]
     said_lately = [m["content"] for m in history if m["role"] == "assistant"][-2:]
     line, spare = "", ""
-    for temperature in (0.8, 0.9, 0.9) if feeling else (SLM_TEMPERATURE if choosing else PC_TEMPERATURE, 0.7):
+    for temperature in (0.8, 0.9, 0.9) if feeling else (0.5, 0.8, 1.0) if choosing else (PC_TEMPERATURE, 0.7):
         try:
             raw = slm_chat_fit(messages, temperature).strip()
         except Exception as error:                             # 서버 오류여도 대화는 계속

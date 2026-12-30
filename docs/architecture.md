@@ -125,8 +125,8 @@ care-robot/
   - `/audio/noise_event`: interaction → navigation(`sound_turn`), 정책 노드. 짧고 큰 소리 `{"level": 0.65~1, "bearing_rad"}`
   - `/audio/doa`: interaction → navigation(`sound_turn`), 정책 노드. 로봇에게 한 말의 방향 `{"bearing_rad", "kind": "voice"|"help"}`
   - 두 토픽의 `bearing_rad`는 로봇 정면이 0, 왼쪽이 +이고, 방향을 모르면 넣지 않거나 보내지 않는다
-  - `/perception/gemma_context`: perception(`people_tracker`) → 정책 노드. Gemma가 본 방, 분위기, 태도, 위험물, 자세 등. 새로 판단할 때마다 한 번 (형식은 `rl_training/README.md` 7장)
-  - `/perception/posture`: perception(`realsense_fall`) → 정책 노드. 상체 기울기 `{"torso_angle_deg": 0~90}`, 한 명일 때 5Hz
+  - `/perception/gemma_context`: perception(`people_tracker`) → 정책 노드. Gemma가 본 방, 분위기, 태도, 위험물, 자세 등. 새로 판단할 때마다 한 번 (형식은 `rl_training/README.md` 7장). 지금 정책 노드는 5Hz로 오는 `/perception/scene_context`를 받으면 이 값을 덮어쓴다
+  - `/perception/posture`: perception(`realsense_fall`) → 정책 노드. 상체 기울기 `{"torso_angle_deg": 0~90}`, 한 명일 때 5Hz. 정책 노드에 받는 코드는 아직 없다
   - `/rl/shadow_decision`: 정책 노드가 발행한다
   - Gazebo 시뮬레이터에서만 쓰는 토픽은 이 목록에 넣지 않았다
 

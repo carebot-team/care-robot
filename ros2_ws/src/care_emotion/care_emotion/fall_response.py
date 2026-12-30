@@ -2,8 +2,9 @@
 
 check_reply=True(실물): "괜찮으세요?" 다음 /interaction/heard를 보고 판단한다.
   괜찮아요 → 표정·LED 되돌림 / 도와주세요·무응답 → 걱정 표정 유지 + [모의] 가족 알림 (실제 발송 없음)
-  신뢰도가 ALERT_CONFIDENCE보다 낮은 낙상(누운 이유를 모르거나 떨어진 거리를 못 잼)은 대답이 없어도 알리지 않는다.
-  대답이 없으면 한 번 더 묻는다. 결과는 FALL_*로 대화 노드에 보내 안내를 말하게 한다.
+  신뢰도가 ALERT_CONFIDENCE보다 낮은 낙상(누운 이유를 모르거나 떨어진 거리를 못 잼)은 한 번만 묻고, 대답이 없어도 알리지 않는다.
+  이때 머리를 만지면 괜찮은 것으로 보고 바로 끝낸다.
+  확실한 낙상은 대답이 없으면 한 번 더 묻는다. 결과는 FALL_*로 대화 노드에 보내 안내를 말하게 한다.
 check_reply=False(Gazebo): 말하기가 끝나면 바로 되돌림 (대답은 fall_check_in의 모의 응답이 처리)
 
 낙상 대응 중과 도움 필요·무응답 뒤 ALERT_HOLD_S 동안 다른 노드가 표정을 바꾸면 걱정 표정을 다시 보낸다.
@@ -19,7 +20,7 @@ from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
 
 from care_interfaces.msg import (
-    Expression, FallEvent, InteractionState, NavigationResult, Person, RobotAction, Utterance,
+    Expression, FallEvent, InteractionState, NavigationResult, Person, RobotAction, Touch, Utterance,
 )
 from care_emotion.reply_rules import classify
 
@@ -52,6 +53,7 @@ class FallResponse(Node):
         self.alert_until = 0.0
         self.create_subscription(Expression, "/robot/expression", self.on_expression, state_qos)
         self.create_subscription(Utterance, "/interaction/heard", self.on_heard, 10)
+        self.create_subscription(Touch, "/hardware/touch", self.on_touch, 10)
         self.create_timer(0.5, self.check_timeout, clock=Clock(clock_type=ClockType.STEADY_TIME))
         self.publish_expression("neutral", Expression.GAZE_HOLD)
 
@@ -172,6 +174,16 @@ class FallResponse(Node):
         else:
             self.get_logger().info(f"[대답] 판단 못 함, 계속 기다림 · \"{utterance.text}\"")
 
+    def on_touch(self, touch):
+        """확실하지 않은 낙상은 로봇 머리를 만지면 괜찮은 것으로 본다. 거리로 확인한 낙상은 대답으로만 끝낸다."""
+        if self.phase == "idle" or self.sure or touch.part != Touch.HEAD:
+            return
+        self.get_logger().info("[터치] 괜찮음 · 확실하지 않은 낙상이라 안부 묻기를 끝냄")
+        if self.phase == "approaching":
+            self.publish_action(RobotAction.STOP)
+        self.publish_action(RobotAction.FALL_OK)
+        self.finish()
+
     def check_timeout(self):
         if self.phase == "idle" and self.alert is not None and time.monotonic() >= self.alert_until:
             # 다른 노드는 표정이 바뀔 때만 보내므로, 걱정 표정을 놓았다고 알려야 자기 표정을 다시 보낸다
@@ -180,7 +192,7 @@ class FallResponse(Node):
             return
         if self.phase_deadline is None or time.monotonic() < self.phase_deadline:
             return
-        if self.phase == "awaiting_reply" and not self.retried:
+        if self.phase == "awaiting_reply" and self.sure and not self.retried:
             self.retried = True
             self.get_logger().info("대답 없음 · 한 번 더 묻기")
             self.request_check_on()

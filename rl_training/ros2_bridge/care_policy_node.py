@@ -357,6 +357,7 @@ class PolicyRuntimeAdapter:
         self._last_mismatch_from: str = ""
         self._latest_doa_bearing: tuple[float, float] | None = None  # (bearing_rad, stamp)
         self._fall_event_stamp: float = -1000.0
+        self._fall_face_seen = False  # fall_response.py has shown its worried face for this fall
         self._body_touch_sec: float = -1000.0
         self._tilt_sec: float = -1000.0
         self._organic_sec: float = -1000.0
@@ -431,10 +432,14 @@ class PolicyRuntimeAdapter:
             cam.fall_hold_sec = 0.0
             self._fall_event_stamp = -1000.0
 
+    def see_fall_face(self) -> None:
+        self._fall_face_seen = self.aggregator.camera.fall_level == "confirmed"
+
     def end_fall(self, now_sec: float) -> None:
         """fall_response.py went back to neutral: the fall is over, so do not wait for the time limit."""
         cam = self.aggregator.camera
-        if cam.fall_level == "confirmed" and now_sec - self._fall_event_stamp >= 1.0:  # not a face sent just before it
+        # Our own neutral, sent just before the fall, may arrive late: wait for the worried face or for a second
+        if cam.fall_level == "confirmed" and (self._fall_face_seen or now_sec - self._fall_event_stamp >= 1.0):
             cam.fall_level = ""
             cam.fall_prob = 0.0
             cam.fall_hold_sec = 0.0
@@ -738,6 +743,7 @@ class PolicyRuntimeAdapter:
         if level in ("suspect", "confirmed"):
             cam.person_detected = True
             self._fall_event_stamp = now_sec
+            self._fall_face_seen = False
         cam.fall_level = level
         conf_val = float(confidence) if math.isfinite(float(confidence)) else 0.0
         cam.fall_prob = max(conf_val, 0.9 if level == "confirmed" else 0.75)
@@ -1251,6 +1257,8 @@ class CarePolicyNode(Node):  # pragma: no cover - requires ROS 2 Jazzy + care_in
 
     def _on_expression(self, msg: Any) -> None:
         """fall_response.py sends neutral when it lets go of the face. Ours is sent only on change, so send it again."""
+        if msg.face == "worried":
+            self.adapter.see_fall_face()
         if msg.face != "neutral":
             return
         self.adapter.end_fall(self._now_sec())

@@ -17,7 +17,7 @@ from rclpy.qos import DurabilityPolicy, QoSProfile  # noqa: E402
 from care_emotion import fall_response  # noqa: E402
 from care_emotion.fall_response import FallResponse  # noqa: E402
 from care_interaction import conversation as talk, wake_gate  # noqa: E402
-from care_interfaces.msg import Expression, FallEvent, RobotAction  # noqa: E402
+from care_interfaces.msg import Expression, FallEvent, RobotAction, Touch  # noqa: E402
 
 RUNTIME = '''
 import types
@@ -431,17 +431,30 @@ def test_direction_is_sent_only_for_words_meant_for_the_robot(robot):
 
 @pytest.mark.parametrize("confidence, alerted", [(1.0, True), (0.5, False), (0.0, True)])
 def test_no_answer_alerts_only_for_a_sure_fall(robot, monkeypatch, confidence, alerted):
-    """누운 이유를 모르는 낙상(0.5)은 두 번 물어도 대답이 없으면 기록만 남긴다."""
+    """확실하지 않은 낙상(0.5)은 한 번만 묻고, 대답이 없으면 기록만 남긴다."""
     logs = []
     logger = types.SimpleNamespace(info=logs.append, warning=logs.append)
     monkeypatch.setattr(robot.response, "get_logger", lambda: logger)
     robot.detect_fall(confidence=confidence)
     until(lambda: RobotAction.FALL_NO_RESPONSE in robot.actions)
     until(lambda: robot.response.phase == "idle")
-    assert robot.actions.count(RobotAction.CHECK_ON) == 2
+    assert robot.actions.count(RobotAction.CHECK_ON) == (2 if alerted else 1)
     assert any("[모의] 가족 알림 발생" in line for line in logs) == alerted
     assert any("[기록] 가족 알림 없음" in line for line in logs) != alerted
     assert (robot.response.alert is not None) == alerted
+
+
+@pytest.mark.parametrize("confidence, ended", [(0.5, True), (1.0, False)])
+def test_touching_the_head_ends_only_an_unsure_fall(robot, confidence, ended):
+    robot.detect_fall(confidence=confidence)
+    until(lambda: robot.response.phase != "idle")
+    robot.response.on_touch(Touch(part=Touch.BODY, gesture=Touch.TAP))
+    assert robot.response.phase != "idle"
+    robot.response.on_touch(Touch(part=Touch.HEAD, gesture=Touch.TAP))
+    assert (robot.response.phase == "idle") == ended
+    if ended:
+        until(lambda: RobotAction.FALL_OK in robot.actions)
+        assert robot.response.alert is None
 
 
 def test_help_is_alerted_even_when_unsure(robot, monkeypatch):

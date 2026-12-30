@@ -1,0 +1,66 @@
+"""The face must not flip back and forth, and looking down alone must not look like crying."""
+
+import numpy as np
+import pytest
+
+from rl_training.common.safety_shield import SafetyShield
+from rl_training.common.schema import CameraPerceptionPacket, HighLevelIntent, MicInteractionPacket, PolicyAction
+from rl_training.common.state_aggregator import StateAggregator
+from rl_training.ros2_bridge.care_policy_node import SteadyFace
+
+
+def changes(faces):
+    return sum(a != b for a, b in zip(faces, faces[1:]))
+
+
+def face_for(action="none", emotion="neutral", sentiment=0.0):
+    agg = StateAggregator()
+    agg.update_camera(
+        CameraPerceptionPacket(
+            stamp=1.0, person_detected=True, num_people=1, person_id="elder", face_match_conf=0.9,
+            rel_dist_m=1.2, face_emotion=emotion, qwen_action=action,
+        )
+    )
+    agg.update_mic(MicInteractionPacket(stamp=1.0, utterance_sentiment=sentiment))
+    return SafetyShield().filter(PolicyAction(intent=HighLevelIntent.WAIT), agg).esp32_expression
+
+
+def test_looking_down_alone_is_worried_not_crying():
+    assert face_for("head_down") == "worried"
+
+
+@pytest.mark.parametrize("kwargs", [{"emotion": "sad"}, {"sentiment": -0.4}])
+def test_looking_down_with_a_sad_sign_is_sad(kwargs):
+    assert face_for("head_down", **kwargs) in ("sad", "cry")
+
+
+def test_covering_the_face_is_still_sad():
+    assert face_for("cover_face") in ("sad", "cry")
+
+
+def test_caution_noise_around_the_threshold_does_not_toggle():
+    shield = SafetyShield()
+    noise = np.random.default_rng(0).uniform(-0.04, 0.04, 200)
+    assert changes([shield._wary(0.55 + n, 0.55) for n in noise]) <= 1
+    assert not shield._wary(0.44, 0.55)
+
+
+def test_alternating_faces_are_held():
+    steady = SteadyFace()
+    shown = [steady.update(("happy", "worried")[tick % 2], tick * 0.1) for tick in range(120)]
+    assert changes(shown) <= 1
+
+
+def test_every_change_lasts_at_least_two_seconds():
+    steady, rng = SteadyFace(), np.random.default_rng(1)
+    shown = [steady.update(str(rng.choice(["happy", "worried", "confused"])), t * 0.1) for t in range(600)]
+    at = [i for i, (a, b) in enumerate(zip(shown, shown[1:])) if a != b]
+    assert all(b - a >= 19 for a, b in zip(at, at[1:]))
+
+
+def test_reactions_are_not_late():
+    steady = SteadyFace()
+    for tick in range(30):
+        steady.update("neutral", tick * 0.1)
+    assert steady.update("happy", 3.0) == "happy"
+    assert steady.update("surprised", 3.1) == "surprised"  # does not wait for the hold

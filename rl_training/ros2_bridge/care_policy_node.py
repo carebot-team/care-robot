@@ -24,6 +24,7 @@ import json
 import math
 import time
 import uuid
+from collections import Counter, deque
 from pathlib import Path
 from typing import Any
 
@@ -188,6 +189,53 @@ def can_publish_approach(
     return -0.25 <= age <= max_age_sec
 
 
+class SteadyFace:
+    """Pick the face to show from the 10 Hz stream of chosen faces, so it does not flip back and forth.
+
+    A face stays for at least HOLD_SEC. A resting face then gives way at once, so reactions are not late;
+    any other face gives way to the most frequent one of the last WINDOW_SEC.
+    """
+
+    WINDOW_SEC = 1.0
+    SHARE = 0.6  # a new face needs this share of the window
+    HOLD_SEC = 2.0
+    STUCK_SEC = 3.0  # with no clear winner, drop a face that was not chosen for this long
+    RESTING = frozenset({"neutral", "sleepy", "confused"})
+    URGENT = frozenset({"surprised"})  # shown at once
+
+    def __init__(self) -> None:
+        self.reset()
+
+    def reset(self) -> None:
+        self._recent: deque[tuple[float, str]] = deque()
+        self._face: str | None = None
+        self._since = 0.0
+        self._last_chosen = 0.0
+
+    def update(self, face: str, now_sec: float) -> str:
+        if self._recent and now_sec < self._recent[-1][0]:
+            self.reset()  # the clock went back
+        self._recent.append((now_sec, face))
+        while now_sec - self._recent[0][0] > self.WINDOW_SEC:
+            self._recent.popleft()
+        if self._face is None or (face in self.URGENT and face != self._face):
+            return self._show(face, now_sec)
+        if face == self._face:
+            self._last_chosen = now_sec
+        if now_sec - self._since >= self.HOLD_SEC:
+            if self._face in self.RESTING:
+                return self._show(face, now_sec) if face != self._face else face
+            top, count = Counter(f for _, f in self._recent).most_common(1)[0]
+            clear = count >= self.SHARE * len(self._recent)
+            if top != self._face and (clear or now_sec - self._last_chosen >= self.STUCK_SEC):
+                return self._show(top, now_sec)
+        return self._face
+
+    def _show(self, face: str, now_sec: float) -> str:
+        self._face, self._since, self._last_chosen = face, now_sec, now_sec
+        return face
+
+
 class PolicyRuntimeAdapter:
     """Framework-agnostic 10 Hz inference + Shadow Mode + RLPD transition logger."""
 
@@ -222,6 +270,7 @@ class PolicyRuntimeAdapter:
         self._body_touch_sec: float = -1000.0
         self._tilt_sec: float = -1000.0
         self._organic_sec: float = -1000.0
+        self._steady_face = SteadyFace()
         self.shadow_mode = shadow_mode
         self.log_dir = log_dir
 
@@ -870,6 +919,10 @@ class PolicyRuntimeAdapter:
         if stm32.body_event_kind == "tilted" and not stm32.is_lifted and now_sec - self._tilt_sec > self.REACTION_HOLD_SEC:
             # Only the face settles: wheels and servo torque stay off until put_down
             cmd.esp32_expression, cmd.emotion_mood, cmd.emotion_intensity = "neutral", "neutral", 0.35
+        if cmd.yielded_to_fall_response:
+            self._steady_face.reset()  # fall_response.py owns the face now
+        else:
+            cmd.esp32_expression = self._steady_face.update(cmd.esp32_expression, now_sec)
 
         if self._prev_obs is not None and self._prev_raw_action is not None:
             self._transitions["obs"].append(self._prev_obs)
@@ -1217,3 +1270,7 @@ def main() -> None:  # pragma: no cover
         node.adapter.flush_transitions()
         node.destroy_node()
         rclpy.shutdown()
+
+
+if __name__ == "__main__":  # pragma: no cover
+    main()

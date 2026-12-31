@@ -2464,6 +2464,13 @@ STIFF_TALK = re.compile(r"(?:그리워하|느끼|생각하|말씀하|원하)시�
                         r"보고 ?싶으(?:시군요|신가 ?봐요|시네요)|(?:마음|그리움|정)이 (?:많이 )?느껴|걱정되|뜸하신가요|곁에 있었으면|무슨 일 있으신 건|바랍니다|(?:기를|길) 바라요|겠습니다|이유에 대해서는|^봉지|^[가-힣 ]{1,6} (?:하나|한 개)요[.?]")
 MISSING_SAY = re.compile("(?:" + PEOPLE + r")[^.?!]{0,6}(?:보고 ?싶|그립|그리워|그리운|생각나|생각이 나)")
 # PC 버전은 이유와 대안까지 말하게 해서 소리로 들으면 15초가 넘는다 (12/31 talk_check). 로봇은 하나만 짧게 권한다
+# 권한 것을 이어 말할 때. 모비가 노래를 틀어 주는 것처럼 "트로트 곡을 말씀해 주세요"라고 했다 (12/31)
+BY_YOURSELF = " 상대가 집에서 직접 하는 일입니다. 모비는 말만 할 수 있어서 노래나 방송을 틀거나 전화를 걸어 주지 못합니다."
+PLAYS_FOR_YOU = re.compile(r"(?:곡|노래|가수|트로트|방송|채널|음악|제목|이름)[^.?!]*말씀|틀어 ?(?:드|줄)|재생해 ?(?:드|줄)")
+# 저한테 이야기를 들려주시는 것은 듣기만 하면 되므로 정해 둔 말로 한다 ("화두를 던져 상대방이 답을 이어가도록 유도해요")
+TELL_HOW = "생각나는 이야기를 편하게 말씀하시면 돼요. 제가 들을게요."
+TELL_START = ["좋아요! 제일 먼저 떠오르는 이야기부터 들려주세요.", "네, 좋아요! 어떤 이야기부터 들려주실래요?"]
+TELL_MORE = ["네, 듣고 있어요. 편하게 이어서 말씀해 주세요.", "그 이야기 더 듣고 싶어요. 그래서 어떻게 됐어요?"]
 SUGGEST_ONE = ("친근한 한국어 존댓말로 대화하세요. 상대는 집에 계신 어르신입니다. 심심해하시는 어르신께 '{act}' 하나만 '어떠세요?'처럼 가볍게 권하고, 왜 좋은지 짧은 한 문장만 덧붙이세요. "
                "광고처럼 꾸미지 말고 옆에서 말하듯 쉽게 말하세요. 다른 것은 권하지 마세요. 모비는 말로만 함께할 수 있으니 같이 하자거나 무엇을 해 주겠다고 하지 마세요.")
 CHOOSE = ("친근한 한국어 존댓말로 대화하세요. 상대는 집에 계신 어르신입니다. 되묻지 말고 {what} 하나만 골라 '어떠세요?'처럼 구체적으로 권하고, "
@@ -2698,6 +2705,7 @@ def pc_line(st, user_text, history, user_id, fallback):
         what = re.split(r"(?<=[?.!])\s", _doing["idea"])[0]
         notes.append(f"[참고] 모비가 '{what}'라고 권했고, 상대가 {'방금 좋다고 했습니다' if accepted else '좋다고 해서 하는 중입니다'}. "
                      "이미 하기로 했으니 '어떠세요'라고 다시 권하지 마세요. "
+                     + ("" if _doing["play"] else BY_YOURSELF.strip() + " ")
                      + ("모비가 첫 낱말이나 첫 문제를 이 대답에서 바로 말하세요." if accepted and _doing["play"]
                         else "반갑게 받아준 뒤 무엇부터 하면 되는지 하나만 짧게 말하세요." if accepted
                         else "하던 놀이를 규칙에 맞게 한 번만 이어 가세요." if _doing["play"]
@@ -2705,7 +2713,7 @@ def pc_line(st, user_text, history, user_id, fallback):
     elif ate:
         notes.append(ATE)
     elif _suggested and _suggested[-1] == offered and ASK_HOW.search(user_text) and not choosing:
-        notes.append(f"[참고] 모비가 방금 권한 '{re.split(r'(?<=[?.!]) ', offered)[0]}'를 어떻게 하는지 묻는 말입니다. 되묻지 말고 하는 법을 두 문장 이내로 쉽게 알려 주세요.")
+        notes.append(f"[참고] 모비가 방금 권한 '{re.split(r'(?<=[?.!]) ', offered)[0]}'를 어떻게 하는지 묻는 말입니다. 되묻지 말고 하는 법을 두 문장 이내로 쉽게 알려 주세요." + BY_YOURSELF)
     elif MISSING_SAY.search(user_text) and is_story(user_text):
         notes.append(MISSING)
     if story and not feeling and system != prompts.IDENTITY:
@@ -2732,6 +2740,11 @@ def pc_line(st, user_text, history, user_id, fallback):
         return suggest(idea_line(act), refusing or other)
     if act:
         turns, prompt = [], f"{SUGGEST_ONE.format(act=act)}\n질문: 심심해"        # 앞 대화나 권한 것을 보여 주면 그쪽으로 끌려간다
+    telling = _suggested and _suggested[-1] == offered and re.search(r"저한테[^.?!]*들려", offered)
+    if telling and ASK_HOW.search(user_text) and not choosing:
+        return TELL_HOW
+    if doing and re.search(r"저한테[^.?!]*들려", _doing["idea"]):
+        return in_turn(TELL_START if accepted else TELL_MORE)
     if backup and doing and not _doing["play"]:                                   # "좋아"에 다른 것을 하자고 함
         return in_turn(START_WELL if accepted else GO_ON)
 
@@ -2810,21 +2823,23 @@ def pc_line(st, user_text, history, user_id, fallback):
         if act:                            # 정해 준 것을 권하는 말이어야 한다
             return not offers(said) or not about(act, said) or wrong_season(said) or bool(ODD_OFFER.search(said) or re.search(r"저희|같이|함께", said))
         if choosing:                       # 권하는 문장이 걸러지고 이유만 남은 것도 버린다 (12/31 "몸을 녹이면서 이야기 나누기 좋아요.")
-            return suggested_before(said) or not offers(said) or bool(ODD_OFFER.search(said) or food and PLAIN_FOOD.search(said))
+            return suggested_before(said) or not offers(said) or bool(ODD_OFFER.search(said) or food and (PLAIN_FOOD.search(said) or re.search(r"(?<![가-힣])차(?:를)? ?(?:한|어떠)|커피|녹차|보리차", said)))
         if re.search(r"(?:읽어|들려|틀어) ?(?:드릴|줄)(?:까요|게요)", said):        # "좋아"에 "어떤 이야기부터 읽어 드릴까요?" (12/31)
             return True
         if not looking and stiff(said):
             return True
         if doing:
             # "제가 먼저 시작할게요."라고만 하고 시작하지 않는 것도 (12/31)
-            return bool(RESUGGEST.search(said) or backup and accepted and re.search(r"(?:볼까요|할까요|볼래요)", said) or accepted and _doing["play"] and re.search(r"(?:시작할게요|할게요|시작해 ?볼까요|해 ?볼까요|해요|좋아요)[.!?~]*$", said))
+            return bool(RESUGGEST.search(said) or PLAYS_FOR_YOU.search(said) or backup and accepted and re.search(r"(?:볼까요|할까요|볼래요)", said) or accepted and _doing["play"] and re.search(r"(?:시작할게요|할게요|시작해 ?볼까요|해 ?볼까요|해요|좋아요)[.!?~]*$", said))
+        if _suggested and ASK_HOW.search(user_text) and PLAYS_FOR_YOU.search(said):
+            return True
         if INSULT_HINT in hints and not re.search(r"속상|서운|상했|상해|슬퍼|슬프|너무해|섭섭|아파", said):      # "바보야"에 "힝, 귀여워요." (12/31)
             return True
         if SORRY_HINT in hints and not re.search(r"괜찮|풀렸|아니에요|좋아요", said):      # "미안해"에 "고마워요."
             return True
         return feeling and (_felt.has(said) or not all(POLITE_END.search(s) for s in re.findall(r"[^.!?]+", said) if len(re.findall(r"[가-힣]", s)) > 1))
 
-    for temperature in (0.3, 0.7) if act else (0.8, 0.9, 0.9) if feeling else (0.8, 0.8, 0.8) if food else (0.8, 0.9, 1.0) if choosing or doing else (PC_TEMPERATURE, 0.7):
+    for temperature in (0.3, 0.7) if act else (0.8, 0.9, 0.9) if feeling else (0.8, 0.8, 0.8) if food else (0.3, 0.5, 0.7) if doing and not _doing["play"] else (0.8, 0.9, 1.0) if choosing or doing else (PC_TEMPERATURE, 0.7):
         try:
             raw = slm_chat_fit(messages, temperature).strip()
         except Exception as error:                             # 서버 오류여도 대화는 계속

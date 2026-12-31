@@ -193,6 +193,27 @@ class PcDialogue(unittest.TestCase):
         rr._suggested.append("동물 나오는 방송 보시는 건 어떠세요?")
         self.assertFalse(any("방송" in rr.next_idea() for _ in range(10)))
 
+    def test_mobi_does_not_act_like_a_player(self):
+        idea = "좋아하시는 트로트 한번 들어 보시는 건 어떠세요?"
+        rr._suggested.append(idea)
+        talk = [{"role": "user", "content": "심심해"}, {"role": "assistant", "content": idea}]
+        self.assertEqual(self.reply("그거 어떻게 하는 건데?", "듣고 싶은 노래를 말씀하시면 돼요.", "라디오나 텔레비전을 켜시면 돼요.", history=talk), "라디오나 텔레비전을 켜시면 돼요.")
+        self.assertEqual(self.reply("좋아 하자", "좋아요! 트로트 곡을 말씀해 주세요.", "좋아요! 라디오부터 켜 보세요.", history=talk), "좋아요! 라디오부터 켜 보세요.")
+        self.assertIn(rr.BY_YOURSELF.strip(), self.asked[0][-1]["content"])
+
+    def test_telling_mobi_a_story(self):
+        idea = rr.IDEA_LINES["고향 이야기 저한테 들려주기"]
+        rr._suggested.append(idea)
+        talk = [{"role": "user", "content": "심심해"}, {"role": "assistant", "content": idea}]
+        self.assertEqual(self.reply("그거 어떻게 하는 건데?", history=talk), rr.TELL_HOW)
+        line = self.reply("좋아", history=talk)
+        self.assertIn(line, rr.TELL_START)
+        self.assertIn(self.reply("그다음엔?", history=[*talk, {"role": "user", "content": "좋아"}, {"role": "assistant", "content": line}]), rr.TELL_MORE)
+        self.assertEqual(self.reply("나는 부산에서 살았어", "부산이면 바다가 가까웠겠어요.", history=talk), "부산이면 바다가 가까웠겠어요.")
+
+    def test_tea_is_not_dinner(self):
+        self.assertEqual(self.reply("저녁 뭐 먹을까?", "따뜻한 차 한 잔 어떠세요?", "잔치국수 어떠세요?"), "잔치국수 어떠세요?")
+
     def test_no_activity_when_hurt(self):
         self.assertNotIn("이미 권한", self.reply("심심한데 좀 어지러워", *["먼저 앉으세요. 많이 어지러우세요?"] * 2) + self.asked[0][-1]["content"])
         self.assertNotIn("하나만 '어떠세요?'", self.asked[0][-1]["content"])

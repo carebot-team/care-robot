@@ -264,6 +264,14 @@ class PcDialogue(unittest.TestCase):
         self.assertRegex(self.reply("창문 닫았어", "창문 닫았어요."), "아늑|바람")
         self.assertRegex(self.reply("영감이 보고 싶네", "영감님이 곁에 있었으면 좋겠어요."), "보고 싶|그리우")
 
+    def test_no_walk_when_weather_is_unknown(self):
+        good = "책 한 권 읽어 보시는 건 어떠세요?"
+        with patch.object(rr, "USE_WEATHER", True), patch.object(rr.weather, "known_weather", lambda: None):
+            self.assertEqual(self.reply("심심하다고", "산책 한 번 나가 보시는 건 어떠세요?", good), good)
+        rr._suggested.clear()
+        self.assertEqual(self.reply("심심해", "따뜻한 차를 한 잔 어떠세요?"), "따뜻한 차 한 잔 어떠세요?")
+        self.assertIn("모르겠", self.reply("대통령이 누구야?", "어떤 나라의 대통령을 말씀하시는지 알려주시겠어요?"))
+
     def test_good_answers_are_not_dropped(self):
         rr._felt.clear()
         rr._suggested.append("사진첩 어떠세요?")

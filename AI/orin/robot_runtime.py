@@ -2449,8 +2449,10 @@ def accepts_idea(text, history):
 
 
 def bad_outside():
-    """지금 나가시라고 권하면 안 되는 날씨인지. 모르면 False"""
+    """지금 나가시라고 권하면 안 되는 날씨인지. 날씨를 못 받아 왔으면 권하지 않는다 (12/31 영하인데 "산책 한 번 나가 보시는 건")"""
     now = weather.known_weather() if USE_WEATHER else None      # 기다리면 "심심해"에 7초 걸린다 (12/31)
+    if USE_WEATHER and not now:
+        return True
     return bool(now and (now["rain"] > 0 or now["pop"] >= 50 or now["feels"] < 0 or now["feels"] >= 31))
 
 
@@ -2674,13 +2676,15 @@ def pc_line(st, user_text, history, user_id, fallback):
         if choosing:
             text = re.sub(r"^\s*아니(?:(?:요|에요)?[,.] *(?:그럼 )?|면 )", "에이, 그럼 ", text)
             text = re.sub(r"(?<![가-힣])저희 ", "", text)
+            text = re.sub(r"차를 (한 ?잔) 어떠세요", r"차 \1 어떠세요", text)
             text = re.sub(r"시는 어떠세요", "시는 건 어떠세요", text)
             if not PLAY.search(user_text):                                       # 모비는 책이나 사진을 함께 보지 못한다
                 text = re.sub(r"(?<![가-힣])(?:저랑|저와|모비랑|모비와) (?:같이 |함께 )?|(?<![가-힣])(?:같이|함께) (?=[^.?!]*어떠세요)", "", text)
+        text = text.replace("보실게요", "보세요")                                   # 어르신이 하실 일을 모비가 할 일처럼 말함
         text = re.sub(r"(?<![가-힣])(팔았|했)어요\?", lambda m: {"팔았": "파셨", "했": "하셨"}[m[1]] + "어요?", text)
         text = re.sub(r"^(천만에요[.!]) *(?:또|더) [^.?!]*\?", r"\1", text)         # 상담원 같은 말
         text = re.sub(r"(?:무엇을|뭘) 도와드릴까요\?", "오늘은 어떻게 지내셨어요?", text)
-        if re.search(r"정보가 없|직접 알 수가? 없", text):
+        if re.search(r"정보가 없|직접 알 수가? 없|어떤 나라의", text):
             text = "죄송해요, 그건 제가 잘 모르겠어요."
         if feeling:
             text = re.sub(r"괜찮아(?=[.!]|$)", "괜찮아요", text)

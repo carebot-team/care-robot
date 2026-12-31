@@ -70,7 +70,7 @@ cd care-robot
 | 가정집 시뮬레이터 | WSL Ubuntu | `bash gazebo_world/build_gazebo_ws.sh` 후 안내대로 실행 | [gazebo_world](gazebo_world/README.md) |
 | 얼굴 표정 보기 | Ubuntu, WSL | 서브모듈을 받은 뒤 `sim/`에서 `make run` | [esp32_face](firmware/esp32_face/README.md#pc-시뮬레이터-sim) |
 | Gemma 음성 대화 | Windows PC + Orin | `.\AI\gemma\start-mobi-gemma.cmd` | [AI/gemma](AI/gemma/README.md) |
-| ROS 전체 실행 | Windows PC + Orin | PC `.\AI\gemma\start-mobi-ros-pc.cmd` 후 Orin `bash ros2_ws/start-mobi-ros.sh` | [AI/orin](AI/orin/README.md) |
+| ROS 전체 실행 | Windows PC + Orin | PC `.\AI\gemma\start-mobi-ros-pc.cmd` 후 Orin `bash ros2_ws/start-mobi-ros.sh`. 월드모델과 LCD 표정은 [`mobi-face.sh`](AI/orin/README.md#짧은-명령으로-켜기)로 따로 켭니다 | [AI/orin](AI/orin/README.md) |
 
 ROS 전체 실행에서 바퀴 주행은 기본으로 꺼져 있습니다.
 

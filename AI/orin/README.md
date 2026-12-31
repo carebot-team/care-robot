@@ -2,7 +2,7 @@
 
 [모비 AI](../README.md) · [Gemma 설치](../gemma/README.md) · [예전 Windows 서버](../legacy/kanana/README.md)
 
-Jetson Orin의 ROS 2가 마이크와 RealSense 카메라를 읽습니다. **Windows의 Whisper로 받아쓰기 → Windows의 Gemma 4 E4B로 답변 생성 → Orin에서 Typecast로 음성 재생** 순서로 대화합니다. 카메라 장면 판단도 같은 Windows Gemma 서버가 맡고, ROS 2 대화 노드가 웹 대시보드를 제공합니다. Orin에는 언어·비전 모델을 설치하지 않습니다.
+Jetson Orin의 ROS 2가 마이크와 RealSense 카메라를 읽습니다. **Windows의 Whisper로 받아쓰기 → Windows의 Gemma 4 E4B로 답변 생성 → Orin에서 Typecast로 음성 재생** 순서로 대화합니다. 카메라 장면 판단도 같은 Windows Gemma 서버가 맡고, ROS 2 대화 노드가 웹 대시보드를 제공합니다. 평소에는 Orin에서 언어·비전 모델을 쓰지 않습니다. PC나 인터넷과 끊겼을 때 쓸 [예비 모델](#연결이-끊겼을-때)만 Orin에 둡니다.
 
 ### 1. 설치 전에 준비할 것
 
@@ -51,6 +51,22 @@ export TYPECAST_API_KEY
 
 ### 2. 서버 실행 순서
 
+[짧은 명령](#짧은-명령으로-켜기)을 만들어 두었다면 아래 순서로 켭니다. Orin은 터미널 두 개를 씁니다.
+
+| 순서 | 어디서 | 명령 | 켜지는 것 |
+| --- | --- | --- | --- |
+| 1 | PC | `~\mobi.cmd` | Gemma, Whisper, SSH 터널. 창을 닫지 않습니다. |
+| 2 | Orin 터미널 1 | `~/mobi.sh` | 카메라, 낙상 감지, 대화, 대시보드, 예비 모델 |
+| 3 | Orin 터미널 2 | `~/mobi-face.sh` | 월드모델, LCD 표정. `mobi.sh`에는 들어 있지 않습니다. |
+
+끌 때는 Orin의 각 터미널에서 `Ctrl+C`를 누르고 PC의 창을 닫습니다. 코드를 새로 받았으면 켜기 전에 Orin에서 다시 빌드합니다.
+
+```bash
+MOBI_ROS_STATE_DIR="$HOME/mobi_ai_readme_build" bash ros2_ws/build.sh
+```
+
+처음 켤 때는 아래 순서를 따릅니다.
+
 1. **PC** (PowerShell, 저장소 최상위 폴더). `MOBI_SSH`는 호스트 키를 미리 확인한 Orin SSH 별칭입니다. 아래 경로는 예시이니 실제 경로로 바꾸세요. `MOBI_WEIGHTS`에는 [세 파일](../gemma/README.md#pc-준비)이 모두 있는 폴더를 넣습니다.
 
    ```powershell
@@ -60,12 +76,12 @@ export TYPECAST_API_KEY
    .\AI\gemma\start-mobi-ros-pc.cmd
    ```
 
-   Gemma 서버 창(127.0.0.1:8081)과 Whisper 창(127.0.0.1:8082)을 열고, Orin `18081`→PC `8081`, Orin `18083`→PC `8082`, PC `18090`→Orin `8090` 터널을 연결합니다. 8081에 다른 서버가 떠 있으면 Gemma 모델과 Q LoRA인지 확인하고, 아니면 오류로 멈춥니다. 이 창은 켜 둡니다.
+   Gemma 서버 창(127.0.0.1:8081)과 Whisper 창(127.0.0.1:8082)을 열고, Orin `18081`→PC `8081`, Orin `18083`→PC `8082`, PC `18090`→Orin `8090` 터널을 연결합니다. 8081에 다른 서버가 떠 있으면 Gemma 모델과 Q LoRA인지 확인하고, 아니면 오류로 멈춥니다. 이 창은 켜 둡니다. 연결이 끊기면 5초마다 다시 연결합니다.
 2. **Orin**: `bash ~/care-robot/ros2_ws/start-mobi-ros.sh` (저장소 위치에 맞게 바꿉니다)
 3. 대시보드: PC 브라우저에서 `http://127.0.0.1:18090`
 4. `대화 준비 완료`가 나오면 “모비야”라고 부릅니다. 자세한 규칙은 [대화 노드 설명](../../ros2_ws/src/care_bringup/README.md#대화-노드-conversation-orin-전용)에 있습니다.
 
-Orin 방화벽과 SSH 설정은 [예전 연결 순서](../legacy/SETUP.md#2-서버-실행-순서)와 같습니다. Gemma가 꺼지거나 터널이 끊기면 장면 판단은 `unknown`/`other`, 대화는 고정 문장으로 이어집니다.
+Orin 방화벽과 SSH 설정은 [예전 연결 순서](../legacy/SETUP.md#2-서버-실행-순서)와 같습니다. Gemma가 꺼지거나 터널이 끊기면 장면 판단은 `unknown`/`other`가 되고, 대화는 [예비 모델](#연결이-끊겼을-때)이 이어 갑니다.
 
 #### 짧은 명령으로 켜기
 
@@ -93,6 +109,52 @@ EOF
 chmod +x ~/mobi.sh
 ```
 
+**Orin, 월드모델과 LCD 표정**. 정책 모델(`storm_policy_1230.onnx`)은 저장소에 없으므로 따로 받아 `~/models/storm/`에 둡니다. `~/stormvenv`는 ONNX Runtime이 들어 있는 가상환경입니다. 다음부터는 `~/mobi-face.sh`만 입력합니다. 월드모델의 이동 명령과 속도 제한은 시험용 토픽으로 돌려 두어 바퀴로 가지 않습니다.
+
+```bash
+cat > ~/mobi-face.sh <<'EOF'
+#!/usr/bin/env bash
+source /opt/ros/jazzy/setup.bash
+source ~/mobi_ai_readme_build/install/setup.bash
+cd ~/care-robot || exit 1
+trap 'kill 0' EXIT
+ros2 run care_hardware serial_bridge --ros-args -p enable_body:=false &
+export PYTHONPATH=$PWD:$HOME/stormvenv/lib/python3.12/site-packages:$(echo "$PYTHONPATH" | tr ':' '\n' | grep -v -e pyvenv -e stormvenv | paste -sd:)
+python3 -c "from rl_training.ros2_bridge.care_policy_node import main; main()" --ros-args \
+  -p onnx_path:=$HOME/models/storm/storm_policy_1230.onnx -p shadow_mode:=false \
+  -p rlpd_log_dir:=$HOME/logs/rlpd \
+  -r /emotion/action:=/rl/test_action -r /speed_limit:=/rl/test_speed_limit
+EOF
+chmod +x ~/mobi-face.sh
+```
+
+#### 연결이 끊겼을 때
+
+| 기능 | 평소 | PC와 끊겼을 때 | 인터넷만 끊겼을 때 |
+| --- | --- | --- | --- |
+| 대화 | PC Gemma | Orin 카나나 1.3B | PC Gemma |
+| 받아쓰기 | PC Whisper | Orin SenseVoice | PC Whisper |
+| 목소리 | Typecast | Typecast | Orin Supertonic 3(Sarah) |
+| 약·응급 대답 | 코드에 정해 둔 말 | 그대로 | 그대로 |
+| 낙상 감지 | Orin | 그대로 | 그대로 |
+| Gemma 장면 판단 | PC Gemma | 안 됨 | PC Gemma |
+| 날씨 | Open-Meteo | 그대로 | 안 됨 |
+
+- **카나나**: `~/mobi/archive/legacy-models/kanana/kanana-care-v8-B-q4km.gguf`와 `~/llama.cpp/build/bin/llama-server`가 있으면 `mobi.sh`가 함께 켭니다. 다른 위치에 있으면 `MOBI_BACKUP_MODEL`, `MOBI_BACKUP_SERVER`로 지정합니다. 남은 메모리가 2.6GB보다 적으면 켜지 않고, 도는 중에 600MB 아래로 내려가면 카나나만 끕니다. `MOBI_BACKUP=0`이면 예비 모델과 예비 목소리를 쓰지 않습니다.
+- **SenseVoice와 Supertonic**: `bash AI/orin/setup-backup-voice.sh`로 한 번 설치합니다. 저장 공간이 2GB 이상 있어야 합니다.
+- 모비는 119에 전화하시라고 말로 안내할 뿐, 직접 신고하거나 가족에게 알리지 않습니다.
+
+#### 글자로 대화해 보기
+
+마이크와 스피커 없이 터미널에서 대화를 시험합니다. 모비의 기억과 응급 기록에는 남지 않고, 대화는 `~/mobi_type_talk.txt`에 저장됩니다. 저장소 최상위 폴더에서 실행합니다.
+
+```bash
+python3 AI/gemma/experiments/type_talk.py             # PC Gemma (mobi.cmd가 켜져 있어야 함)
+python3 AI/gemma/experiments/type_talk.py --backup    # PC와 끊긴 것처럼 Orin 카나나로
+```
+
+`--backup`은 카나나가 켜져 있어야 합니다. `mobi.sh`를 켜지 않았다면 먼저 `MOBI_BACKUP_DELAY=0 bash AI/orin/backup-model.sh $$ &`로 켭니다. 터미널을 닫으면 함께 꺼집니다.
+
 ### 3. 코드별 역할
 
 아래 경로는 `AI/` 기준입니다. Python 코드, 설치 목록, 대시보드 웹 파일은 `orin/` 폴더에 있습니다.
@@ -102,8 +164,11 @@ chmod +x ~/mobi.sh
 | 파일 | 역할과 연결 관계 |
 | --- | --- |
 | `gemma/start-mobi-ros-pc.cmd` | Windows에서 Gemma(`gemma/inference/serve.py`, 고정 포트 8081)와 Whisper 서버를 켜고 Orin과 SSH 터널을 연결합니다. |
-| `pc/stt_server.py` | Windows에서 Whisper `small`을 CPU INT8로 실행하고 `127.0.0.1:8082`에서 음성 인식 요청을 받습니다. |
+| `pc/stt_server.py` | Windows에서 Whisper `small`을 실행하고(GPU를 쓸 수 있으면 GPU, 아니면 CPU) `127.0.0.1:8082`에서 음성 인식 요청을 받습니다. |
 | `../ros2_ws/start-mobi-ros.sh` | Orin에서 외부 STT 주소로 `http://127.0.0.1:18083`을 설정하고 ROS 2를 시작합니다. |
+| `orin/backup-model.sh` | PC와 끊겼을 때 대답할 카나나 1.3B를 `127.0.0.1:18099`에 켭니다. `start-mobi-ros.sh`가 부릅니다. |
+| `orin/setup-backup-voice.sh` | 예비 목소리(Supertonic 3)와 예비 받아쓰기(SenseVoice)를 Orin에 설치합니다. |
+| `gemma/experiments/type_talk.py` | 터미널에서 글자로 모비와 대화합니다. |
 | `orin/robot-start.sh` | 단독 앱의 점검과 WAV 시험에 사용합니다. `~/pyvenv`와 로컬 설정을 불러오고 `--check`, `--model`, `--wav` 인자를 Whisper 실행 코드에 전달합니다. |
 | `legacy/` | 예전 카나나(PC)·Qwen(Orin) 실행 파일입니다. 현재 실행 경로에서는 쓰지 않습니다. |
 | `orin/requirements.txt` | 공유 코드에서 직접 사용하는 Whisper, OpenCV, HSEmotion, ONNX Runtime 등 Python 패키지 목록입니다. RealSense와 TensorRT는 Orin 환경에서 준비합니다. |

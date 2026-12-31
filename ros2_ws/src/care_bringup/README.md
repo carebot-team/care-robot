@@ -144,8 +144,8 @@ ros2 topic echo /perception/people
 | --- | --- |
 | 호출 | `wake_gate.py`. "모비야"라고 부르면 대답 |
 | 듣기 | `voice_vision_chat_whisper.py`의 Whisper (마이크·녹음 설정은 `robot_runtime.py` 그대로) |
-| 대사 | `robot_runtime.make_line` (PC의 Gemma, 기억·약·응급·날씨·시간 대답은 코드가 바로 함. Gemma가 끊기면 고정 문장) |
-| 말하기 | `robot_runtime.Speaker` (Typecast 은경) |
+| 대사 | `robot_runtime.make_line` (PC의 Gemma, 기억·약·응급·날씨·시간 대답은 코드가 바로 함. Gemma가 끊기면 Orin의 카나나 1.3B, 그것도 없으면 고정 문장) |
+| 말하기 | `robot_runtime.Speaker` (Typecast 은경, 인터넷이 끊기면 Supertonic 3 Sarah) |
 | 관찰 | 카메라 대신 `/perception/people` 구독. 장면 판단은 `people_tracker`만 요청합니다 |
 | 먼저 말 걸기 | 기존 규칙 그대로 (사람 등장·웃음·얼굴 가림·표정 흐름, 간격 설정 포함) |
 

@@ -1,6 +1,6 @@
 # 모비 AI · Gemma 4 E4B IT
 
-모비의 한국어 대화와 시각적 장면 이해에는 **Gemma 4 E4B IT 하나만 사용합니다.** 음성 인식은 Whisper, 음성 합성은 Typecast가 담당합니다.
+모비의 한국어 대화와 시각적 장면 이해에는 **Gemma 4 E4B IT 하나를 사용합니다.** 음성 인식은 Whisper, 음성 합성은 Typecast가 담당합니다. ROS 2 실행에서 PC나 인터넷과 끊기면 Orin의 [예비 모델](orin/README.md#연결이-끊겼을-때)이 대신합니다.
 
 ## 음성 대화 시작
 

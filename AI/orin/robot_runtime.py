@@ -2272,7 +2272,15 @@ MISSING_SAY = re.compile("(?:" + PEOPLE + r")[^.?!]{0,6}(?:보고 ?싶|그립|�
 CHOOSE = ("친근한 한국어 존댓말로 대화하세요. 상대는 집에 계신 어르신입니다. 되묻지 말고 {what} 하나만 골라 '어떠세요?'처럼 구체적으로 권하고, "
           "왜 좋은지 짧은 한 문장만 덧붙이세요. 광고처럼 꾸미지 말고 옆에서 말하듯 쉽게 말하세요. 다른 대안은 말하지 마세요. 모비는 말로만 함께할 수 있으니 무엇을 해 주겠다고 하지 마세요.")
 PLAY = re.compile(r"놀아|놀자|놀래|같이 ?(?:하자|놀)|게임|놀이")
-PLAY_HOW = " 도구 없이 모비와 말로만 주고받을 수 있는 놀이여야 합니다."
+PLAY_HOW = " 도구 없이 모비와 말로만 주고받을 수 있는 놀이여야 합니다. 모비는 옛날이야기를 들려주거나 노래를 부르지 못합니다."
+PLAYS = ["끝말잇기", "스무고개", "속담 이어 말하기"]       # Gemma의 대답이 다 걸러졌을 때만
+OFFER = re.compile(r"어떠|어때|보실|하실|볼까|할까|드실|드셔|보세요|하세요|해요")
+RESUGGEST = re.compile(r"어떠세요|어떨까요|어떠신가요|보실래요|하실래요|해 ?보시겠어요")
+_doing = {"idea": "", "until": 0.0, "play": False}      # 하기로 한 것. "그다음엔?"에 이어 말하려고 잠깐 기억한다
+DOING_SEC = 180
+NEXT_STEP = re.compile(r"그 ?다음|다음(?:엔|은|에는)|이제 ?(?:뭐|어떻게)|어떻게 ?(?:해|하)|(?:다|벌써) ?했|했어\W*$|또 ?뭐")
+RETRY_LIMIT_SEC = 3.5        # 다시 만드느라 이보다 오래 걸렸으면 가진 말로 대답 (12/31 "나랑 놀아줘"에 8.8초)
+POLITE_END = re.compile(r"(?:요|죠|니다|니까)\W*$")
 STAY_IN = " 지금은 밖이 춥거나 덥거나 눈비가 와서 나가는 일은 권하지 마세요."
 OUTSIDE = re.compile(r"산책|공원|나들이|피크닉|소풍|등산|카페|시장에|바깥|밖에|나가")
 DRINK = re.compile(r"막걸리|소주|맥주|와인|술(?:을|도|이|과|한| )|한잔 ?걸치")
@@ -2342,6 +2350,11 @@ def pc_history(history):
     return [{"role": role, "content": text} for pair in pairs for role, text in zip(("user", "assistant"), pair)]
 
 
+def looking_at(user_text, st):
+    """카메라로 보이는 것을 묻는 말인지"""
+    return bool(ASK_SEE.search(user_text)) and bool(st)
+
+
 def pc_line(st, user_text, history, user_id, fallback):
     prompts, guide, unused_topics = pc_dialogue()
     if (SURE.search(user_text) or ASK_ATE.fullmatch(user_text)) and slm_route()[1]:
@@ -2350,14 +2363,20 @@ def pc_line(st, user_text, history, user_id, fallback):
     accepted, was_food = accepts_idea(user_text, history), _talking_food
     bored, refusing, food = idea_topic(user_text)
     choosing = (bored or refusing or food) and not accepted
-    looking = bool(ASK_SEE.search(user_text)) and bool(st)
+    if accepted and not was_food:
+        _doing.update(idea=_suggested[-1], until=time.time() + DOING_SEC, play=any(m["role"] == "user" and PLAY.search(m["content"]) for m in history[-4:]))
+    elif choosing or accepted:
+        _doing["until"] = 0.0
+    doing = not choosing and not looking_at(user_text, st) and not DANGER_TALK.search(user_text) and time.time() < _doing["until"] and (
+        accepted or _doing["play"] or bool(NEXT_STEP.search(user_text)))
+    looking = looking_at(user_text, st)
     recent = pc_history(history)
     context = observation_ko(st, include_scene=True) if looking else ""
     system, prompt, turns = prompts.dialogue_request(user_text, recent, context, scene=looking or None, intro_index=_reply_count["소개"])
     if system == prompts.IDENTITY:
         _reply_count["소개"] += 1
     danger = bool(DANGER_TALK.search(user_text))
-    ate, story = bool(ASK_ATE.fullmatch(user_text)), LISTEN_NOTE and not (choosing or accepted or looking or danger) and is_story(user_text)
+    ate, story = bool(ASK_ATE.fullmatch(user_text)), LISTEN_NOTE and not (choosing or accepted or doing or looking or danger) and is_story(user_text)
     other = refusing or bool(WANT_OTHER.search(user_text))
     indoors = choosing and not food and bad_outside()
     if choosing and not looking:
@@ -2386,9 +2405,16 @@ def pc_line(st, user_text, history, user_id, fallback):
     before = said_before(user_text, history, sum(m["role"] == "assistant" for m in recent))
     dark = st and st.get("emotion") in ("sad", "angry") and not looking
     notes += [line for line in (memory, before, observation_ko(st, include_scene=False) if dark else None) if line]
-    if accepted:
-        notes.append("[참고] 방금 권한 것이 좋다는 뜻입니다. 새로 권하거나 되묻지 말고 반갑게 받아준 뒤, "
-                     + ("맛있게 드시라고 말하세요." if was_food else "말로 하는 놀이면 모비가 먼저 시작하고, 아니면 첫 단계를 하나만 짧게 말해 주세요."))
+    if accepted and was_food:
+        notes.append("[참고] 방금 권한 것이 좋다는 뜻입니다. 새로 권하거나 되묻지 말고 반갑게 받아준 뒤, 맛있게 드시라고 말하세요.")
+    elif doing:
+        what = re.split(r"(?<=[?.!])\s", _doing["idea"])[0]
+        notes.append(f"[참고] 모비가 '{what}'라고 권했고, 상대가 {'방금 좋다고 했습니다' if accepted else '좋다고 해서 하는 중입니다'}. "
+                     "이미 하기로 했으니 '어떠세요'라고 다시 권하지 마세요. "
+                     + ("모비가 첫 낱말이나 첫 문제를 이 대답에서 바로 말하세요." if accepted and _doing["play"]
+                        else "반갑게 받아준 뒤 무엇부터 하면 되는지 하나만 짧게 말하세요." if accepted
+                        else "하던 놀이를 규칙에 맞게 한 번만 이어 가세요." if _doing["play"]
+                        else "하던 것에 이어서 그다음에 할 것을 하나만 말하세요."))
     elif ate:
         notes.append(ATE)
     elif MISSING_SAY.search(user_text) and is_story(user_text):
@@ -2452,8 +2478,17 @@ def pc_line(st, user_text, history, user_id, fallback):
 
     messages = [{"role": "system", "content": system}, *turns, {"role": "user", "content": prompt}]
     said_lately = [m["content"] for m in history if m["role"] == "assistant"][-2:]
-    line, spare = "", ""
-    for temperature in (0.8, 0.9, 0.9) if feeling else (0.5, 0.8, 1.0) if choosing else (PC_TEMPERATURE, 0.7):
+    line, spare, started = "", "", time.time()
+
+    def unfit(said):
+        """말은 되지만 지금 하기에는 어긋난 대답인지"""
+        if choosing:                       # 권하는 문장이 걸러지고 이유만 남은 것도 버린다 (12/31 "몸을 녹이면서 이야기 나누기 좋아요.")
+            return suggested_before(said) or not OFFER.search(re.split(r"(?<=[?.!])\s", said)[0])
+        if doing:
+            return bool(RESUGGEST.search(said))
+        return feeling and (_felt.has(said) or not all(POLITE_END.search(s) for s in re.findall(r"[^.!?]+", said) if len(re.findall(r"[가-힣]", s)) > 1))
+
+    for temperature in (0.8, 0.9, 0.9) if feeling else (0.8, 0.9, 1.0) if choosing or doing else (PC_TEMPERATURE, 0.7):
         try:
             raw = slm_chat_fit(messages, temperature).strip()
         except Exception as error:                             # 서버 오류여도 대화는 계속
@@ -2462,14 +2497,21 @@ def pc_line(st, user_text, history, user_id, fallback):
         line = passed(raw)
         if HANJA.search(line):
             line = ""
-        if line and (choosing and suggested_before(line) or feeling and _felt.has(line) or any(SequenceMatcher(None, line, old).ratio() >= SIMILAR_RATIO for old in said_lately)):
+        if line and (unfit(line) or any(SequenceMatcher(None, line, old).ratio() >= SIMILAR_RATIO for old in said_lately)):
             spare, line = spare or line, ""
         if line:
             break
+        if time.time() - started > RETRY_LIMIT_SEC:
+            break
         print(f"  [대답 버림] {raw}")
-    line = line or spare
+    if feeling and not line:
+        line = offline_answer(user_text) or spare
+    if doing and not line:
+        line = ("좋아요! 그럼 제가 먼저 할게요. 첫 낱말은 '사과'예요." if _doing["play"] and "끝말잇기" in _doing["idea"] else "좋아요! 천천히 시작해 보세요.") if accepted \
+            else "서두르지 말고 하고 싶은 만큼만 하세요."
+    line = line or ("" if choosing and unfit(spare) and not suggested_before(spare) else spare)
     if choosing:
-        line = line or f"{'에이, 그럼 ' if refusing else ''}{next_food() if food else next_idea()} 어떠세요?"
+        line = line or f"{'에이, 그럼 ' if refusing else ''}{next_food() if food else random.choice(PLAYS) if PLAY.search(user_text) else next_idea()} 어떠세요?"
         _suggested.remember(line)
     if feeling and line:
         _felt.remember(line)

@@ -20,6 +20,7 @@ class PcDialogue(unittest.TestCase):
         rr._refused.clear()
         rr._suggested.clear()
         rr._reply_count.clear()
+        rr._doing["until"] = 0.0
         rr._last_refusal_t, rr._refusal_count, rr._talking_food = 0.0, 0, False
         rr._pc = None
         for change in (patch.object(rr, "PROMPT_STYLE", "pc"), patch.object(rr, "USE_MEMORY", False),
@@ -96,7 +97,7 @@ class PcDialogue(unittest.TestCase):
         self.assertGreater(self.heat[0], 0.5)
         self.assertIn(rr.INSULT_HINT, self.asked[0][-1]["content"])
         self.assertEqual(self.reply("미안해", "헤헤, 벌써 다 풀렸어요!"), "헤헤, 벌써 다 풀렸어요!")
-        self.assertEqual(self.reply("미안해", *["헤헤, 벌써 다 풀렸어요!"] * 3), "헤헤, 벌써 다 풀렸어요!")   # 계속 같아도 대답은 한다
+        self.assertIn(self.reply("미안해", *["헤헤, 벌써 다 풀렸어요!"] * 3), ["괜찮아요. 마음 다 풀렸어요.", "헤헤, 저는 괜찮아요."])   # 계속 같으면 정해 둔 다른 말
 
     def test_bored_or_refusing_gets_an_idea_not_a_question(self):
         for said in ("심심해", "나랑 놀아줘", "할 일이 없네"):
@@ -108,7 +109,7 @@ class PcDialogue(unittest.TestCase):
         self.assertIn("메뉴를 하나만", self.asked[0][-1]["content"])
 
     def test_yes_continues_with_the_same_idea(self):
-        for ask, idea, yes, word in (("심심해", "종이접기 어떠세요?", "좋아 그거 하자", "첫 단계"), ("저녁 뭐 먹을까?", "비빔밥 어떠세요?", "좋아", "맛있게")):
+        for ask, idea, yes, word in (("심심해", "종이접기 어떠세요?", "좋아 그거 하자", "무엇부터"), ("저녁 뭐 먹을까?", "비빔밥 어떠세요?", "좋아", "맛있게")):
             rr._suggested.clear()
             self.reply(ask, idea)
             history = [{"role": "user", "content": ask}, {"role": "assistant", "content": idea}]
@@ -185,6 +186,45 @@ class PcDialogue(unittest.TestCase):
             line = self.reply(said, *off)
             self.assertTrue(any(food in line for food in rr.FOODS), line)
         self.assertEqual(self.reply("좋아", *off, history=[{"role": "user", "content": "배고파"}, {"role": "assistant", "content": line}]), "맛있게 드세요!")
+
+    def test_does_not_suggest_again_what_was_agreed(self):
+        idea = "좋아하는 영화 한 편 보시는 건 어떠세요? 시간 가는 줄 모르실 거예요."
+        self.reply("심심해", idea)
+        history = [{"role": "user", "content": "심심해"}, {"role": "assistant", "content": idea}]
+        line = self.reply("좋아 그거 하자", "좋아요. 좋아하는 영화 한 편 보시는 건 어떠세요?", "좋아요! 보고 싶은 영화부터 골라 보세요.", history=history)
+        self.assertEqual(line, "좋아요! 보고 싶은 영화부터 골라 보세요.")
+        self.assertIn("좋아하는 영화 한 편 보시는 건 어떠세요?'라고 권했고", self.asked[0][-1]["content"])
+        history += [{"role": "user", "content": "좋아 그거 하자"}, {"role": "assistant", "content": line}]
+        self.assertEqual(self.reply("그다음엔?", "영화를 보시는 건 어떠세요?", "이제 편한 자리에 앉아 보시면 돼요.", history=history), "이제 편한 자리에 앉아 보시면 돼요.")
+        again = "영화를 보시는 건 어떠세요?"
+        self.assertFalse(rr.RESUGGEST.search(self.reply("그다음엔?", *[again] * 3, history=history)))       # 계속 권해도 그 말은 안 함
+        self.reply("손주가 상 받았대", "축하드려요!", history=history)                                      # 다른 이야기는 평소처럼
+        self.assertNotIn("하는 중입니다", self.asked[0][-1]["content"])
+        self.reply("허리가 아파", "많이 불편하세요?", history=history)
+        self.assertNotIn("하는 중입니다", self.asked[0][-1]["content"])
+
+    def test_play_never_ends_with_half_a_sentence(self):
+        story = "옛날이야기 들어보실래요? 몸을 녹이면서 이야기 나누기 좋아요."
+        line = self.reply("나랑 놀아줘", *[story] * 3)
+        self.assertTrue(any(play in line for play in rr.PLAYS), line)
+        history = [{"role": "user", "content": "나랑 놀아줘"}, {"role": "assistant", "content": line}]
+        self.assertEqual(self.reply("좋아 하자", "좋아요! 제가 먼저 할게요. 사과!", history=history), "좋아요! 제가 먼저 할게요. 사과!")
+        self.assertIn("첫 낱말이나 첫 문제", self.asked[0][-1]["content"])
+        history += [{"role": "user", "content": "좋아 하자"}, {"role": "assistant", "content": "좋아요! 제가 먼저 할게요. 사과!"}]
+        self.reply("과일", "일기!", history=history)
+        self.assertIn("규칙에 맞게", self.asked[0][-1]["content"])
+
+    def test_feelings_stay_polite_and_vary(self):
+        rr._felt.clear()
+        self.assertNotIn("괜찮아.", self.reply("미안해", *["응, 괜찮아."] * 3))
+        self.assertEqual(self.reply("바보야", "속상해요."), "속상해요.")
+        self.assertNotEqual(self.reply("바보야", *["속상해요."] * 3), "속상해요.")
+
+    def test_slow_server_is_not_asked_again_and_again(self):
+        clock = [1000.0]
+        with patch.object(rr.time, "time", lambda: clock.__setitem__(0, clock[0] + 2) or clock[0]):
+            self.assertTrue(self.reply("심심해", *["옛날이야기 들려드릴까요?"] * 3))
+        self.assertLess(len(self.asked), 3)
 
     def test_umbrella(self):
         now = dict(sky="구름 조금", temp=-2, feels=-5, humid=87, rain=0, pop=60, tmin=-4, tmax=3, wind="약함")

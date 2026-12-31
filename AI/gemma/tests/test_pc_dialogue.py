@@ -272,6 +272,10 @@ class PcDialogue(unittest.TestCase):
         self.assertEqual(self.reply("심심해", "따뜻한 차를 한 잔 어떠세요?"), "따뜻한 차 한 잔 어떠세요?")
         self.assertIn("모르겠", self.reply("대통령이 누구야?", "어떤 나라의 대통령을 말씀하시는지 알려주시겠어요?"))
 
+    def test_insult_is_not_called_cute(self):
+        rr._felt.clear()
+        self.assertEqual(self.reply("바보야", "힝, 귀여워요.", "힝, 서운해요."), "힝, 서운해요.")
+
     def test_good_answers_are_not_dropped(self):
         rr._felt.clear()
         rr._suggested.append("사진첩 어떠세요?")

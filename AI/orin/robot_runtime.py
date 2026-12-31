@@ -2680,7 +2680,7 @@ def pc_line(st, user_text, history, user_id, fallback):
             text = re.sub(r"시는 어떠세요", "시는 건 어떠세요", text)
             if not PLAY.search(user_text):                                       # 모비는 책이나 사진을 함께 보지 못한다
                 text = re.sub(r"(?<![가-힣])(?:저랑|저와|모비랑|모비와) (?:같이 |함께 )?|(?<![가-힣])(?:같이|함께) (?=[^.?!]*어떠세요)", "", text)
-        text = text.replace("보실게요", "보세요")                                   # 어르신이 하실 일을 모비가 할 일처럼 말함
+        text = text.replace("설쳤군요", "설치셨군요").replace("보실게요", "보세요")                                   # 어르신이 하실 일을 모비가 할 일처럼 말함
         text = re.sub(r"(?<![가-힣])(팔았|했)어요\?", lambda m: {"팔았": "파셨", "했": "하셨"}[m[1]] + "어요?", text)
         text = re.sub(r"^(천만에요[.!]) *(?:또|더) [^.?!]*\?", r"\1", text)         # 상담원 같은 말
         text = re.sub(r"(?:무엇을|뭘) 도와드릴까요\?", "오늘은 어떻게 지내셨어요?", text)
@@ -2744,6 +2744,8 @@ def pc_line(st, user_text, history, user_id, fallback):
         if doing:
             # "제가 먼저 시작할게요."라고만 하고 시작하지 않는 것도 (12/31)
             return bool(RESUGGEST.search(said) or backup and accepted and re.search(r"(?:볼까요|할까요|볼래요)", said) or accepted and _doing["play"] and re.search(r"(?:시작할게요|할게요|시작해 ?볼까요|해 ?볼까요|해요|좋아요)[.!?~]*$", said))
+        if INSULT_HINT in hints and not re.search(r"속상|서운|상했|상해|슬퍼|슬프|너무해|섭섭|아파", said):      # "바보야"에 "힝, 귀여워요." (12/31)
+            return True
         if SORRY_HINT in hints and not re.search(r"괜찮|풀렸|아니에요|좋아요", said):      # "미안해"에 "고마워요."
             return True
         return feeling and (_felt.has(said) or not all(POLITE_END.search(s) for s in re.findall(r"[^.!?]+", said) if len(re.findall(r"[가-힣]", s)) > 1))

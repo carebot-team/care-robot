@@ -127,11 +127,13 @@ class PcDialogue(unittest.TestCase):
     def test_stories_are_not_just_repeated(self):
         for said in ("나 오늘 시장 다녀왔어", "손주가 상 받았대", "오늘 좀 외롭네", "나 방금 밥 먹었어"):
             self.reply(said, "그러셨어요? 좋으셨겠어요.")
-            self.assertIn(rr.LISTEN, self.asked[0][-1]["content"], said)
+            self.assertTrue(self.asked[0][0]["content"].startswith(rr.COMPANION), said)
+            self.assertEqual(self.asked[0][1:-1], rr.COMPANION_TALK, said)
+            self.assertEqual(self.asked[0][-1]["content"], said)
             self.assertNotIn("활동 추천을 요청하면", self.asked[0][-1]["content"], said)
         for said in ("내가 어디 갔다고 했지?", "안녕", "이걸로는...", "아니 그게 아니고", "허리가 아파", "너 이름이 뭐야?", "대통령이 누구야?"):
             self.reply(said, *["말씀해 주세요."] * 2)
-            self.assertFalse(self.asked and rr.LISTEN in self.asked[0][-1]["content"], said)
+            self.assertFalse(self.asked and self.asked[0][0]["content"].startswith(rr.COMPANION), said)
         self.reply("영감이 보고 싶네", "많이 그리우시죠.")
         self.assertIn(rr.MISSING, self.asked[0][-1]["content"])
         self.reply("영화 보고 싶네", "어떤 영화 좋아하세요?")
@@ -233,6 +235,29 @@ class PcDialogue(unittest.TestCase):
         self.assertIn(self.reply("오키", history=[{"role": "user", "content": said}, {"role": "assistant", "content": line}]), rr.EAT_WELL)
         for said in ("손주 밥 해줬어", "밥 먹었어"):
             self.assertIsNone(rr.meal_answer(said), said)
+
+    def test_small_talk_is_warm(self):
+        for said, word in (("뭐해?", "있었"), ("지금 뭐해", "있었"), ("어디 가지 마", "있"), ("너도 외로워?", "이야기"), ("생일이야 오늘", "축하"), ("나 바보 같지", "아니에요"),
+                           ("요즘 자꾸 깜빡깜빡해", "달력"), ("나 혼자 살아", "이야기|불러"), ("나는 쓸모없어", "가족분")):
+            self.assertRegex(self.reply(said), word)
+            self.assertEqual(self.asked, [], said)
+        for said in ("손주 생일이야", "너 바보야", "뭐 하지", "나 바보 아니야", "아들이 혼자 살아", "생일이 언제야?"):
+            self.assertIsNone(rr.small_answer(said), said)
+        for said in ("화나", "졸려", "배불러", "강아지가 짖어", "너 귀엽다", "나 오늘 예뻐?", "내일 병원 가야 돼"):
+            self.reply(said, "그러셨어요? 좋으셨겠어요.")
+            self.assertTrue(self.asked[0][0]["content"].startswith(rr.COMPANION), said)
+        for said in ("하늘은 왜 파래?", "김치찌개 어떻게 끓여?", "배가 아파"):
+            self.reply(said, "네, 말씀드릴게요. 잠시만요.")
+            self.assertFalse(self.asked[0][0]["content"].startswith(rr.COMPANION), said)
+        with patch.object(rr, "USE_WEATHER", True):
+            self.assertIsNone(rr._weather_answer("비 오니까 옛날 생각난다"))
+
+    def test_things_never_said_are_dropped(self):
+        self.assertEqual(rr.drop_made_up("손주 보느라 고생하셨어요. 힘드셨겠어요.", "며느리가 왔다 갔어", [], False), "힘드셨겠어요.")
+        self.assertEqual(rr.drop_made_up("손주분이 기특하네요.", "우리 손자가 상 받았대", [], False), "손주분이 기특하네요.")
+        self.assertEqual(rr.drop_made_up("오늘은 5월 12일이네요. 좋은 날이에요.", "기분이 좋네", [], False), "좋은 날이에요.")
+        self.assertEqual(rr.drop_made_up("많이 지치셨군요. 119에 전화해 볼까요?", "아이고 죽겠다", [], False), "많이 지치셨군요.")
+        self.assertIn("119", rr.drop_made_up("119에 전화하세요.", "숨이 차", [], True))
 
     def test_tea_is_not_dinner(self):
         self.assertEqual(self.reply("저녁 뭐 먹을까?", "따뜻한 차 한 잔 어떠세요?", "잔치국수 어떠세요?"), "잔치국수 어떠세요?")

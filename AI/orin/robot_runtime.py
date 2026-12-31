@@ -1409,7 +1409,7 @@ def meal_answer(text):
 
 def _weather_answer(text):
     """날씨'만' 묻는 짧은 질문이면 숫자가 들어간 정확한 문장으로 바로 대답. 아니면 None (→ sLM)"""
-    if not text or not USE_WEATHER or not any(w in text for w in WEATHER_ONLY):
+    if not text or not USE_WEATHER or not any(w in text for w in WEATHER_ONLY) or re.search(r"생각|그립|그리|추억|기억", text):
         return None
     if any(w in text for w in ACTIVITY) or len(re.sub(r"[\s?!.~]", "", text)) > 12:
         return None                                    # 산책·옷처럼 판단이 필요한 질문은 sLM이 대답
@@ -2611,6 +2611,56 @@ ATE = "[참고] 모비가 밥을 먹었는지 묻는 말입니다. 모비는 로
 SMALL_TALK = re.compile(r"안녕|잘 ?자|고마|고맙|감사|사랑|반가|괜찮|아니|그게|이걸|그걸|줘|주세요|알려|말해|[.…]{2,}\s*$")
 
 
+# 사는 이야기에는 PC 버전 지시("요청한 정보를 빠짐없이 답하고…")를 쓰지 않는다. "뭐해?"에 "질문에 답변할 준비를 하고 있어요",
+# "강아지가 짖어"에 "짖는 이유가 무엇인가요?"라고 했고, 말동무 지시와 짧은 예를 주자 같은 모델이 다정해졌다 (12/31 36개 비교). 묻는 말은 그대로 PC 버전 지시로 답한다
+COMPANION = ("당신은 어르신과 함께 지내는 말동무 로봇 모비입니다. 다정한 손주처럼 편안한 존댓말로 한두 문장만 짧게 말하세요. 어르신의 마음을 먼저 알아주세요. "
+             "이유를 캐묻거나 따지지 말고, 궁금하면 가볍게 하나만 물어보세요. 들은 말을 '~하시는군요'라고 되풀이하지 마세요. "
+             "어르신이 하지 않은 말이나 모르는 일을 지어내지 마세요. 모비는 말로만 함께할 수 있습니다.")
+COMPANION_TALK = [{"role": role, "content": text} for said, answer in (
+    ("감기가 안 떨어지네", "아이고, 고생이 많으시네요. 따뜻한 물 자주 드세요."),
+    ("시금치 심었어", "우와, 시금치요? 자라는 거 보시면 뿌듯하시겠어요."),
+    ("오늘 아무도 안 왔어", "적적하셨겠어요. 저랑 이야기해요. 점심은 뭐 드셨어요?"),
+    ("단골 미용실이 문 닫았어", "아이고, 오래 다니신 데예요? 서운하시겠어요."),
+    ("내일 은행 가야 해", "내일은 바쁘시겠어요. 조심히 다녀오세요."),
+    ("라디오가 시시하네", "오늘은 들을 게 없나 봐요. 그럼 저랑 이야기해요."),
+    ("너 뭐 좋아해?", "저는 이렇게 이야기 나누는 게 제일 좋아요."),
+) for role, text in (("user", said), ("assistant", answer))]
+SHORT_FEELING = re.compile(r"\W*(?:아이고|아이구|아유|에휴|나|난|너무|좀|진짜)?\W*(?:화나|화났어|졸려|졸리네|배불러|배부르다|목말라|무섭네|무서워|힘들어|힘드네|슬퍼|서러워|속상해|짜증나|답답해|신난다|기뻐|죽겠다|죽겠네)\W*")
+ABOUT_MOBI = re.compile(r"(?=.*(?:너|넌|네가|니가|모비))(?=.*(?:외로|심심|좋아|싫어|무서|힘들|귀엽|예쁘|이쁘|똑똑|착하|재밌|재미있|행복|슬프|기분))|나[^?]{0,6}(?:예뻐|이뻐|고와|멋져|어때)\W*$")
+# 두 모델 모두 어긋난 말 (12/31 비교: "생일이야" → "5월 12일이네요", "어디 가지 마" → "어디로 가라는 말씀이신가요?")
+OF_SOMEONE = re.compile(PEOPLE)
+SMALL_ANSWERS = [(re.compile(said), lines) for said, lines in (
+    (r"\W*(?:모비야?\W*)?(?:너 ?|넌 ?)?(?:지금 ?)?뭐 ?(?:해|하니|하냐|하고 ?있어|하는 ?중이야)\W*$", ["말씀 기다리고 있었어요. 뭐 하고 계셨어요?", "여기 있었어요. 심심하시면 저랑 이야기해요."]),
+    (r"\W*(?:모비야?\W*)?(?:너 ?)?(?:어디 ?)?가지 ?마(?:라)?\W*$", ["어디 안 가요. 여기 있을게요.", "저 여기 있어요. 걱정 마세요."]),
+    (r"\W*(?:모비야?\W*)?(?:너도|넌|너는|모비도)[^.!]{0,6}(?:외로|심심|쓸쓸)", ["저는 이렇게 이야기 나눌 때가 제일 좋아요. 언제든 불러 주세요."]),
+    (r"(?!.*\?)(?=.*(?:오늘|내|나)).*(?:생일|생신|귀빠진)", ["생신 축하드려요! 오늘은 맛있는 거 드셨어요?", "우와, 생신이세요? 정말 축하드려요!"]),
+    (r"(?:나|난|나는|내가)[^.?!]{0,10}(?:쓸모 ?없|짐만|짐이)", ["그런 마음이 드실 만큼 힘드셨군요. 저한테 이야기해 주세요. 가족분께도 꼭 말씀해 보세요."]),
+    (r"(?:나|난|나는|내가)(?![^.?!]*아니)[^.?!]{0,6}(?:바보|멍청|못났)", ["아니에요, 그런 말씀 마세요. 무슨 일 있으셨어요?", "에이, 아니에요. 누구나 그런 날이 있어요."]),
+    (r"(?=.*(?:요즘|자꾸|자주|맨날)).*(?:깜빡|까먹|잊어버)", ["깜빡하면 걱정되시죠. 달력에 적어 두시면 도움이 돼요. 자주 그러시면 가족분이나 병원에도 말씀해 보세요."]),
+    (r"(?:나|난|나는)? ?혼자 ?(?:살아|사네|산다|지내)", ["혼자 계시면 적적하실 때도 있으시죠. 그럴 땐 언제든 저를 불러 주세요.", "그러셨군요. 저랑 이야기 많이 해요. 오늘은 뭐 하셨어요?"]),
+)]
+
+
+def small_answer(text):
+    """누가 물어도 같은 뜻으로 답해야 하는 짧은 말. 아니면 None"""
+    text = (text or "").strip()
+    if OF_SOMEONE.search(text) or len(re.sub(r"\W", "", text)) > 18:
+        return None
+    return next((in_turn(lines) for said, lines in SMALL_ANSWERS if said.match(text)), None)
+
+
+NEW_PEOPLE = re.compile(r"손주|손자|손녀|며느리|사위|남편분|아내분")
+
+
+def drop_made_up(line, user_text, history, danger):
+    """하신 적 없는 가족, 날짜, 119 이야기가 든 문장 지우기 (12/31 카나나 "손주 보느라 고생이 많으셨어요", "오늘은 5월 12일이네요")"""
+    said = user_text + " ".join(m["content"] for m in history)
+    return " ".join(s.strip() for s in re.findall(r"[^.!?]+[.!?]*", line) if s.strip()
+                    and not any(who[:1] not in said if who[0] == "손" else who[:2] not in said for who in NEW_PEOPLE.findall(s))
+                    and not (re.search(r"\d+월 ?\d+일", s) and not re.search(r"\d+월", said))
+                    and not ("119" in s and not danger))
+
+
 def is_story(text):
     """질문이나 부탁이 아니라 있었던 일이나 기분을 들려주는 말인지"""
     return len(re.findall(r"[가-힣]", text)) >= 4 and not QUESTION.search(text) and not SMALL_TALK.search(text)
@@ -2765,7 +2815,7 @@ def pc_line(st, user_text, history, user_id, fallback):
         _doing["until"] = 0.0
         return in_turn(EAT_WELL)
     bored, refusing, food = idea_topic(user_text)
-    danger = bool(DANGER_TALK.search(user_text))
+    danger = bool(DANGER_TALK.search(re.sub(r"병원[^.?!]{0,4} ?(?:가야|가는 ?날|갈|다녀|예약)", "", user_text)))      # "내일 병원 가야 돼"는 아프다는 말이 아니다
     choosing = (bored or refusing or food) and not accepted and (food or not danger)      # "심심한데 어지러워"에 할 거리를 권하지 않는다
     if accepted:
         _doing.update(idea=_suggested[-1], until=time.time() + DOING_SEC, play=any(name in _suggested[-1] for name in PLAY_START))
@@ -2838,10 +2888,15 @@ def pc_line(st, user_text, history, user_id, fallback):
             notes.append(f"[참고] 이미 권한 것: {' / '.join(s[:25] for s in _suggested)}. 이것은 빼고 권하세요.")
         if refused_now():
             notes.append(f"[참고] 거절한 것: {', '.join(refused_now())}. 이것도 빼세요.")
+    backup = slm_route()[1]
+    chatty = not (choosing or accepted or doing or looking or danger or feeling or ate or recalled) and system != prompts.IDENTITY and (
+        story or bool(SHORT_FEELING.fullmatch(user_text) or ABOUT_MOBI.search(user_text)))
+    if chatty and not backup:                 # 카나나는 돌봄 대화로 학습해서 원래 지시로도 다정하다
+        system = COMPANION + (SLM_EMERGENCY_GUIDANCE if SLM_EMERGENCY_GUIDANCE in system else "")
+        turns, prompt = [*COMPANION_TALK, *turns], user_text
+        notes = [note for note in notes if note is not LISTEN and INFO_UNKNOWN not in note]
     if notes:
         prompt = "\n".join(notes) + "\n" + prompt
-
-    backup = slm_route()[1]
     if backup and food and choosing and not DANGER_TALK.search(user_text):       # 12/31 카나나 "생선구수는 어떠세요?", "배고파"에 늘 죽
         menu = next_food()
         if re.search(r"입맛|속이|소화", user_text):                              # "입맛이 없어" → "김밥 어떠세요?"
@@ -2882,7 +2937,7 @@ def pc_line(st, user_text, history, user_id, fallback):
             return ""
         if feeling:
             said = re.sub(r"^(?:으?응|그래)[,.! ]+", "", said)
-        said = drop_wrong_calls(said, user_text, history)
+        said = drop_made_up(drop_wrong_calls(said, user_text, history), user_text, history, danger)
         if backup and not choosing:           # 작은 모델의 뒷말은 묻는 말만 남긴다 (12/31 "창문 닫으셨군요. 내일 아침까지 잘 보관하세요.")
             parts = [s.strip() for s in re.findall(r"[^.!?]+[.!?]*", said) if s.strip()]
             said = " ".join(parts[:1] + [s for s in parts[1:2] if s.endswith("?") and not re.search(r"쉬|자야|잘게", user_text) or KIND_END.search(s)])
@@ -2997,7 +3052,7 @@ def slm_line(kind, st, user_text, history, fallback):
                   or (memory_store.answer(user_text, user_id=user_id)
                       if USE_MEMORY and user_id else None)   # "아들 이름 뭐였지?" 등
                   or medicine_answer(user_text, user_id=user_id)
-                  or time_answer(user_text) or comfort_answer(user_text) or meal_answer(user_text) or weather_answer(user_text)    # 응급·기억·약·시각·날씨는 코드가 바로 대답
+                  or time_answer(user_text) or small_answer(user_text) or comfort_answer(user_text) or meal_answer(user_text) or weather_answer(user_text)    # 응급·기억·약·시각·날씨는 코드가 바로 대답
                   or proverb_answer(user_text)
                   or again_answer(user_text, history)
                   or wrong_answer(user_text, history)

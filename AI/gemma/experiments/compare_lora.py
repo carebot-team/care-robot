@@ -33,7 +33,9 @@ WAYS = (("학습 O", 1.0, 0.0), ("학습 X", 0.0, 0.0), ("학습 O 다양", 1.0,
 def ask(messages, temperature, scale):
     body = {"messages": messages, "max_tokens": rt.SLM_MAX_TOKENS,
             "temperature": temperature,
-            "chat_template_kwargs": {"enable_thinking": False}, "lora": [{"id": 0, "scale": scale}]}
+            "chat_template_kwargs": {"enable_thinking": False}}
+    if scale != 1.0:                     # 1.0은 서버 기본값. LoRA가 없는 서버는 이 항목을 받지 않는다
+        body["lora"] = [{"id": 0, "scale": scale}]
     request = urllib.request.Request(rt.SLM_URL, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(request, timeout=30) as response:
         return json.load(response)["choices"][0]["message"]["content"].strip()

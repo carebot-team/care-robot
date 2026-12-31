@@ -60,7 +60,9 @@ def marks(raw, line, spent, before):
 def main():
     parser = argparse.ArgumentParser(description="모비 대화 점검")
     parser.add_argument("--compare", action="store_true", help="공감 참고를 뺀 대답도 나란히 (두 배 시간)")
-    styles = STYLES if parser.parse_args().compare else STYLES[:1]
+    parser.add_argument("--out", type=Path, default=RESULT, help="결과를 저장할 파일")
+    args = parser.parse_args()
+    styles = STYLES if args.compare else STYLES[:1]
     try:                                 # 연결이 없으면 예비 문장만 나와 점검이 되지 않는다
         ask([{"role": "user", "content": "안녕"}], 0.0, 1.0)
     except OSError as error:
@@ -110,8 +112,8 @@ def main():
     for name, _ in styles:
         spent = sorted(times[name])
         show(f"{name}: ⚠ {marked[name]}개" + (f" · Gemma 대답 보통 {spent[len(spent) // 2]:.1f}초, 가장 느릴 때 {spent[-1]:.1f}초" if spent else ""))
-    RESULT.write_text("\n".join(rows) + "\n", encoding="utf-8")
-    print(f"저장: {RESULT}")
+    args.out.write_text("\n".join(rows) + "\n", encoding="utf-8")
+    print(f"저장: {args.out}")
 
 
 if __name__ == "__main__":

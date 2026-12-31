@@ -24,6 +24,7 @@ arm_r    = 10;     // 축 둘레 팔 반지름 (= 혼 반지름. 더 크면 보�
 shelf_t  = 4;
 cam_gap  = 8;      // 유리 위 끝 → 카메라 바닥
 bar_t    = 3;      // 누름 막대 두께
+bar_relief = 1;    // 기둥 사이에서 막대 앞면을 파낸 깊이
 bar_h    = 6;      // 누름 막대 높이
 post_y   = 57;     // 누름 막대 나사 기둥 y (유리 끝 53.05 바깥)
 nod_down = 30;     // 고개 숙임 최대 (assembly에서 확인)
@@ -144,6 +145,7 @@ module head_frame() {
 module clamp_bar() {
     difference() {
         translate([-bar_t, -post_y - 3, -bar_h / 2]) cube([bar_t, 2 * post_y + 6, bar_h]);   // 더 길면 19 껍데기 아래 모서리에 닿음
+        translate([-bar_relief, -44, -bar_h]) cube([bar_relief + 1, 88, 2 * bar_h]);   // 기둥 사이는 앞면을 파서 가장자리 점퍼(CAN, RS-485)와 버튼을 피함 (12/31 사진)
         for (s = [-1, 1]) translate([0, s * screen_holes[0] / 2, 0]) rotate([0, 90, 0]) hole(m25_hole, 20);
         for (s = [-1, 1]) translate([0, s * post_y, 0]) rotate([0, 90, 0]) hole(m3_hole, 20);
     }

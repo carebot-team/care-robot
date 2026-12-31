@@ -65,6 +65,8 @@ public:
     void sync(const Partial& actual, double lead);
     // 자세를 잡고 쉬는 관절인지. 이때 벌어지는 것은 막힌 것이 아니라 사람이 밀거나 무게로 처진 것이다
     const std::array<bool, JOINT_COUNT>& resting() const { return resting_; }
+    // 막힘 뒤 하던 동작을 버리고 현재 실제 자세에서 그대로 멈춘다 (억지로 0°로 돌아가지 않는다)
+    void abort_to(const Partial& actual, double now);
 
     // 지금 하는 몸짓의 토크 제한 (%). 몸짓이 없으면 0
     double torque() const;
@@ -78,9 +80,9 @@ private:
     Pose max_speed_;
     Gestures gestures_;
     std::string gaze_mode_ = "hold", gesture_ = "none", held_name_ = "none";
-    bool starting_ = false;
-    std::array<bool, JOINT_COUNT> resting_{};
-    Pose goal_{}, busy_at_{};       // 직전 목표, 마지막으로 목표가 바뀌었거나 아직 가는 중이던 시각
+    bool starting_ = false, has_stepped_ = false;
+    std::array<bool, JOINT_COUNT> resting_{}, catching_up_{}, has_actual_{};
+    Pose actual_{}, goal_{}, rest_goal_{}, busy_at_{};  // 실제 각도, 직전 목표, 쉬기 시작한 목표, 마지막 움직임 시각
     double gaze_[2] = {0, 0};       // 시선이 정한 목 방향 (몸짓 전)
     double gesture_start_ = 0, search_start_ = 0;
     Partial release_;               // none이 왔을 때의 자세. 여기서 0°로 천천히 돌아간다

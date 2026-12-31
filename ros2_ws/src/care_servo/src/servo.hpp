@@ -53,6 +53,13 @@ using Bytes = std::vector<uint8_t>;
 
 // 시험을 멈춰야 하는 문제. 통신 장치 오류도 이것으로 알린다.
 struct ServoError : std::runtime_error { using std::runtime_error::runtime_error; };
+// 움직이는 중 관절이 막힘. ServoError를 상속하므로 기존 catch(ServoError)에도 걸린다.
+struct JamError : ServoError {
+    int joint;
+    double actual, target;
+    JamError(int joint, double actual, double target, const std::string& msg)
+        : ServoError(msg), joint(joint), actual(actual), target(target) {}
+};
 // Ctrl+C, 종료 신호, SSH 끊김.
 struct Stopped : std::runtime_error { Stopped() : std::runtime_error("사용자가 멈췄습니다") {} };
 

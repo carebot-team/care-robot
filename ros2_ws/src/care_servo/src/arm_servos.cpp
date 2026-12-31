@@ -58,7 +58,7 @@ TorqueShare make_share(const Configs& configs, const TorqueShare::Settings& sett
 }
 
 ArmServos::ArmServos(Transport& port, std::ostream& out, Configs configs, TorqueShare share, double hold)
-    : bus_(port, out), configs_(std::move(configs)), share_(std::move(share)) {
+    : bus_(port, out), configs_(std::move(configs)), share_(std::move(share)), hold_(hold) {
     bus_.rec.keep_rows = false;     // 오래 켜 두므로 측정값을 쌓지 않는다
     std::vector<int> ids;
     for (auto& [joint, c] : configs_) {
@@ -109,9 +109,19 @@ const Partial& ArmServos::write(const Pose& targets, const Pose& velocity, doubl
         if (resting[joint]) jam_[joint] = {};
         else if (jam_[joint].update(now_s(), goal, actual)) {
             for (auto& [other, oc] : configs_) freeze(bus_, oc.id, std::clamp(oc.to_servo(positions_[other]), 0.0, 4095 * STEP));
-            throw ServoError(fmt("막힘 감지: %s, %+.0f°에서 멈춤 (목표 %+.0f°). 자동으로 다시 시도하지 않습니다. "
-                                 "걸린 것을 치우고 다시 실행하세요", JOINTS[joint].name, actual, targets[joint]));
+            throw JamError(joint, actual, targets[joint],
+                           fmt("막힘 감지: %s, %+.0f°에서 멈춤 (목표 %+.0f°)", JOINTS[joint].name, actual, targets[joint]));
         }
     }
     return positions_;
+}
+
+void ArmServos::recover_jam() {
+    jam_.clear();
+    goal_step_.clear();
+    share_.reset_rest();
+    for (auto& [joint, c] : configs_) {
+        set_joint(joint, positions_[joint]);
+        set_limit(bus_, c.id, hold_);
+    }
 }

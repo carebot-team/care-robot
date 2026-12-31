@@ -9,10 +9,21 @@ static constexpr double MOVE_MIN = 15;      // 천천히 움직일 때도 이만
 static constexpr double STILL = 0.5;        // 명령 속도가 이보다 느리면(도/초) 가만히 있는 것으로 본다
 static constexpr double LAG = 2.0;          // 멈춘 뒤 목표와 이만큼(도) 넘게 차이 나면 아직 따라가는 중이거나 처진 것이다
 static constexpr double SETTLE = 0.5;       // 멈춘 뒤 따라잡기를 기다리는 시간 (초)
+static constexpr double RECOVER_LAG = 1.0;  // 쉬는 관절이 이 안으로 돌아와
+static constexpr double RECOVER_TIME = 1.0; // 이 시간(초) 버티면 15%에서 hold_limit로 다시 내린다
+static constexpr double SAG_WINDOW = 1.5;   // 내린 뒤 이 안에 작게(<5°) 다시 처지면 무게 때문으로 보고 15% 유지
 
 TorqueShare::TorqueShare(std::map<int, Servo> servos, const Settings& settings)
     : servos_(std::move(servos)), set_(settings) {
+    reset_rest();
+}
+
+void TorqueShare::reset_rest() {
     for (auto& [joint, _] : servos_) rest_[joint] = set_.hold;
+    moved_at_.clear();
+    lagged_at_.clear();
+    dropped_at_.clear();
+    sag_.clear();
 }
 
 double TorqueShare::need(double speed, double max) const {
@@ -76,11 +87,30 @@ Partial TorqueShare::update(double now, const Pose& velocity, const Partial& lag
             high[joint] = max;
             moved_at_[joint] = now;
             rest_[joint] = set_.hold;
+            sag_[joint] = false;
+            lagged_at_.erase(joint);
+            dropped_at_.erase(joint);
         } else if (auto it = moved_at_.find(joint); behind && it != moved_at_.end() && now - it->second < SETTLE) {
             low[joint] = last_[joint];              // 아직 목표로 가는 중
             high[joint] = std::max(max, last_[joint]);
         } else {
-            if (behind) rest_[joint] = std::min(max, MOVE_MIN);   // 무게로 처졌거나 밀렸다. 다음에 움직일 때까지 더 세게 버틴다
+            const double err = std::fabs(lag.at(joint));
+            const double raised = std::min(max, MOVE_MIN);
+            if (behind) {
+                if (rest_[joint] < raised) {
+                    if (auto d = dropped_at_.find(joint); d != dropped_at_.end() && now - d->second < SAG_WINDOW && err < 5.0)
+                        sag_[joint] = true;         // hold_limit로 내리자마자 무게로 다시 처졌다
+                }
+                rest_[joint] = raised;              // 무게로 처졌거나 밀렸다
+                lagged_at_[joint] = now;
+            } else if (err > RECOVER_LAG) {
+                lagged_at_[joint] = now;
+            } else if (!sag_[joint] && rest_[joint] > set_.hold) {
+                if (auto l = lagged_at_.find(joint); l != lagged_at_.end() && now - l->second >= RECOVER_TIME) {
+                    rest_[joint] = set_.hold;       // 손에서 풀려 제자리에 자리 잡았으면 다시 hold_limit로 내린다
+                    dropped_at_[joint] = now;
+                }
+            }
             low[joint] = high[joint] = rest_[joint];
         }
     }

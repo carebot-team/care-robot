@@ -23,6 +23,8 @@ public:
     double playback_rate(const Pose& speeds, double torque) const;
     // 이번에 쓸 토크 제한 (%). velocity는 명령 속도, lag는 목표와 실제 각도의 차이 (도)
     Partial update(double now, const Pose& velocity, const Partial& lag, double torque);
+    // 막힘 복구 뒤 모든 관절의 쉬는 토크를 hold_limit로 되돌린다
+    void reset_rest();
 
 private:
     double need(double speed, double max) const;
@@ -33,4 +35,6 @@ private:
     Settings set_;
     Partial last_, moved_at_;       // 마지막으로 움직일 때 필요했던 제한과 그 시각
     Partial rest_;                  // 관절마다 가만히 있을 때의 제한. 처지면 올린다
+    Partial lagged_at_, dropped_at_;        // 밀린 마지막 시각, 15%에서 hold로 내린 시각
+    std::map<int, bool> sag_;               // 내리자마자 다시 처지면 무게 때문으로 보고 15%를 유지한다
 };

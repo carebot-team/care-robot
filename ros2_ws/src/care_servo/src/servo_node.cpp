@@ -1,12 +1,14 @@
 // 목·팔 서보 노드 (실제 STS3215). /robot/expression의 몸짓·시선을 받아 서보를 움직이고 /joint_states로 알린다.
 //
 // 토픽과 움직임은 care_hardware의 servo_node(Python, 가짜 서보)와 같다. 둘 중 하나만 켠다.
-// 막힘, 통신 끊김, 과열, 전압 이상이면 토크를 끄고 종료 코드 1로 끝난다. 스스로 다시 시작하지 않는다.
+// 통신 끊김, 과열, 전압 이상, 서보 오류면 토크를 끄고 종료 코드 1로 끝난다. 스스로 다시 시작하지 않는다.
+// 막히면 그 동작을 버리고 3초 쉰다. 1분 안에 3번 막히면 위와 같이 끝난다.
 #include "settings.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <csignal>
+#include <deque>
 #include <iostream>
 
 #include <care_interfaces/msg/expression.hpp>
@@ -69,6 +71,13 @@ private:
 
     void on_expression(const Expression& msg) {
         const double now = now_s();
+        if (now < cooldown_until_) {
+            RCLCPP_WARN(get_logger(), "막힘 뒤 쉬는 중(%.1f초 남음)이라 표현(%s/%s)의 몸짓은 하지 않습니다",
+                        cooldown_until_ - now, msg.face.c_str(), msg.gesture.c_str());
+            pending_ = msg;     // 표현은 바뀔 때만 오므로 버리면 막힌 자세로 계속 남는다
+            return;
+        }
+        pending_.reset();
         std::string gaze = msg.gaze.empty() ? std::string(Expression::GAZE_HOLD) : msg.gaze;
         if (motion_->set_gaze(gaze, now)) {
             target_person_ = msg.target_person_id;      // 시선을 받아들였을 때만 대상도 바꾼다
@@ -84,7 +93,16 @@ private:
         RCLCPP_INFO(get_logger(), "표현 받음: 표정 %s, 몸짓 %s, 시선 %s", msg.face.c_str(), gesture.c_str(), gaze.c_str());
     }
 
+    // 쉬는 동안 온 마지막 표현에서 시선만 따르고, 몸짓은 늦었으니 하지 않고 0°로 돌아온다
+    void after_cooldown(double now) {
+        const std::string gaze = pending_->gaze.empty() ? std::string(Expression::GAZE_HOLD) : pending_->gaze;
+        if (motion_->set_gaze(gaze, now)) target_person_ = pending_->target_person_id;
+        motion_->set_gesture("none", now);
+        pending_.reset();
+    }
+
     void on_people(const PersonArray& msg) {
+        if (now_s() < cooldown_until_) return;
         std::vector<std::pair<std::string, Point>> people;
         for (auto& p : msg.people) people.push_back({p.person_id, {p.position.x, p.position.y, p.position.z}});
         if (auto position = pick_person(people, target_person_, msg.header.frame_id))
@@ -94,8 +112,24 @@ private:
     void tick() {
         const double now = now_s(), dt = now - last_tick_;
         last_tick_ = now;
+        if (pending_ && now >= cooldown_until_) after_cooldown(now);
         auto [pose, velocity] = motion_->step(now, dt);
-        const Partial& actual = servos_->write(pose, velocity, motion_->torque(), motion_->resting());
+        Partial actual;
+        try {
+            actual = servos_->write(pose, velocity, motion_->torque(), motion_->resting());
+        } catch (const JamError& e) {
+            while (!jam_times_.empty() && now - jam_times_.front() > JAM_WINDOW_S) jam_times_.pop_front();
+            jam_times_.push_back(now);
+            if (int(jam_times_.size()) >= JAM_LIMIT)
+                throw ServoError(fmt("%d초 안에 %d번 막혀 멈춥니다 (%s). 걸린 것을 치우고 다시 실행하세요",
+                                     int(JAM_WINDOW_S), JAM_LIMIT, e.what()));
+            servos_->recover_jam();
+            motion_->abort_to(servos_->positions(), now);
+            cooldown_until_ = now + JAM_COOLDOWN_S;
+            RCLCPP_WARN(get_logger(), "%s -> 동작을 버리고 %.0f초 쉽니다 (%zu/%d회)",
+                        e.what(), JAM_COOLDOWN_S, jam_times_.size(), JAM_LIMIT);
+            return;
+        }
         motion_->sync(actual, LEAD_MAX);
         for (auto& [joint, angle] : actual) pose[joint] = angle;    // 계산값 대신 읽은 각도를 알린다
 
@@ -118,12 +152,18 @@ private:
         was_moving_ = moving;
     }
 
+    static constexpr double JAM_COOLDOWN_S = 3.0;   // 막힌 뒤 새 명령을 받지 않고 쉬는 시간 (초)
+    static constexpr double JAM_WINDOW_S = 60.0;    // 이 시간 안에
+    static constexpr int JAM_LIMIT = 3;             // 이 횟수만큼 막히면 끝낸다
+
     Settings settings_;
     std::optional<Motion> motion_;
     std::unique_ptr<SerialPort> port_;
     std::unique_ptr<ArmServos> servos_;     // port_보다 먼저 사라지며 토크를 끈다
     std::string target_person_;
-    double log_every_ = 1, last_log_ = 0, last_tick_ = 0;
+    std::deque<double> jam_times_;
+    std::optional<Expression> pending_;     // 막힌 뒤 쉬는 동안 온 마지막 표현
+    double log_every_ = 1, last_log_ = 0, last_tick_ = 0, cooldown_until_ = 0;
     bool was_moving_ = false;
     rclcpp::Subscription<Expression>::SharedPtr expression_sub_;
     rclcpp::Subscription<PersonArray>::SharedPtr people_sub_;

@@ -252,7 +252,9 @@ class PcDialogue(unittest.TestCase):
             self.reply(said, "네, 말씀드릴게요. 잠시만요.")
             self.assertFalse(self.asked[0][0]["content"].startswith(rr.COMPANION), said)
         with patch.object(rr, "USE_WEATHER", True):
-            self.assertIsNone(rr._weather_answer("비 오니까 옛날 생각난다"))
+            for said in ("비 오니까 옛날 생각난다", "비 오니 고향 생각이 나네"):
+                self.reply(said, "비 오는 날엔 옛 생각이 나지요. 어떤 일이 떠오르세요?")
+                self.assertTrue(self.asked[0][0]["content"].startswith(rr.COMPANION), said)
 
     def test_things_never_said_are_dropped(self):
         self.assertEqual(rr.drop_made_up("손주 보느라 고생하셨어요. 힘드셨겠어요.", "며느리가 왔다 갔어", [], False), "힘드셨겠어요.")
@@ -262,6 +264,8 @@ class PcDialogue(unittest.TestCase):
         self.assertIn("119", rr.drop_made_up("119에 전화하세요.", "숨이 차", [], True))
 
     def test_tea_is_not_dinner(self):
+        self.assertEqual(self.reply("배고파", "어떠세요? 김치찌개예요.", "김치찌개 어떠세요?"), "김치찌개 어떠세요?")
+        rr._suggested.clear()
         self.assertEqual(self.reply("저녁 뭐 먹을까?", "따뜻한 차 한 잔 어떠세요?", "잔치국수 어떠세요?"), "잔치국수 어떠세요?")
 
     def test_no_activity_when_hurt(self):

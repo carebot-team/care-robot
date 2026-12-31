@@ -1314,7 +1314,7 @@ def hints_for(text):
     return list(dict.fromkeys(hints))                  # 같은 힌트 두 번 방지
 
 
-REMEMBERS = re.compile(r"생각 ?(?:나|이 나)|그립|그리워|추억|기억")        # "비 오니까 옛날 생각난다"는 날씨 이야기가 아니다
+REMEMBERS = re.compile(r"생각(?:이|도)? ?(?:나|난|날)|그립|그리워|추억|기억")        # "비 오니까 옛날 생각난다"는 날씨 이야기가 아니다
 
 
 def weather_topic(user_text, history):
@@ -2991,7 +2991,7 @@ def pc_line(st, user_text, history, user_id, fallback):
     def unfit(said):
         """말은 되지만 지금 하기에는 어긋난 대답인지"""
         if choosing:                       # 권하는 문장이 걸러지고 이유만 남은 것도 버린다 (12/31 "몸을 녹이면서 이야기 나누기 좋아요.")
-            return suggested_before(said) or not offers(said) or bool(ODD_OFFER.search(said) or food and (PLAIN_FOOD.search(said) or re.search(r"(?<![가-힣])차(?:를)? ?(?:한|어떠)|커피|녹차|보리차", said)))
+            return suggested_before(said) or not offers(said) or bool(ODD_OFFER.search(said) or re.match(r"\W*어떠", said) or food and (PLAIN_FOOD.search(said) or re.search(r"(?<![가-힣])차(?:를)? ?(?:한|어떠)|커피|녹차|보리차", said)))
         if re.search(r"(?:읽어|들려|틀어) ?(?:드릴|줄)(?:까요|게요)", said):        # "좋아"에 "어떤 이야기부터 읽어 드릴까요?" (12/31)
             return True
         if not looking and stiff(said):

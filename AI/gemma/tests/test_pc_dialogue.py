@@ -240,7 +240,7 @@ class PcDialogue(unittest.TestCase):
     def test_other_stiff_lines_are_asked_again(self):
         for said, stiff in (("영감이 보고 싶네", "영감이 보고 싶으시군요. 따뜻한 마음이 느껴져요."),
                             ("아들이 요즘 전화를 안 해", "요즘 아드님과 연락이 뜸하신가요. 혹시 무슨 일 있으신 건 아닌지 걱정되네요."),
-                            ("괜찮아 좀 쉬면 돼", "네, 쉬면서 통증이 나아지기를 바랍니다.")):
+                            ("괜찮아 좀 쉬면 돼", "쉬면서 통증이 나아지시길 바라요.")):
             self.assertIsNone(rr.STIFF_TALK.search(self.reply(said, stiff, stiff)), said)
 
     def test_broken_or_clerk_like_lines_are_fixed(self):

@@ -582,12 +582,31 @@ def vlm_chat(messages, json_mode=False, max_tokens=150):
 _slm_down_until = 0.0        # 이 시각 전까지는 대화 모델에 요청하지 않음 (연결 실패 직후)
 
 
-def slm_server_alive():
+# PC와 끊기면 Orin의 작은 모델(backup-model.sh, 카나나 1.3B)이 대신 대답한다. 켜져 있지 않으면 고정 문장을 쓴다
+BACKUP_URL = "" if os.environ.get("MOBI_BACKUP") == "0" else "http://127.0.0.1:18099/v1/chat/completions"
+BACKUP_RETRY_SEC = 10        # 대신 대답하는 동안 PC가 돌아왔는지 다시 볼 간격(초)
+
+
+def slm_route():
+    """(요청할 주소, 작은 모델인지). 끊긴 PC를 8초씩 기다리지 않게 먼저 /health로 확인한다"""
+    global _slm_down_until
+    if not BACKUP_URL or not slm_server_alive(BACKUP_URL):
+        return SLM_URL, False
+    if time.time() < _slm_down_until:
+        return BACKUP_URL, True
+    if slm_server_alive():
+        return SLM_URL, False
+    print("  [PC Gemma와 끊김 → Orin 모델이 대신 대답]")
+    _slm_down_until = time.time() + BACKUP_RETRY_SEC
+    return BACKUP_URL, True
+
+
+def slm_server_alive(url=None):
     """대화 모델 서버의 /health가 1초 안에 답하면 True.
     llama-server는 다른 요청을 처리하는 중에도 /health에 바로 답하므로, 대답이 늦었을 때
     서버가 바쁜 것(살아 있음)인지 PC·와이파이·터널이 끊긴 것인지 구분하는 데 씀."""
     try:
-        with urllib.request.urlopen(SLM_URL.split("/v1/")[0] + "/health", timeout=1) as r:
+        with urllib.request.urlopen((url or SLM_URL).split("/v1/")[0] + "/health", timeout=1) as r:
             return json.load(r).get("status") == "ok"
     except Exception:
         return False
@@ -597,18 +616,24 @@ def slm_chat(messages, max_tokens=SLM_MAX_TOKENS, temperature=None):
     """messages: [{"role", "content"}] → 대답 글자
     연결이 한 번 실패하면 SLM_RETRY_SEC초 동안은 바로 예외를 냄 → 부르는 쪽이 고정 문장으로 즉시 대답 (8초 기다림 방지)"""
     global _slm_down_until
-    if time.time() < _slm_down_until:
+    url, backup = slm_route()
+    if not backup and time.time() < _slm_down_until:
         raise ConnectionError(f"대화 모델 연결 안 됨 → {int(_slm_down_until - time.time())}초 뒤 다시 시도")
     # 대답 끝은 서버의 Gemma 채팅 템플릿이 처리하므로 stop은 넣지 않음.
     # 둘째 줄에 보호자 안내 등이 올 수 있어서 줄바꿈에서 멈추지 않고 clean_reply가 문장 구분으로 처리
     body = {"messages": messages, "max_tokens": max_tokens,
             "temperature": SLM_TEMPERATURE if temperature is None else temperature,
             "chat_template_kwargs": {"enable_thinking": False}}   # Gemma 생각 단계 끔 (대답만 바로)
-    req = urllib.request.Request(SLM_URL, data=json.dumps(body).encode(),
-                                 headers={"Content-Type": "application/json"})
-    try:
+    def ask(address):
+        req = urllib.request.Request(address, data=json.dumps(body).encode(),
+                                     headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=SLM_TIMEOUT) as r:
-            text = json.load(r)["choices"][0]["message"]["content"]
+            return json.load(r)["choices"][0]["message"]["content"]
+
+    if backup:
+        return ask(url)
+    try:
+        text = ask(url)
     except urllib.error.HTTPError as e:   # 서버는 응답함 (컨텍스트 초과 400 등) → 이번만 고정 문장
         if e.code == 503:                  # 모델 로딩 중이면 잠시 쉬었다가 다시 시도
             _slm_down_until = time.time() + SLM_RETRY_SEC
@@ -619,6 +644,10 @@ def slm_chat(messages, max_tokens=SLM_MAX_TOKENS, temperature=None):
         # 서버도 답이 없을 때만 SLM_RETRY_SEC초 동안 쉰다 (끊긴 PC를 매번 8초씩 기다리지 않게)
         if not (timed_out and slm_server_alive()):
             _slm_down_until = time.time() + SLM_RETRY_SEC
+            url, backup = slm_route()
+            if backup:                     # 묻는 도중에 끊겼으면 이번 대답부터 대신한다
+                print("  [PC Gemma와 끊김 → Orin 모델이 대신 대답]")
+                return ask(url)
         raise
     if _slm_down_until:
         print("  [대화 모델 다시 연결됨]")
@@ -1993,6 +2022,10 @@ OFFLINE_YES = ["좋아요! 천천히 시작해 보세요."]
 OFFLINE_ME = "저는 돌봄 로봇 모비예요."
 
 
+# 작은 모델에 맡기지 않고 정해 둔 말로 답할 것 (12/31 "어지러워" → "천천히 일어나세요", "바보야" → "제가 잘못 알아들었나 봐요")
+SURE = re.compile(r"어지러|어지럽|핑 돌|휘청|아프|아파|아픈|통증|쑤셔|결려|저려|바보|멍청|꺼져|닥쳐|쓸모없|미안|사랑해|몇 ?살")
+
+
 def offline_answer(text):
     """Gemma 없이 할 수 있는 대답. 없으면 None"""
     text = text or ""
@@ -2247,6 +2280,8 @@ def pc_history(history):
 
 def pc_line(st, user_text, history, user_id, fallback):
     prompts, guide, unused_topics = pc_dialogue()
+    if (SURE.search(user_text) or ASK_ATE.fullmatch(user_text)) and slm_route()[1]:
+        return offline_answer(user_text) or fallback
     note_refusal(user_text, history)
     accepted, was_food = accepts_idea(user_text, history), _talking_food
     bored, refusing, food = idea_topic(user_text)

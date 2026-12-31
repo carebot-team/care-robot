@@ -6,7 +6,7 @@
 set -euo pipefail
 
 name="${1:-}"
-port=18099          # 평소 쓰는 8081, 18081과 겹치지 않게
+port=18098          # 평소 쓰는 8081, 18081, 18099와 겹치지 않게
 server="${MOBI_BACKUP_SERVER:-$HOME/llama.cpp/build/bin/llama-server}"
 case "$name" in
     gemma)  model="$HOME/mobi/models/gemma-4-E4B-it-Q4_K_M.gguf"; extra=(--lora "$HOME/mobi/models/Q.gguf") ;;

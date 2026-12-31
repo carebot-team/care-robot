@@ -220,33 +220,61 @@ STT_MAX_HINT_CHARS = 512
 
 
 class WhisperEngine:
+    model = None        # 이 기기에서 돌리는 모델. 외부 STT만 쓰면 없음
+
     def __init__(self, model, *, remote_url=None, log_transcript=True, cpu_threads=0, device="cpu"):
         self.remote_url = (os.environ.get("STT_URL", "") if remote_url is None else remote_url).strip()
         self.log_transcript = log_transcript
         self.last_remote_warning = float("-inf")
         if self.remote_url:
-            print("[Whisper] 외부 STT 사용 · 오린 로컬 모델 미로드", flush=True)
+            if os.environ.get("MOBI_BACKUP", "1") == "0":
+                print("[Whisper] 외부 STT 사용 · 오린 로컬 모델 미로드", flush=True)
+                return
+            print("[Whisper] 외부 STT 사용 · 끊길 때 쓸 모델을 뒤에서 준비", flush=True)
+            threading.Thread(target=self.load_backup, args=(model,), daemon=True).start()
             return
+        self.load(model, device, cpu_threads)
+
+    def load_backup(self, model):
+        """PC와 끊겼을 때 Orin CPU로 받아쓸 모델. 안 되면 예전처럼 끊긴 동안 듣지 못한다"""
+        try:
+            self.load(model, "cpu", 4)
+            print("[Whisper] 끊길 때 쓸 모델 준비됨", flush=True)
+        except (SystemExit, Exception) as error:
+            self.model = None
+            print(f"[Whisper] 끊길 때 쓸 모델을 준비하지 못함 · {error}", flush=True)
+
+    def remote_alive(self):
+        """PC의 받아쓰기 서버가 1초 안에 답하는지 (끊긴 곳에 소리를 보내고 8초 기다리지 않게)"""
+        try:
+            with urlopen(f"{self.remote_url.rstrip('/')}/health", timeout=1.0) as response:
+                return response.status == 200
+        except (OSError, ValueError):
+            return False
+
+    def load(self, model, device, cpu_threads):
         try:
             from faster_whisper import WhisperModel
         except ImportError as error:
             raise SystemExit("현재 Python 환경에 faster-whisper가 필요합니다.") from error
         self.device = device
-        self.model = WhisperModel(model, device=device, cpu_threads=cpu_threads,
+        loaded = WhisperModel(model, device=device, cpu_threads=cpu_threads,
                                   compute_type="int8_float16" if device == "cuda" else "int8")
         # 예전 faster-whisper에는 없는 설정이라 있을 때만 쓴다
-        limited = "max_new_tokens" in inspect.signature(self.model.transcribe).parameters
+        limited = "max_new_tokens" in inspect.signature(loaded.transcribe).parameters
         self.limit = {"max_new_tokens": STT_MAX_NEW_TOKENS} if limited else {}
+        self.model = loaded
 
     def transcribe(self, audio, hint=None):
         started = time.monotonic()
-        if self.remote_url:
-            text = self.transcribe_remotely(audio, hint)
-        else:
-            text = self.transcribe_locally(audio, hint)
+        remote = bool(self.remote_url) and (self.model is None or self.remote_alive())
+        text = self.transcribe_remotely(audio, hint) if remote else None
+        if text is None:                       # 외부가 없거나 끊김
+            remote = False
+            text = self.transcribe_locally(audio, hint) if self.model is not None else ""
         if self.log_transcript:
             stage = "문맥 재인식" if hint else "기본 인식"
-            backend = "외부 STT" if self.remote_url else "Whisper"
+            backend = "외부 STT" if remote else "Whisper"
             shown = "" if self.log_transcript == "time" else f" {text}"   # "time": 시간만 남기고 내용은 숨김
             print(f"  [{backend} {stage} {time.monotonic() - started:.2f}s]{shown}", flush=True)
         return text
@@ -282,7 +310,7 @@ class WhisperEngine:
             if now - self.last_remote_warning >= 15.0:
                 print(f"[외부 STT] 받아쓰기 요청 실패 · {error}", flush=True)
                 self.last_remote_warning = now
-            return ""
+            return None
 
 
 def install_whisper(runtime, engine, audio_only=False, accept=None):

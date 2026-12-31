@@ -21,7 +21,7 @@ OPENSCAD = os.environ.get("OPENSCAD", "openscad")
 ROBOTIS = "https://raw.githubusercontent.com/ROBOTIS-GIT/turtlebot3/main/turtlebot3_description/meshes/"
 MESHES = {"base": "bases/burger_base.stl", "tire_L": "wheels/left_tire.stl", "tire_R": "wheels/right_tire.stl", "lds": "sensors/lds.stl"}
 PLATE_X = -32                          # 버거 판 가운데 x (params.scad bg_cx)
-LAYERS = [197.5, 245, 300, 347.5]      # 상체 층 판 아랫면 높이 (view_parts.scad가 내보내는 값과 다르면 멈춘다)
+LAYERS = [202.5, 272.5, 320]      # 상체 층 판 아랫면 높이 (view_parts.scad가 내보내는 값과 다르면 멈춘다)
 
 P1, SHEET, DEV, DECK, BURGER = "1 출력 부품", "2 시트 (직접 자름)", "3 산 부품과 장비", "4 층 판과 서포트", "5 버거"
 C = {"body": (0.80, 0.62, 0.36), "arm": (0.90, 0.45, 0.20), "neck": (0.55, 0.40, 0.75), "white": (0.86, 0.85, 0.81), "dark": (0.03, 0.03, 0.035), "mount": (0.35, 0.65, 0.60),
@@ -39,16 +39,14 @@ PARTS = {
     "16": ("16 서보 어댑터 거치판", P1, "mount"),
     "19": ("19 머리 껍데기", P1, "white"), "19b_L": ("19b 귀 덮개 왼쪽", P1, "dark"), "19b_R": ("19b 귀 덮개 오른쪽", P1, "dark"),
     "20_front": ("20 버거 보조 받침 앞", P1, "dark"), "20_back": ("20 버거 보조 받침 뒤", P1, "dark"),
-    "09": ("09 USB 허브 거치대", P1, "mount"),
     "11": ("11 몸통 시트", SHEET, "white"), "19c": ("19c 검은 얼굴 판", SHEET, "black"),
     "21": ("21 버거 둘레 시트", SHEET, "dark"),
-    "mt65": ("보조배터리 MT-65", DEV, "blue"), "lb012": ("서보 배터리 LB-012", DEV, "purple"), "wago": ("WAGO 221-413", DEV, "orange"),
-    "fuse": ("퓨즈 홀더", DEV, "red"), "hub": ("USB 허브 (아직 안 옴)", DEV, "silver"), "orin": ("오린 (크기 실측 전)", DEV, "pcb"),
+    "orin": ("오린", DEV, "pcb"),
     "mpr121": ("MPR121 (아직 안 옴)", DEV, "red"), "adapter": ("서보 어댑터", DEV, "pcb"), "speaker": ("스피커", DEV, "black"),
     "nucleo": ("Nucleo + MPU-6050", DEV, "silver"), "mic": ("XVF3800 마이크 (산 케이스)", DEV, "black"), "screen": ("ESP32 화면", DEV, "screen"),
     "d435": ("D435 카메라", DEV, "silver"), "sts1_L": ("서보 어깨 1축 왼쪽", DEV, "servo"), "sts1_R": ("서보 어깨 1축 오른쪽", DEV, "servo"),
     "sts2_L": ("서보 어깨 2축 왼쪽", DEV, "servo"), "sts2_R": ("서보 어깨 2축 오른쪽", DEV, "servo"), "sts_pan": ("서보 목 좌우", DEV, "servo"),
-    "sts_tilt": ("서보 목 끄덕임", DEV, "servo"), "straps": ("배터리 벨크로 끈", DEV, "servo"), "ties": ("케이블 타이 흰색", DEV, "white"), "ties_skirt": ("케이블 타이 검은색", DEV, "black"),
+    "sts_tilt": ("서보 목 끄덕임", DEV, "servo"), "ties": ("케이블 타이 흰색", DEV, "white"), "ties_skirt": ("케이블 타이 검은색", DEV, "black"),
     "supports": ("층 서포트", DECK, "gold"),
 }
 

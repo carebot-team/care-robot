@@ -12,7 +12,7 @@ g = "";
 dz = neck_pan_top()+neck_tilt_axis_z();
 pb=neck_pan_box();
 xf=pb[1][1]/2;
-// 4층 윗면 z = -dz
+// 3층 윗면 z = -dz
 if(g=="base") translate([0,0,-dz]) rotate([0,0,90]) neck_pan_base();
 if(g=="pservo") translate([0,0,-dz]) rotate([0,0,90]) translate([-sts_shaft_x,0,neck_pan_servo_z()+sts_t/2]) dummy_sts3215_full(idler=false);
 if(g=="deck") translate([xf-layer_l,-layer_out/2,-dz-9]) cube([layer_l,layer_out,9]);

@@ -1,11 +1,11 @@
 // 10 앞면 커버 (PLA) + 10b 고정 받침 4개 ("print" 배치에 함께, 한 판에 출력)
 // 몸통 앞면 하나만 출력 (옆·뒤·머리 뒤는 포맥스/PP 시트). 앞으로 나온 스피커(층 앞 끝 + 28)까지 덮는 얕은 상자 모양.
-// 안쪽 면에 동박 테이프를 붙여 MPR121 터치 전극으로 쓴다 (PLA 1.6mm 너머로 감지). 전극 자리는 스피커 그릴 위의 평평한 면과 아래 양옆. MPR121 보드는 그릴 아래 가운데에 벨크로로 붙인다.
+// 안쪽 면에 동박 테이프를 붙여 MPR121 터치 전극으로 쓴다 (PLA 1.6mm 너머로 감지). 전극 자리는 스피커 그릴 위의 평평한 면과 아래 양옆. MPR121 보드는 스피커 왼쪽 옆에 벨크로로 붙인다.
 // 스피커도 커버에 단다 (12/29, 08a 받침을 없앰): 안쪽 기둥 2개의 너트 홈에 M3 너트를 옆에서 밀어 넣고, 뒤에서 귀를 M3x8로 조인다. 커버를 떼면 스피커와 MPR121이 같이 나오니 선을 넉넉히 둔다.
 // 떼어 낼 수 있게: 판에는 10b 받침 4개를 고정해 두고, 커버는 앞에서 M3x10 4개로 받침에 조인다.
-//   10b 아래 2개: 1층 앞 끝 판 귀(|y| 24) 윗면. 위 2개: 4층 앞 끝 판 귀 아랫면 (같은 부품을 뒤집어 씀)
-//   판 귀 기존 구멍에 M3x16 + 너트. 1층 왼쪽과 4층 오른쪽은 귀가 4.5 떨어져 있어 M3 너트 1개 + 와셔 4개(약 4.4)를 끼우고 M3x20. 판에는 구멍을 뚫지 않는다.
-// 아래 끝은 라이다 윗면(tb_lidar_top) 위, 위 끝은 4층 윗면. 옆은 몸통 폭 ±70 (팔은 |y| 77 바깥).
+//   10b 아래 2개: 1층 앞 끝 판 귀(|y| 24) 윗면. 위 2개: 3층 앞 끝 판 귀 아랫면 (같은 부품을 뒤집어 씀)
+//   판 귀 기존 구멍에 M3x16 + 너트. 1층 왼쪽과 3층 오른쪽은 귀가 4.5 떨어져 있어 M3 너트 1개 + 와셔 4개(약 4.4)를 끼우고 M3x20. 판에는 구멍을 뚫지 않는다.
+// 아래 끝은 라이다 윗면(tb_lidar_top) 위, 위 끝은 3층 윗면. 옆은 몸통 폭 ±70 (팔은 |y| 77 바깥).
 // 좌표: x = 층 앞 끝(판 몸체)에서 앞으로, y 왼쪽, z = 로봇 높이 그대로 (base_link)
 include <../params.scad>
 use <../lib/common.scad>
@@ -24,19 +24,19 @@ x_ci    = spk_front_from_edge() + 0.5;    // 앞판 안쪽 면: 스피커 앞면
 x_co    = x_ci + cov_t;
 x_rb    = 0;                              // 옆판 뒤 끝 = 층 앞 끝
 z_bot   = l_bot(1) - 2.8;                 // 아랫면 (라이다 윗면 위)
-z_top   = l_top(4);
-top_x0  = plate_tab_out + 1.5;            // 윗판은 여기부터 앞으로 (4층 판 귀 위 볼트 머리를 비킴)
-spk_z   = l_top(2) + spk_cz_above_l2();   // 스피커 가운데 높이
+z_top   = l_top(3);
+top_x0  = plate_tab_out + 1.5;            // 윗판은 여기부터 앞으로 (3층 판 귀 위 볼트 머리를 비킴)
+spk_z   = l_top(1) + spk_cz_above_l1();   // 스피커 가운데 높이
 grille_d = 3;  grille_p = 5;
 
 // 10b 받침
 a_tab_y = max(plate_tab_ys);              // 쓰는 판 귀 |y|
 a_scr_dy = 7;                             // 커버 나사는 판 귀 볼트보다 바깥으로 7 (두 너트 자리 사이 1mm)
-a_x0 = -4;  a_x1 = plate_tab_out + 1;     // 받침 앞뒤 (앞면 = 판 귀 끝 + 1, 뒤는 WAGO(-7)를 비킴)
+a_x0 = -4;  a_x1 = plate_tab_out + 1;     // 받침 앞뒤 (앞면 = 판 귀 끝 + 1, 뒤는 01(-5)을 비킴)
 a_y0 = a_tab_y - 5;  a_y1 = a_tab_y + a_scr_dy + 5;
 a_h  = 12;
 scr_y  = a_tab_y + a_scr_dy;              // 커버 나사 |y|
-scr_zs = [l_top(1) + a_h / 2, l_bot(4) - a_h / 2];   // 커버 나사 높이 (아래, 위)
+scr_zs = [l_top(1) + a_h / 2, l_bot(3) - a_h / 2];   // 커버 나사 높이 (아래, 위)
 boss_r = 4.5;  boss_floor = 3;
 // 스피커 기둥: 앞판 → 귀 앞면. 안에 M3 너트 홈 (옆 −y 쪽에서 밀어 넣음)
 sb_x1 = x_ci;  sb_x0 = spk_front_from_edge() + spk_ear_x[1];   // 기둥 앞뒤
@@ -53,7 +53,7 @@ function cover_boxes() = [
     [[x_rb, -cov_hw, z_bot], [x_ci - x_rb, cov_t, z_top - z_bot], 0.15],                       // 옆 R
     [[x_rb, -cov_hw, z_bot], [x_ci - x_rb, 2 * cov_hw, cov_t], 0.07],                          // 아랫판
     [[top_x0, -cov_hw, z_top - cov_t], [x_ci - top_x0, 2 * cov_hw, cov_t], 0.08]];             // 윗판
-function cover_anchor_boxes() = [for (z = [l_top(1), l_bot(4) - a_h], s = [-1, 1])
+function cover_anchor_boxes() = [for (z = [l_top(1), l_bot(3) - a_h], s = [-1, 1])
     [[a_x0, s > 0 ? a_y0 : -a_y1, z], [a_x1 - a_x0, a_y1 - a_y0, a_h]]];
 function cover_boss_boxes() = [for (z = scr_zs, s = [-1, 1]) [[a_x1 + 0.3, s * scr_y - boss_r, z - boss_r], [x_ci - a_x1 - 0.3, 2 * boss_r, 2 * boss_r]]];
 function cover_front_x() = x_co;
@@ -126,7 +126,7 @@ module cover_anchor() {
 module cover_anchors_assembled() {
     for (s = [-1, 1]) mirror([0, s > 0 ? 0 : 1, 0]) {
         translate([0, 0, l_top(1)]) cover_anchor();
-        translate([0, 0, l_bot(4)]) mirror([0, 0, 1]) cover_anchor();
+        translate([0, 0, l_bot(3)]) mirror([0, 0, 1]) cover_anchor();
     }
 }
 

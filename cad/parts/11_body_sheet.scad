@@ -2,8 +2,8 @@
 // 옆·뒤는 PP 시트 한 장을 U자로 접어 두른다 (뒤 모서리 2곳 굽힘). 앞은 10 앞면 커버.
 // 시트 앞 끝은 커버 옆판 바깥에 겹친다 (커버는 앞으로 빼면 빠짐). 위아래는 커버와 같은 높이.
 // 시트는 층 서포트에 케이블 타이로 묶는다 (12/29, 11b 클립을 없앰): 서포트마다 시트에 구멍 2개. 서포트와 시트 사이(약 3mm)에는 3mm 폼 양면테이프를 시트 쪽에만 붙인다.
-//   1→2층 틈 4곳, 2→3층 틈 4곳. 3→4층 틈은 어깨가 돌아 쓰지 않음. 뗄 때는 타이를 자른다. 판·서포트에는 아무것도 하지 않는다.
-// 옆면에는 어깨가 앞뒤로 돌 때 05b가 지나는 자리를 위가 열린 U자 홈으로 뚫는다. 2층 오린 옆에는 통풍 홈, 뒤에는 전원 스위치 구멍.
+//   1→2층 틈 4곳과 2→3층 틈 뒤쪽 2곳. 2→3층 틈 앞쪽은 어깨가 돌아 쓰지 않음. 뗄 때는 타이를 자른다. 판·서포트에는 아무것도 하지 않는다.
+// 옆면에는 어깨가 앞뒤로 돌 때 05b가 지나는 자리를 위가 열린 U자 홈으로 뚫는다. 1층 오린 옆에는 통풍 홈, 뒤에는 전원 스위치 구멍.
 //
 // part: "sheet" = 시트 전개도 (2D, DXF로 내보냄), "asm" = 조립 자세 (3D)
 // 좌표: 로봇 좌표 그대로 (base_link). 전개도: u = 왼쪽 앞 끝에서 시트를 따라 잰 길이, v = 높이 z
@@ -23,20 +23,20 @@ xb = layer_cx - layer_l / 2;
 sht_t   = 1.0;                       // PP 시트 두께 [가정]
 sht_yin = 70.2;                      // 옆 시트 안쪽 면 |y| (커버 옆판 바깥 70 + 0.2)
 sht_xfr = xf + 10;                   // 앞 끝: 커버 옆판 위에 10mm 겹침
-sht_xbk = xb - 38;                   // 뒤 시트 안쪽 면 (09 허브 뒷면 −36.2 + 여유)
+sht_xbk = xb - 38;                   // 뒤 시트 안쪽 면 (16 서보 어댑터 커넥터 뒤 여유)
 sht_r   = 30;                        // 뒤 모서리 굽힘 안쪽 반지름
 sht_z0  = l_bot(1) - 2.8;            // 커버와 같음
-sht_z1  = l_top(4);
+sht_z1  = l_top(3);
 // 어깨 (조립 모델과 같은 식)
 sh_ax_x = xb + 2 + nucleo_size[1] + 2 + sts_l / 2 - sts_shaft_x;
-sh_ax_z = l_top(3) + sh_base_t + sts_w / 2;
+sh_ax_z = l_top(2) + sh_base_t + sts_w / 2;
 lb = shoulder_lift_box();            // 05b 상자 (1축 축 기준): 시트 면(|y| 70~71)을 지나는 부분이 돌며 쓰는 반지름
 notch_r = max([for (x = [lb[0][0], lb[0][0] + lb[1][0]], z = [lb[0][2], lb[0][2] + lb[1][2]]) norm([x, z])]) + 1.5;
-// 스위치 (뒤, 허브 위) [가정] 토글 스위치 Ø12 구멍
-sw_d = 12;  sw_y = 0;  sw_z = l_bot(3) - 10;
-// 통풍 홈 (2층 오린 옆)
-vent_x = [for (x = [xb + 46 : 8 : xb + 120]) if (min([for (p = support_xy[2], d = [-1, 1]) abs(layer_cx + p[0] + d * (support_d / 2 + 2.6) - x)]) > 5.2) x];   // 팬 옆. 타이 구멍 자리는 비움
-  vent_z = [l_top(2) + 3, l_top(2) + layer_gaps[2] - 11];  vent_w = 4;
+// 스위치 (뒤, 어댑터 아래) [가정] 토글 스위치 Ø12 구멍
+sw_d = 12;  sw_y = 0;  sw_z = l_bot(2) - 10;
+// 통풍 홈 (1층 오린 옆)
+vent_x = [for (x = [xb + 46 : 8 : xb + 120]) if (min([for (p = support_xy[1], d = [-1, 1]) abs(layer_cx + p[0] + d * (support_d / 2 + 2.6) - x)]) > 5.2) x];   // 팬 옆. 타이 구멍 자리는 비움
+  vent_z = [l_top(1) + 3, l_top(1) + layer_gaps[1] - 11];  vent_w = 4;
 
 // 전개도 길이 (판 가운데 면 기준)
 arc   = (sht_r + sht_t / 2) * PI / 2;
@@ -51,8 +51,8 @@ bends = [L_s, L_s + arc, L_s + arc + L_b, L_s + 2 * arc + L_b];
 // ---------- 타이 자리 ----------
 tie_d  = 3.6;                         // 타이 구멍 (폭 2.5 타이)
 tie_dx = support_d / 2 + 2.6;         // 서포트 가운데 → 구멍 앞뒤
-// [서포트 x, |y| 부호, 높이 z]. 위 줄(2→3층)은 통풍 홈 위
-ties = [for (g = [1, 2], p = support_xy[g]) [layer_cx + p[0], sign(p[1]), g == 1 ? l_top(1) + layer_gaps[1] / 2 : l_top(2) + 32]];
+// [서포트 x, |y| 부호, 높이 z]. 아래 줄은 통풍 홈 높이 가운데, 위 줄은 뒤쪽 2곳만 (팔 2축 서보가 도는 반지름 34 밖)
+ties = [for (g = [1, 2], p = support_xy[g]) if (g == 1 || p[0] < 0) [layer_cx + p[0], sign(p[1]), g == 1 ? l_top(1) + 32 : l_top(2) + layer_gaps[2] / 2]];
 function tie_list() = ties;
 function tie_hole_d() = tie_d;
 function tie_dx() = tie_dx;
@@ -120,4 +120,4 @@ for (t = ties, d = [-1, 1]) let(x = t[0] + d * tie_dx) {
 if (part == "sheet") translate([0, -sht_z0]) sheet_flat();
 else { color("white", 0.5) sheet_3d(); color("silver") sheet_ties(); }
 echo(str("11 몸통 시트: 전개 ", round(L_all), " x ", sht_z1 - sht_z0, "mm, PP ", sht_t, "mm. 굽힘 자리 u = ", [for (b = bends) round(b * 10) / 10],
-         " / 어깨 홈 반지름 ", round(notch_r * 10) / 10, " / 케이블 타이 8개 + 3mm 폼 테이프"));
+         " / 어깨 홈 반지름 ", round(notch_r * 10) / 10, " / 케이블 타이 ", len(ties), "개 + 3mm 폼 테이프"));

@@ -17,7 +17,7 @@ s = search("R", g) == [] ? 1 : -1;       // 이름표에 R이 있으면 오른�
 
 module view() {
     // 출력 부품
-    if (g == "01") translate([layer_cx + orin_spacer_cx(), 0, layer_top(2)]) rotate([0, 0, -90]) orin_spacer();
+    if (g == "01") translate([layer_cx + orin_spacer_cx(), 0, layer_top(1)]) rotate([0, 0, -90]) orin_spacer();
     if (g == "02") head() translate([head_cam_box()[0][0], 0, head_cam_box()[0][2]]) rotate([0, 0, -90]) d435_mount();
     if (g == "03") neck_pan() neck_pan_base();
     if (g == "04") translate([neck_x, 0, tilt_z0]) neck_tilt_bracket();
@@ -26,15 +26,13 @@ module view() {
     if (g == "06") head() head_frame();
     if (g == "06b") head() clamp_bars_assembled();
     if (g == "07_L" || g == "07_R") sh2(s) translate([0, lift_y, shoulder_lift_axis()[0]]) arm();
-    if (g == "09") translate(hub_o) hub_holder();
     if (g == "10") translate([xf, 0, 0]) front_cover();
     if (g == "10b") translate([xf, 0, 0]) cover_anchors_assembled();
     if (g == "11") sheet_3d();
-    if (g == "ties") { sheet_ties(); translate([xf, 0, layer_top(1)]) power_tie(); }
+    if (g == "ties") sheet_ties();
     if (g == "ties_skirt") translate([layer_cx, 0, tb_top_z - bg_top_z]) skirt_ties();
-    if (g == "straps") translate([layer_cx, 0, layer_top(1)]) battery_straps();
-    if (g == "15") translate([xb, 0, layer_top(3)]) nucleo_tray();
-    if (g == "16") translate([xb, 0, layer_top(3)]) adapter_mount();
+    if (g == "15") translate([xb, 0, layer_top(2)]) nucleo_tray();
+    if (g == "16") translate([xb, 0, layer_top(2)]) adapter_mount();
     if (g == "19") head() head_shell_assembled(caps = false);
     if (g == "19b_L" || g == "19b_R") head() at_side(s) ear_cap();
     if (g == "19d") head() for (q = [-1, 1]) at_side(q) top_ear();
@@ -43,17 +41,12 @@ module view() {
     if (g == "20_front" || g == "20_back") translate([layer_cx, 0, tb_top_z - bg_top_z]) rotate(g == "20_front" ? 0 : 180) burger_foot();
     // 산 부품·장비 (바깥 크기만 맞춘 모양)
     if (g == "supports") for (it = supports) translate([it[1][0] + support_d / 2, it[1][1] + support_d / 2, it[1][2]]) cylinder(d = support_d, h = it[2][2], $fn = 6);
-    if (g == "mt65") box_of("보조배터리 MT-65");
-    if (g == "lb012") box_of("서보 배터리 LB-012");
-    if (g == "wago") box_of("WAGO 221-413 x2");
-    if (g == "fuse") box_of("인라인 퓨즈 홀더");
-    if (g == "hub") box_of("USB 허브 HUB-4U");
-    if (g == "orin") translate([layer_cx + orin_spacer_cx() - orin_w / 2, -orin_l / 2, layer_top(2) + osp[2]]) cube([orin_w, orin_l, orin_h]);
+    if (g == "orin") translate([layer_cx + orin_spacer_cx() - orin_w / 2, -orin_l / 2, layer_top(1) + osp[2]]) cube([orin_w, orin_l, orin_h]);
     if (g == "mpr121") box_of("MPR121");
     if (g == "adapter") box_of("서보 어댑터");
     if (g == "speaker") box_of("스피커");
     if (g == "nucleo") box_of("Nucleo + MPU-6050");
-    if (g == "mic") translate([mic_cx, 0, layer_top(4)]) mic_case_simple();
+    if (g == "mic") translate([mic_cx, 0, layer_top(n_layers)]) mic_case_simple();
     if (g == "screen") head() translate(head_screen_box()[0]) cube(head_screen_box()[1]);
     if (g == "d435") head() translate([head_cam_box()[0][0], 0, head_cam_box()[0][2]]) hull() for (y = [-1, 1])
         translate([0, y * (d435_l - d435_h) / 2, d435_h / 2]) rotate([0, 90, 0]) cylinder(d = d435_h, h = d435_d);

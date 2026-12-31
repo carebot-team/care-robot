@@ -13,7 +13,6 @@ use <parts/05_shoulder.scad>
 use <parts/06_head_frame.scad>
 use <parts/07_arm.scad>
 use <lib/fixing.scad>
-use <parts/09_hub_holder.scad>
 use <parts/10_front_cover.scad>
 use <parts/11_body_sheet.scad>
 use <parts/12_head_sheet.scad>
@@ -45,11 +44,11 @@ gap = 2;                       // 장비 사이 기본 틈
 function B(name, cxy, z0, s, m, col, layer = 0, group = "", shell = false) =
     [name, [cxy[0] - s[0] / 2, cxy[1] - s[1] / 2, z0], s, m, col, group, shell, layer];
 
-// 어깨 (부품 05): 1축 서보 2개는 3층에 눕혀(축 ±y, 출력면 바깥) 05a 받침에, 2축 서보는 판 귀 바깥에 세워(축 x) 05b 브래킷에
-// 1축 서보는 눕힘 (3층 틈 35mm에 세우면 45.4mm라 안 들어감). 출력축은 뒤쪽 끝
+// 어깨 (부품 05): 1축 서보 2개는 2층에 눕혀(축 ±y, 출력면 바깥) 05a 받침에, 2축 서보는 판 귀 바깥에 세워(축 x) 05b 브래킷에
+// 1축 서보는 눕힘 (2층 틈 38.5mm에 세우면 45.4mm라 안 들어감). 출력축은 뒤쪽 끝
 shoulder_x = xb + gap + nucleo_size[1] + gap + sts_l / 2;   // 서보 몸체 중심, Nucleo 바로 앞
 shoulder_ax = shoulder_x - sts_shaft_x;                      // 1축 출력축 x (팔이 달리는 앞뒤 위치)
-shoulder_z = layer_top(3) + sh_base_t + sts_w / 2;           // 1축 출력축 높이
+shoulder_z = layer_top(2) + sh_base_t + sts_w / 2;           // 1축 출력축 높이
 lift_y     = shoulder_lift_axis()[1];                        // 2축 서보 가운데 |y|
 lift_z     = shoulder_z + shoulder_lift_axis()[0];           // 2축 출력축 높이
 arm_y      = lift_y;
@@ -63,12 +62,11 @@ neck_x     = xf - pan_box[1][1] / 2;                 // 좌우 축 x: 받침 앞
 mic_r      = mic_case_r();                           // XVF3800 케이스 반지름
 mic_cx     = neck_x - pan_box[1][1] / 2 - gap - mic_r;  // 마이크는 목 받침 바로 뒤 (판 뒤로 조금 나옴)
 mic_x0     = mic_cx - xvf_size[0] / 2;
-// 스피커: 2층 앞 끝 바깥에 앞을 보게 세움 (10 커버 안쪽에 나사). 몸체 높이 49.6이 층 틈 45에 안 들어감
+// 스피커: 1층 앞 끝 바깥에 앞을 보게 세움 (10 커버 안쪽에 나사)
 spk_front  = xf + spk_front_from_edge();
 osp        = orin_spacer_size();                 // 01 스페이서 [긴 쪽(로봇 y), 짧은 쪽(로봇 x), 바닥 두께]
-hub_o      = [xb, 0, layer_top(1)];               // 09 좌표 원점: 1층 뒤 끝 · 1층 윗면
-spk_cz     = layer_top(2) + spk_cz_above_l2();
-neck_z0    = layer_top(4);
+spk_cz     = layer_top(1) + spk_cz_above_l1();
+neck_z0    = layer_top(n_layers);
 tilt_z0    = neck_z0 + neck_pan_top();               // 04 브래킷 바닥 = 좌우 서보 혼 윗면
 tilt_ax_z  = tilt_z0 + neck_tilt_axis_z();           // 끄덕임 축 높이
 tilt_box   = neck_tilt_box();
@@ -89,45 +87,38 @@ items = concat(plates, supports, [
     // 하체
     B("와플 파이 차체", [tb_body_cx, 0], tb_body_z0, [tb_body_l, tb_body_w, tb_top_z - tb_body_z0], tb_mass, "dimgray", 0, "tb"),
     B("라이다", [tb_lidar_x, 0], tb_top_z, [tb_lidar_d, tb_lidar_d, tb_lidar_top - tb_top_z], 0, "orange", 0, "tb"),
-    // 1층: 전원 (무거운 것은 뒤로). 배터리 2개 모두 1층
-    B("보조배터리 MT-65", [xb + gap + mt65_size[0] / 2, 0], layer_top(1), mt65_size, m_mt65, "royalblue", 1),
-    B("서보 배터리 LB-012", [xb + 2 * gap + mt65_size[0] + lb012_size[1] / 2, 0], layer_top(1),
-      [lb012_size[1], lb012_size[0], lb012_size[2]], m_lb012, "purple", 1),
-    // 배터리 벨크로 끈 2개 (판을 통째로 감음). 무게는 배선에 포함
-    for (b = strap_boxes()) BX("배터리 끈", [[layer_cx + b[0][0], b[0][1], layer_top(1) + b[0][2]], b[1]], 0, "dimgray", 0, "끈"),
-    // 퓨즈·WAGO: 1층 앞 끝. 판의 기존 구멍을 지나는 케이블 타이로 한꺼번에 묶음. 스위치는 11 시트 뒤쪽
-    BX("WAGO 221-413 x2", place(wago_box(), [xf, 0, layer_top(1)], 1), 25, "orange", 1, "전원"),
-    BX("인라인 퓨즈 홀더", place(fuse_box(), [xf, 0, layer_top(1)], 1), m_power_misc - 25, "red", 0, "전원"),
-    // 허브: 층에 자리가 없어 1층 뒤 끝 바깥에 세워 매닮 (09 거치대, 판 귀 M3)
-    BX("USB 허브 HUB-4U", place(hub_box(), hub_o, 1), m_hub, "silver", 0, "허브"),
-    BX("09 USB 허브 거치대", place(hub_holder_box(), hub_o, 1), m_hub_holder, "khaki", 0, "허브", true),
-    BX("09 거치대 날개", place(hub_flange_box(), hub_o, 1), 0, "khaki", 0, "허브"),
-    // 2층: 오린(앞쪽에 붙임, 단자는 뒤로), 스피커(앞, 앞을 보게 세움)
-    B("오린 + 스페이서", [layer_cx + orin_spacer_cx(), 0], layer_top(2), [osp[1], osp[0], osp[2] + orin_h], m_orin + m_orin_spacer, "darkgreen", 2),
-    B("오린 팬 위 빈 공간", [layer_cx + orin_spacer_cx(), 0], layer_top(2) + osp[2] + orin_h, [orin_w, orin_l, orin_fan_clear], 0, [1, 0, 0, 0.15], 2),
-    // MPR121: 10 앞면 커버 안쪽, 스피커 아래에 벨크로
+    // 와플 파이 안쪽 (12/31 결정): 배터리·전원·허브. 위 칸 뒤쪽에 MT-65와 허브를 나란히, 아래 칸 뒤쪽에 LB-012와 퓨즈·WAGO.
+    // 그룹 "tb_in": 차체 안이라 겹침 검사는 서로끼리만 함. 자리는 사진 어림값이라 실물에 넣어 보고 정함
+    B("보조배터리 MT-65", [xb + gap + mt65_size[1] / 2, 45], tb_bay_z[1], [mt65_size[1], mt65_size[0], mt65_size[2]], m_mt65, "royalblue", 0, "tb_in"),
+    B("USB 허브 HUB-4U", [xb + gap + hub_size[1] / 2, 45 - mt65_size[0] / 2 - gap - hub_len / 2], tb_bay_z[1], [hub_size[1], hub_len, hub_size[2]], m_hub, "silver", 0, "tb_in"),
+    B("서보 배터리 LB-012", [xb + gap + lb012_size[1] / 2, 20], tb_bay_z[0], [lb012_size[1], lb012_size[0], lb012_size[2]], m_lb012, "purple", 0, "tb_in"),
+    B("퓨즈 홀더 + WAGO", [xb + gap + 20, -50], tb_bay_z[0], [40, 40, 20], m_power_misc, "orange", 0, "tb_in"),
+    // 1층: 오린(앞쪽에 붙임, 단자는 뒤로), 스피커(앞, 앞을 보게 세움)
+    B("오린 + 스페이서", [layer_cx + orin_spacer_cx(), 0], layer_top(1), [osp[1], osp[0], osp[2] + orin_h], m_orin + m_orin_spacer, "darkgreen", 1),
+    B("오린 팬 위 빈 공간", [layer_cx + orin_spacer_cx(), 0], layer_top(1) + osp[2] + orin_h, [orin_w, orin_l, orin_fan_clear], 0, [1, 0, 0, 0.15], 1),
+    // MPR121: 10 앞면 커버 안쪽, 스피커 왼쪽 옆에 벨크로
     BX("MPR121", place(mpr_box(cover_inner_x()), [xf, 0, layer_top(1)], 1), m_mpr121, "teal", 0),
-    // 서보 어댑터: 3층 뒤 끝 바깥에 세워 담 (16 거치판, 3층 판 귀 M3). 커넥터 때문에 14에서 옮김 (이슈 #11)
-    BX("서보 어댑터", place(adapter_box(), [xb, 0, layer_top(3)], 1), m_adapter, "teal", 0, "어댑터"),
-    BX("16 서보 어댑터 거치판", place(adapter_mount_box(), [xb, 0, layer_top(3)], 1), m_adapter_mount, "khaki", 0, "어댑터", true),
-    BX("16 거치판 날개", place(adapter_flange_box(), [xb, 0, layer_top(3)], 1), 0, "khaki", 0, "어댑터"),
+    // 서보 어댑터: 2층 뒤 끝 바깥에 세워 담 (16 거치판, 2층 판 귀 M3). 커넥터 때문에 14에서 옮김 (이슈 #11)
+    BX("서보 어댑터", place(adapter_box(), [xb, 0, layer_top(2)], 1), m_adapter, "teal", 0, "어댑터"),
+    BX("16 서보 어댑터 거치판", place(adapter_mount_box(), [xb, 0, layer_top(2)], 1), m_adapter_mount, "khaki", 0, "어댑터", true),
+    BX("16 거치판 날개", place(adapter_flange_box(), [xb, 0, layer_top(2)], 1), 0, "khaki", 0, "어댑터"),
     B("스피커", [spk_front - speaker_size[2] / 2, 0], spk_cz - speaker_size[1] / 2, [speaker_size[2], speaker_size[0], speaker_size[1]], m_speaker, "black", 0, "스피커"),
-    // 3층: Nucleo(뒤), 어깨 1축 서보 2개(눕힘, 등 맞댐)
-    B("Nucleo + MPU-6050", [xb + gap + nucleo_size[1] / 2, 0], layer_top(3) + nucleo_z0(), [nucleo_size[1], nucleo_size[0], nucleo_size[2]], m_nucleo, "white", 3, "nucleo"),
-    BX("15 Nucleo 받침", place(nucleo_tray_box(), [xb, 0, layer_top(3)], 1), m_nucleo_tray, "khaki", 3, "nucleo", true),   // 껍데기: 기둥 위 보드와 겹침은 정상
+    // 2층: Nucleo(뒤), 어깨 1축 서보 2개(눕힘, 등 맞댐)
+    B("Nucleo + MPU-6050", [xb + gap + nucleo_size[1] / 2, 0], layer_top(2) + nucleo_z0(), [nucleo_size[1], nucleo_size[0], nucleo_size[2]], m_nucleo, "white", 2, "nucleo"),
+    BX("15 Nucleo 받침", place(nucleo_tray_box(), [xb, 0, layer_top(2)], 1), m_nucleo_tray, "khaki", 2, "nucleo", true),   // 껍데기: 기둥 위 보드와 겹침은 정상
     // 어깨 (부품 05, 그림은 show_parts). 껍데기 부품 안의 서보는 같은 그룹
     for (s = [-1, 1]) let(g = s > 0 ? "어깨 L" : "어깨 R", n = s > 0 ? " L" : " R") each [
-        B(str("어깨 1축 서보", n), [shoulder_x, s * sh_pitch_y], layer_top(3) + sh_base_t, [sts_l, sts_h, sts_w], m_sts, "black", 3, g),
-        BX(str("05a 어깨 받침", n), place(shoulder_cradle_box(), [shoulder_x, sh_pitch_y, shoulder_z], s), m_shoulder_cradle, "khaki", 3, g, true),
+        B(str("어깨 1축 서보", n), [shoulder_x, s * sh_pitch_y], layer_top(2) + sh_base_t, [sts_l, sts_h, sts_w], m_sts, "black", 2, g),
+        BX(str("05a 어깨 받침", n), place(shoulder_cradle_box(), [shoulder_x, sh_pitch_y, shoulder_z], s), m_shoulder_cradle, "khaki", 2, g, true),
         BX(str("05b 어깨 2축 브래킷", n), place(shoulder_lift_box(), [shoulder_ax, 0, shoulder_z], s), m_shoulder_bracket, "khaki", 0, g, true),
         B(str("어깨 2축 서보", n), [shoulder_ax, s * lift_y], lift_z + sts_shaft_x - sts_l / 2, [sts_h, sts_w, sts_l], m_sts, "black", 0, g),
         // 07 팔: 2축 출력·보조 혼에 U자로 붙어 아래로 (안의 2축 서보와 겹침은 정상)
         BX(str("07 팔", n), place(arm_box(), [shoulder_ax, lift_y, lift_z], s), m_arm, "khaki", 0, g, true),
     ],
-    // 4층(맨 위): 마이크(뒤), 목(앞)
-    B("마이크 XVF3800", [mic_cx, 0], layer_top(4) + mic_case_z0(), xvf_size, m_xvf, "dimgray", 0, "마이크"),   // 케이스가 판 뒤로 나옴 (의도)
+    // 3층(맨 위): 마이크(뒤), 목(앞)
+    B("마이크 XVF3800", [mic_cx, 0], layer_top(n_layers) + mic_case_z0(), xvf_size, m_xvf, "dimgray", 0, "마이크"),   // 케이스가 판 뒤로 나옴 (의도)
     // 목 (부품 03·04, 그림은 show_parts)
-    B("03 목 좌우 받침", [neck_x, pan_box[0][0] + pan_box[1][0] / 2], neck_z0, [pan_box[1][1], pan_box[1][0], pan_box[1][2]], 25, "khaki", 4, "neck", true),   // 껍데기: 안의 서보와 겹침은 정상
+    B("03 목 좌우 받침", [neck_x, pan_box[0][0] + pan_box[1][0] / 2], neck_z0, [pan_box[1][1], pan_box[1][0], pan_box[1][2]], 25, "khaki", 3, "neck", true),   // 껍데기: 안의 서보와 겹침은 정상
     B("목 좌우 서보", [neck_x, -sts_shaft_x], neck_z0 + neck_pan_servo_z(), [sts_w, sts_l, neck_pan_top() - neck_pan_servo_z()], m_sts, "black", 0, "neck"),
     // 머리 (껍데기 안의 항목은 그룹 head)
     B("04 목 끄덕임 브래킷", [neck_x + tilt_box[0][0] + tilt_box[1][0] / 2, 0], tilt_z0, [tilt_box[1][0], tilt_box[1][1], tilt_box[1][2]], m_neck_bracket, "khaki", 0, "head", true),
@@ -148,7 +139,7 @@ items = concat(plates, supports, [
     // 11 몸통 시트 (옆·뒤, 상자 근사: 옆은 어깨 홈 앞·뒤·아래)
     for (b = sheet_boxes()) BX("11 몸통 시트", b, m_body_sheet / len(sheet_boxes()), [1, 1, 1, 0.3], 0, "시트", true),
     // 배선 (무게만)
-    B("배선", [layer_cx, 0], layer_top(1), [1, 1, layer_bot(3) - layer_top(1)], m_wires, "red", 0, "virtual"),
+    B("배선", [layer_cx, 0], 60, [1, 1, layer_bot(n_layers) - 60], m_wires, "red", 0, "virtual"),
 ]);
 
 // 문자열 s에 p가 들어 있나 (search()는 글자 하나씩 찾아서 "08"이면 0이나 8만 있어도 참이 됨)
@@ -158,18 +149,15 @@ function contains(s, p) = len(s) >= len(p) && len([for (i = [0 : len(s) - len(p)
 // ---------- 그리기 ----------
 if (show_tb) dummy_waffle_pi();
 if (show_items)
-    for (it = items) if (it[5] != "virtual" && it[5] != "tb" && !(show_parts && (it[5] == "neck" || contains(it[5], "어깨") || it[0] == "09 USB 허브 거치대" || it[5] == "끈" || it[0] == "16 서보 어댑터 거치판" || it[0] == "15 Nucleo 받침" || it[5] == "커버" || it[5] == "시트" || it[0] == "마이크 XVF3800" || contains(it[0], "18b") || (it[5] == "head" && (contains(it[0], "목") || it[0] == "06 머리 프레임" || it[0] == "12 머리 뒤 시트" || contains(it[0], "19") || it[0] == "화면" || it[0] == "D435")))))
+    for (it = items) if (it[5] != "virtual" && it[5] != "tb" && !(show_parts && (it[5] == "neck" || contains(it[5], "어깨") || it[0] == "16 서보 어댑터 거치판" || it[0] == "15 Nucleo 받침" || it[5] == "커버" || it[5] == "시트" || it[0] == "마이크 XVF3800" || contains(it[0], "18b") || (it[5] == "head" && (contains(it[0], "목") || it[0] == "06 머리 프레임" || it[0] == "12 머리 뒤 시트" || contains(it[0], "19") || it[0] == "화면" || it[0] == "D435")))))
         color(it[4], it[6] ? 0.25 : undef) translate(it[1]) cube(it[2]);
 if (show_parts) {
     if (show_sheet) color("white", 0.35) sheet_3d();
     if (show_sheet) color("silver") sheet_ties();
-    translate([layer_cx, 0, layer_top(1)]) color("dimgray") battery_straps();
-    translate([xf, 0, layer_top(1)]) color("silver") power_tie();
-    translate([xb, 0, layer_top(3)]) color("khaki") nucleo_tray();
-    translate([xb, 0, layer_top(3)]) color("khaki") adapter_mount();
+    translate([xb, 0, layer_top(2)]) color("khaki") nucleo_tray();
+    translate([xb, 0, layer_top(2)]) color("khaki") adapter_mount();
     translate([xf, 0, 0]) { color("khaki", 0.5) front_cover(); color("khaki") cover_anchors_assembled(); }
-    translate(hub_o) color("khaki") hub_holder();
-    translate([mic_cx, 0, layer_top(4)]) mic_case_simple();
+    translate([mic_cx, 0, layer_top(n_layers)]) mic_case_simple();
     for (s = [-1, 1]) mirror([0, s > 0 ? 0 : 1, 0]) {
         translate([shoulder_x, sh_pitch_y, shoulder_z]) {
             color("khaki") shoulder_cradle();
@@ -206,7 +194,7 @@ function top(it) = it[1][2] + it[2][2];
 
 // 무게중심
 function com(list) = vsum([for (it = list) it[3] * center(it)]) / sum([for (it = list) it[3]]);
-upper = [for (it = items) if (it[5] != "tb") it];
+upper = [for (it = items) if (it[5] != "tb" && it[5] != "tb_in") it];   // 층 위에 올라가는 것만 (하체 안 전원·허브는 뺌)
 c_all = com(items);
 c_up  = com(upper);
 m_all = sum([for (it = items) it[3]]);
@@ -226,7 +214,8 @@ function ov1(a0, as, b0, bs) = a0 < b0 + bs - eps && b0 < a0 + as - eps;
 function ov(a, b) = ov1(a[1][0], a[2][0], b[1][0], b[2][0]) && ov1(a[1][1], a[2][1], b[1][1], b[2][1]) && ov1(a[1][2], a[2][2], b[1][2], b[2][2]);
 // 머리 프레임 상자는 목 아래쪽과 상자끼리 겹치지만 실제 간섭은 "끄덕임 범위"로 따로 본다
 function neck_head(a, b) = (a[0] == "06 머리 프레임" || contains(a[0], "19")) && b[5] == "neck";
-function skip(a, b) = a[5] == "virtual" || b[5] == "virtual" || neck_head(a, b) || neck_head(b, a) || (a[5] == b[5] && a[5] != "" && (a[5] == "tb" || a[6] || b[6]));
+function bay(a) = a[5] == "tb_in";
+function skip(a, b) = (bay(a) != bay(b)) || a[5] == "virtual" || b[5] == "virtual" || neck_head(a, b) || neck_head(b, a) || (a[5] == b[5] && a[5] != "" && (a[5] == "tb" || a[6] || b[6]));
 n = len(items);
 clashes = [for (i = [0 : n - 2], j = [i + 1 : n - 1]) if (!skip(items[i], items[j]) && ov(items[i], items[j])) str(items[i][0], " ↔ ", items[j][0])];
 // 층 밖으로 나간 항목
@@ -249,6 +238,7 @@ function arm_hit(a) = len([for (p = arm_inner_pts()) let(q = arm_rot(p, a), y = 
     if ((z > layer_bot(1) && z < layer_top(n_layers) && y < layer_out / 2 + 1) || (z > sheet_z()[0] && z < sheet_z()[1] && y < sheet_outer_y() + 1) || (z < tb_top_z && y < tb_body_w / 2)) 1]) > 0;
 function arm_free_to(a, step, lim) = (abs(a + step) > lim || arm_hit(a + step)) ? a : arm_free_to(a + step, step, lim);
 arm_free_in = -arm_free_to(0, -1, 90);
+assert(find("07 팔 L")[1][2] > tb_lidar_scan_z + 5, "팔 끝이 라이다 레이저 높이에 걸립니다");
 // D435가 하체 앞 모서리를 보려면 숙여야 하는 각도 (깊이 세로 시야 58°의 절반 29°를 뺌)
 d = find("D435");
 d435_eye = [d[1][0] + d[2][0], d[1][2] + d[2][2] / 2];
@@ -274,16 +264,16 @@ function free_to(a, step, lim) = (abs(a + step) > lim || hit(a + step)) ? a : fr
 nod_free_down = free_to(0, 1, 60);
 // 어깨 1축이 돌 때: 05b는 판 귀 안쪽(|y| < 관 끝)에서는 축 둘레 반지름 tube_r 원통만 지난다
 tube = shoulder_tube();
-sh_gap_lo = shoulder_z - layer_top(3) - tube[0];
-sh_gap_hi = layer_bot(4) - shoulder_z - tube[0];
-sh_gap_sup = min([for (p = support_xy[3]) abs(layer_cx + p[0] - shoulder_ax)]) - support_d / 2 - tube[0];
+sh_gap_lo = shoulder_z - layer_top(2) - tube[0];
+sh_gap_hi = layer_bot(3) - shoulder_z - tube[0];
+sh_gap_sup = min([for (p = support_xy[2]) abs(layer_cx + p[0] - shoulder_ax)]) - support_d / 2 - tube[0];
 nod_free_up   = -free_to(0, -1, 60);
 
 function fmt(v) = round(v * 10) / 10;
 // 판 고정 볼트가 실제 큰 구멍 자리에 있는지 [이름, 층 가운데 기준 [앞뒤, 좌우]]
 fixings = concat(
     [for (p = orin_spacer_fix()) ["01", p]], [for (p = neck_pan_fix()) ["03", [neck_x - layer_cx + p[0], p[1]]]],
-    [for (p = shoulder_fix()) ["05a", [shoulder_x - layer_cx + p[0], p[1]]]], [for (p = power_tie_pts()) ["전원 타이", p]],
+    [for (p = shoulder_fix()) ["05a", [shoulder_x - layer_cx + p[0], p[1]]]],
     [for (p = nucleo_tray_fix()) ["15", p]],
     [for (p = mic_mount_pts()) ["18", [mic_cx - layer_cx + p[0], p[1]]]]);
 function hole_off(p) = min([for (h = waffle_big_holes) norm([abs(p[0]) - h[0], abs(p[1]) - h[1]])]);
@@ -299,7 +289,7 @@ if (report) {
     echo(str("팔 안으로 접기 (2축): ", arm_free_in, "°까지 안 닿음 (몸통 시트 +1mm, 층 판 귀 +1mm, 와플 파이 차체). 바깥으로는 90°까지 막는 것 없음 (가로대가 05b 볼에 닿는 건 120° 넘어서)"));
     echo(str("라이다를 가리는 첫 층 서포트 각도 합 ", fmt(lidar_block), "°"));
     echo(str("D435: 하체 앞 모서리는 아래 ", fmt(edge_angle), "° → 고개를 ", fmt(edge_angle - 29), "° 넘게 숙이면 화면 아래에 보임 / 앞면 커버 위 모서리는 아래 ", fmt(cover_angle), "° → ", fmt(cover_angle - 29), "° 넘게 숙이면 보임"));
-    echo(str("어깨 1축이 돌 때: 05b 관(반지름 ", tube[0], ")과 3층 판 ", fmt(sh_gap_lo), "mm, 4층 판 ", fmt(sh_gap_hi), "mm, 층 서포트 ", fmt(sh_gap_sup), "mm",
+    echo(str("어깨 1축이 돌 때: 05b 관(반지름 ", tube[0], ")과 2층 판 ", fmt(sh_gap_lo), "mm, 3층 판 ", fmt(sh_gap_hi), "mm, 층 서포트 ", fmt(sh_gap_sup), "mm",
              min(sh_gap_lo, sh_gap_hi, sh_gap_sup) < 1 ? "  ← 1mm 미만" : "", " / 관 밖 부분은 |y| ", fmt(tube[2]), " (판 귀 ", layer_out / 2, ")"));
     echo(str("끄덕임: 아래로 ", nod_free_down, "°, 위로 ", nod_free_up, "°까지 안 닿음 (목표 아래 ", head_nod()[1], "°, 위 ", head_nod()[0], "°, 60° 넘으면 60)",
              nod_free_down < head_nod()[1] || nod_free_up < head_nod()[0] ? "  ← 목표 미달" : ""));
@@ -309,5 +299,5 @@ if (report) {
     for (c = clashes) echo(str("  겹침: ", c));
     for (o = outside) echo(str("  층 밖: ", o));
     for (t = too_tall) echo(str("  다음 층에 닿음: ", t));
-    echo(str("오린 팬 위 빈 공간 ", fmt(layer_bot(3) - layer_top(2) - osp[2] - orin_h), "mm (목표 ", orin_fan_clear, ")"));
+    echo(str("오린 팬 위 빈 공간 ", fmt(layer_bot(2) - layer_top(1) - osp[2] - orin_h), "mm (목표 ", orin_fan_clear, ")"));
 }

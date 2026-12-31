@@ -281,6 +281,12 @@ class PcDialogue(unittest.TestCase):
         talk = [{"role": "user", "content": "심심해"}, {"role": "assistant", "content": "책 한 권 읽어 보시는 건 어떠세요?"}]
         self.assertNotIn("드릴", self.reply("좋아 그거 하자", "어떤 이야기부터 읽어 드릴까요?", history=talk))
 
+    def test_season(self):
+        for said, month, wrong in (("창가에서 봄날 꽃 구경 어떠세요?", 12, True), ("창가에 앉아서 예쁜 꽃들 한번 구경 어떠세요?", 1, True),
+                                   ("단풍 구경 어떠세요?", 10, False), ("단풍 구경 어떠세요?", 4, True), ("벚꽃 구경 어떠세요?", 4, False),
+                                   ("화분에 물을 주시는 건 어떠세요?", 12, False), ("책을 읽어 보시는 건 어떠세요?", 12, False)):
+            self.assertEqual(rr.wrong_season(said, month), wrong, (said, month))
+
     def test_insult_is_not_called_cute(self):
         rr._felt.clear()
         self.assertEqual(self.reply("바보야", "힝, 귀여워요.", "힝, 서운해요."), "힝, 서운해요.")

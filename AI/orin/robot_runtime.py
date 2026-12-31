@@ -2448,6 +2448,16 @@ def accepts_idea(text, history):
                 and not re.search(r"나중|이따|다음에|내일|그만", text))
 
 
+def wrong_season(said, month=None):
+    """지금 볼 수 없는 계절 이야기인지 (12/31 "창가에서 봄날 꽃 구경 어떠세요?")"""
+    month = month or time.localtime().tm_mon
+    now = "겨울" if month in (12, 1, 2) else "봄" if month < 6 else "여름" if month < 9 else "가을"
+    others = {"봄": r"봄 ?(?:날|꽃|기운|바람|햇)|벚꽃", "여름": r"여름|물놀이", "가을": r"가을|단풍|낙엽", "겨울": r"겨울|눈사람|눈 (?:구경|오는)"}
+    if any(re.search(words, said) for season, words in others.items() if season != now):
+        return True
+    return now == "겨울" and bool(re.search(r"꽃[^.?!]{0,6} ?구경|(?:창|밖)[^.?!]{0,14}꽃", said))
+
+
 def bad_outside():
     """지금 나가시라고 권하면 안 되는 날씨인지. 날씨를 못 받아 왔으면 권하지 않는다 (12/31 영하인데 "산책 한 번 나가 보시는 건")"""
     now = weather.known_weather() if USE_WEATHER else None      # 기다리면 "심심해"에 7초 걸린다 (12/31)
@@ -2739,7 +2749,7 @@ def pc_line(st, user_text, history, user_id, fallback):
     def unfit(said):
         """말은 되지만 지금 하기에는 어긋난 대답인지"""
         if choosing:                       # 권하는 문장이 걸러지고 이유만 남은 것도 버린다 (12/31 "몸을 녹이면서 이야기 나누기 좋아요.")
-            return suggested_before(said) or not offers(said) or bool(ODD_OFFER.search(said) or re.search(r"아까|방금|봤던|(?:같이|함께) [^.?!]*읽", said)) or bool(food and PLAIN_FOOD.search(said) or CANNOT_PLAY.search(said))
+            return suggested_before(said) or wrong_season(said) or not offers(said) or bool(ODD_OFFER.search(said) or re.search(r"아까|방금|봤던|(?:같이|함께) [^.?!]*읽", said)) or bool(food and PLAIN_FOOD.search(said) or CANNOT_PLAY.search(said))
         if re.search(r"(?:읽어|들려|틀어) ?(?:드릴|줄)(?:까요|게요)", said):        # "좋아"에 "어떤 이야기부터 읽어 드릴까요?" (12/31)
             return True
         if not looking and stiff(said):

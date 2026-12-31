@@ -2401,9 +2401,9 @@ STIFF_TALK = re.compile(r"(?:그리워하|느끼|생각하|말씀하|원하)시�
                         r"보고 ?싶으(?:시군요|신가 ?봐요|시네요)|(?:마음|그리움|정)이 (?:많이 )?느껴|걱정되|뜸하신가요|곁에 있었으면|무슨 일 있으신 건|바랍니다|(?:기를|길) 바라요|겠습니다|이유에 대해서는|^봉지|^[가-힣 ]{1,6} (?:하나|한 개)요[.?]")
 MISSING_SAY = re.compile("(?:" + PEOPLE + r")[^.?!]{0,6}(?:보고 ?싶|그립|그리워|그리운|생각나|생각이 나)")
 # PC 버전은 이유와 대안까지 말하게 해서 소리로 들으면 15초가 넘는다 (12/31 talk_check). 로봇은 하나만 짧게 권한다
-# 무엇을 할지는 모델이 생각하고 방향만 돌아가며 바꾼다. 방향이 없으면 24번 중 첫마디가 거의 다 차 아니면 책이었다 (12/31)
-WAYS = ["손을 움직여서 하는", "소리나 음악을 즐기는", "앉아서 몸을 가볍게 움직이는", "옛 추억을 떠올리는", "집을 기분 좋게 가꾸는",
-        "눈으로 보며 즐기는", "가족이나 친구와 마음을 나누는", "머리를 재미있게 쓰는", "직접 쓰거나 그리거나 만드는", "편안하게 쉬는"]
+# 무엇을 할지는 모델이 생각하고 방향만 돌아가며 바꾼다. 집안일은 넘어질 수 있어 뺐다. 방향이 없으면 24번 중 첫마디가 거의 다 차 아니면 책이었다 (12/31)
+WAYS = ["손을 움직여서 하는", "소리나 음악을 즐기는", "앉아서 몸을 가볍게 움직이는", "옛 추억을 떠올리는",
+        "눈으로 보며 즐기는", "가족이나 친구와 마음을 나누는", "직접 쓰거나 그리거나 만드는", "편안하게 쉬는"]
 _ways_left = []
 
 
@@ -2704,7 +2704,7 @@ def pc_line(st, user_text, history, user_id, fallback):
             if not PLAY.search(user_text):                                       # 모비는 책이나 사진을 함께 보지 못한다
                 text = re.sub(r"(?:같이|함께) (들|보|읽)을까요\?", lambda m: {"들": "들어", "보": "봐", "읽": "읽어"}[m[1]] + " 보시는 건 어떠세요?", text)
                 text = re.sub(r"(?<![가-힣])(?:저랑|저와|모비랑|모비와) (?:같이 |함께 )?|(?<![가-힣])(?:같이|함께) (?=[^.?!]*어떠세요)", "", text)
-        text = text.replace("설쳤군요", "설치셨군요").replace("보실게요", "보세요")                                   # 어르신이 하실 일을 모비가 할 일처럼 말함
+        text = text.replace("움직여면", "움직이면").replace("설쳤군요", "설치셨군요").replace("보실게요", "보세요")                                   # 어르신이 하실 일을 모비가 할 일처럼 말함
         text = re.sub(r"(?<![가-힣])(팔았|했)어요\?", lambda m: {"팔았": "파셨", "했": "하셨"}[m[1]] + "어요?", text)
         text = re.sub(r"^(천만에요[.!]) *(?:또|더) [^.?!]*\?", r"\1", text)         # 상담원 같은 말
         text = re.sub(r"(?:무엇을|뭘) 도와드릴까요\?", "오늘은 어떻게 지내셨어요?", text)
@@ -2762,7 +2762,7 @@ def pc_line(st, user_text, history, user_id, fallback):
     def unfit(said):
         """말은 되지만 지금 하기에는 어긋난 대답인지"""
         if choosing:                       # 권하는 문장이 걸러지고 이유만 남은 것도 버린다 (12/31 "몸을 녹이면서 이야기 나누기 좋아요.")
-            return suggested_before(said) or wrong_season(said) or not offers(said) or bool(ODD_OFFER.search(said) or re.search(r"아까|방금|봤던|(?:같이|함께) [^.?!]*읽", said)) or bool(food and PLAIN_FOOD.search(said) or CANNOT_PLAY.search(said))
+            return suggested_before(said) or wrong_season(said) or not offers(said) or bool(ODD_OFFER.search(said) or re.search(r"아까|방금|봤던|(?:같이|함께)[^.?!]*[했갔먹봤]던|무릎에 앉|닦|옮[겨기]|청소|들어 올리|올라[가서]|(?:같이|함께) [^.?!]*읽", said)) or bool(food and PLAIN_FOOD.search(said) or CANNOT_PLAY.search(said))
         if re.search(r"(?:읽어|들려|틀어) ?(?:드릴|줄)(?:까요|게요)", said):        # "좋아"에 "어떤 이야기부터 읽어 드릴까요?" (12/31)
             return True
         if not looking and stiff(said):

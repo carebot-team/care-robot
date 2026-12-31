@@ -281,6 +281,14 @@ class PcDialogue(unittest.TestCase):
         talk = [{"role": "user", "content": "심심해"}, {"role": "assistant", "content": "책 한 권 읽어 보시는 건 어떠세요?"}]
         self.assertNotIn("드릴", self.reply("좋아 그거 하자", "어떤 이야기부터 읽어 드릴까요?", history=talk))
 
+    def test_risky_or_made_up_ideas(self):
+        good = "종이꽃을 접어 보시는 건 어떠세요?"
+        for bad in ("창문 닦는 건 어떠세요?", "창가에 화분 옮겨 놓는 건 어떠세요?", "옛날에 밭에서 같이 땀 흘리며 일했던 얘기 한 번 해볼까요?", "무릎에 앉아 다리를 움직여 보세요."):
+            rr._suggested.clear()
+            self.assertEqual(self.reply("심심해", bad, good), good, bad)
+        rr._ways_left.clear()
+        self.assertEqual({rr.next_way() for _ in rr.WAYS}, set(rr.WAYS))          # 한 바퀴 돌 때까지 겹치지 않는다
+
     def test_season(self):
         for said, month, wrong in (("창가에서 봄날 꽃 구경 어떠세요?", 12, True), ("창가에 앉아서 예쁜 꽃들 한번 구경 어떠세요?", 1, True),
                                    ("단풍 구경 어떠세요?", 10, False), ("단풍 구경 어떠세요?", 4, True), ("벚꽃 구경 어떠세요?", 4, False),

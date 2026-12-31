@@ -1317,11 +1317,16 @@ def hints_for(text):
 REMEMBERS = re.compile(r"생각(?:이|도)? ?(?:나|난|날)|그립|그리워|추억|기억")        # "비 오니까 옛날 생각난다"는 날씨 이야기가 아니다
 
 
+WEATHER_GO_ON = re.compile(r"\W*(?:그러게|맞아|그치|그렇|진짜|정말|그럼|그러면|얼마나|몇 ?도|오늘|내일|모레|주말|많이|나가)")
+
+
 def weather_topic(user_text, history):
     """지금 말이나 바로 앞 어르신 말이 날씨·외출·옷 이야기인지 ("오늘 춥네" → "그러게" 까지 이어 줌)"""
     if REMEMBERS.search(user_text or ""):
         return False
-    said = [m["content"] for m in history if m["role"] == "user"][-1:] + [user_text or ""]
+    said = [user_text or ""]
+    if WEATHER_GO_ON.match(said[0]) and not wants_idea(said[0]) and not any(w in said[0] for w in MENU_ASK):       # 날씨 다음의 "배고파"까지 날씨 이야기로 보았다 (12/31)
+        said += [m["content"] for m in history if m["role"] == "user"][-1:]
     return any(WEATHER_SAY.search(t) or any(w in t for w in WEATHER_ASK) for t in said)
 
 
@@ -1832,7 +1837,7 @@ def wrong_answer(text, history):
 
 
 # 못 들었다는 말에는 방금 한 말을 다시 한다 (12/30 "응?" → "제가 인사를 해 드릴까요?"). "응", "네"처럼 물음표가 없으면 대답이다
-SAY_AGAIN = re.compile(r"\W*(?:(?:응|어|엥|네|예|뭐|뭐야|뭐지|뭐요)\?+|(?:뭐라고|뭐라구|뭐라는 거야|방금 뭐라고)(?: ?(?:했어|그랬어|하셨어|한 거야))?요?|"
+SAY_AGAIN = re.compile(r"\W*(?:(?:응|어|엥|네|예|뭐|뭐야|뭐지|뭐요)\?+|(?:뭐라고|뭐라구|뭐라는 ?(?:거야|겨|거여|거니|건지)|뭐라카노|방금 뭐라고)(?: ?(?:했어|그랬어|하셨어|한 거야))?요?|"
                        r"다시 (?:한 ?번 ?)?(?:말해|얘기해) ?(?:줘|봐|줄래|주세요)|못 들었어요?|(?:잘 )?안 들려요?)\W*")
 AGAIN = "다시 말씀드릴게요. "
 
@@ -1841,7 +1846,7 @@ def again_answer(text, history):
     last = next((m["content"] for m in reversed(history) if m["role"] == "assistant"), "")
     if not last or not SAY_AGAIN.fullmatch(text or ""):
         return None
-    return AGAIN + last.removeprefix(AGAIN)
+    return AGAIN + last.removeprefix(AGAIN).removeprefix("에이, 그럼 ")
 
 
 def ability_answer(text):
@@ -3090,6 +3095,7 @@ def pc_line(st, user_text, history, user_id, fallback):
             text = re.sub(r"시는 어떠세요", "시는 건 어떠세요", text)
         text = text.replace("움직여면", "움직이면").replace("설쳤군요", "설치셨군요").replace("보실게요", "보세요")                                   # 어르신이 하실 일을 모비가 할 일처럼 말함
         text = re.sub(r"(?<![가-힣])(팔았|했)어요\?", lambda m: {"팔았": "파셨", "했": "하셨"}[m[1]] + "어요?", text)
+        text = re.sub(r"^(천만에요[.!]) *(?:또|더)[^.?!]*(?:궁금|도움|필요)[^.?!]*[.!]", r"\1 언제든 불러 주세요.", text)
         text = re.sub(r"^(천만에요[.!]) *(?:또|더) [^.?!]*\?", r"\1", text)         # 상담원 같은 말
         text = re.sub(r"(?:무엇을|뭘) 도와드릴까요\?", "오늘은 어떻게 지내셨어요?", text)
         if re.search(r"정보(?:가|는|도)? ?(?:없|가지고 있지)|직접 알 수가? 없|어떤 나라의", text):

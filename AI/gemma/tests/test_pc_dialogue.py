@@ -338,6 +338,10 @@ class PcDialogue(unittest.TestCase):
             self.assertNotIn("바보", self.reply("나 바보 같지", "바보이신 건 아니에요. 무슨 일 있으셨어요?"))
             rr._suggested.clear()
             self.assertEqual(self.reply("배고파", "닭갈비를 어떠세요?"), "닭갈비 어떠세요?")
+            cold = [{"role": "user", "content": "추워"}, {"role": "assistant", "content": "이불 덮고 계세요."}]
+            self.assertEqual([rr.weather_topic(t, cold) for t in ("배고파", "심심해", "고마워", "그럼 뭐 먹지?", "그러게", "내일은?")], [False] * 4 + [True] * 2)
+            self.assertEqual(rr.again_answer("뭐라는겨", [{"role": "assistant", "content": "에이, 그럼 비빔밥 어떠세요?"}]), "다시 말씀드릴게요. 비빔밥 어떠세요?")
+            self.assertEqual(self.reply("고마워", "천만에요. 또 궁금한 점 있으시면 언제든지 말씀해 주세요."), "천만에요. 언제든 불러 주세요.")
             rr._suggested.clear()
             menu = self.reply("저녁 메뉴", "콩나물국 어떠세요?")
             told = [{"role": "user", "content": "저녁 메뉴"}, {"role": "assistant", "content": menu}]

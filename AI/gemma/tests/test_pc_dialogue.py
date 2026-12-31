@@ -328,6 +328,10 @@ class PcDialogue(unittest.TestCase):
                 rr._suggested.clear()
                 self.assertEqual(self.reply("심심해", bad), fixed)
             self.assertEqual(self.reply("너도 외로워?", "저는 어르신과 이야기 나눌 때 제일 좋답니다. 언제든 불러 주세요."), "저는 어르신과 이야기 나눌 때 제일 좋답니다. 언제든 불러 주세요.")
+            for act, odd in (("창밖 구경하기", "창밖으로 잠시 나가 보시는 건 어떠세요? 가만히 보고 있으면 마음이 편해져요."),
+                             (rr.OUT_IDEAS[1] if isinstance(rr.OUT_IDEAS, (list, tuple)) else list(rr.OUT_IDEAS)[1], "볕 쬐시러 가까운 공원 벤치에 어떠세요? 기분 좋아지실 거예요.")):
+                with patch.object(rr, "slm_chat_fit", return_value=odd), patch.object(rr, "slm_route", return_value=("", False)):
+                    self.assertEqual(rr.own_words(rr.idea_line(act), "심심해", act), rr.idea_line(act))
             self.assertFalse(rr.about("화분에 물 주기", "창밖의 꽃잎이 싱싱해지도록 물 좀 주시는 건 어떠세요?"))
             self.assertIn(self.reply("나 바보 같지", "아니에요. 오늘은 햇볕이 참 좋더라고요."), rr.SMALL_ANSWERS[5][1])
             self.assertRegex(self.reply("생일이야 오늘", "맛있는 거 드셨어요?"), "축하")

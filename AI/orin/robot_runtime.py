@@ -2796,6 +2796,8 @@ def own_words(line, user_text, act=None):
              or re.search(r"(?:지|되|펴)면 어떠|날씨|햇살|햇볕|힐링|튼튼|드릴 거예요|사람 없이|는지요|아니세요|모비 불러|(?:이야기|노래|방송)[가이] 어떠", said)
              or act and "마음이 편" in said and "마음이 편" not in line
              or act and re.search(r"저랑|같이|함께|어르신|옆에|무슨", said)
+             or act not in OUT_IDEAS and re.search(r"창밖으로|창문 ?밖으로|나가 ?보|나가서|나가시|나갔다", said)      # "창밖 구경하기" → "창밖으로 잠시 나가 보시는 건" (12/31)
+             or re.search(r"에 어떠|(?:지|되|펴)면 좋을|저는 언제든[^.?!]*불러 ?주세요|예전에 드라마|앨범 좀 어떠", said)
              or drop_made_up(said, user_text, [], False) != said)
     if wrong:
         print(f"  [대답 버림] {said}")

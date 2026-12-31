@@ -24,7 +24,7 @@ class PcDialogue(unittest.TestCase):
         rr._doing["until"], rr._proverb["now"] = 0.0, None
         rr._last_refusal_t, rr._refusal_count, rr._talking_food = 0.0, 0, False
         rr._pc = None
-        for change in (patch.object(rr, "PROMPT_STYLE", "pc"), patch.object(rr, "USE_MEMORY", False),
+        for change in (patch.object(rr, "PROMPT_STYLE", "pc"), patch.object(rr, "OWN_WORDS", False), patch.object(rr, "USE_MEMORY", False),
                        patch.object(rr, "USE_WEATHER", False), patch("builtins.print")):
             change.start()
             self.addCleanup(change.stop)
@@ -309,6 +309,27 @@ class PcDialogue(unittest.TestCase):
         self.assertEqual(self.reply("저녁 메뉴 추천해줘", "잡채 어떠세요? 당면이 쫄깃해서 맛있어요."), "잡채 어떠세요? 당면이 쫄깃해서 맛있어요.")
         for said in ("너 이름이 뭐야?", "안녕 이름이 뭐야?", "이름이 뭐야"):
             self.assertIn(self.reply(said), rr.MY_NAME)
+
+    def test_own_words_keep_the_meaning(self):
+        fixed = rr.IDEA_LINES["종이접기"]
+        with patch.object(rr, "OWN_WORDS", True), patch.object(rr, "slm_route", lambda: (rr.SLM_URL, False)), patch.object(rr, "next_idea", lambda outside=False: "종이접기"):
+            good = "종이접기를 해보시는 건 어떠세요? 손을 움직이면 기분 전환이 돼요."
+            self.assertEqual(self.reply("심심해", good), good)
+            self.assertIn(fixed, self.asked[0][0]["content"])
+            self.assertEqual(self.reply("싫어", "심심하시죠. " + good), "에이, 그럼 " + good)
+            for bad in ("창가에 앉아 보시는 건 어떠세요?", "저랑 같이 종이접기를 해 볼까요?", "종이접기를 권한다.", "종이접기를 권해요.", "어르신, 종이접기 어떠세요?", OSError("끊김")):
+                rr._suggested.clear()
+                self.assertEqual(self.reply("심심해", bad), fixed)
+            self.assertEqual(self.reply("나 추워", "외투 걸치고 이불 덮으세요. 보일러가 켜져 있는지 한번 보시겠어요?"), "외투 걸치고 이불 덮으세요. 보일러가 켜져 있는지 한번 보시겠어요?")
+            self.assertRegex(self.reply("생일이야 오늘", "맛있는 거 드셨어요?"), "축하")
+            self.assertRegex(self.reply("영감이 보고 싶네", "많이 보고 싶으시겠어요. 돌아가셨다고 단정할 수는 없어요."), "보고 싶|그리우")
+            for said in ("약 두 번 먹은 것 같아", "약 먹었는지 기억이 안 나", "뜨거운 물에 데었어", "말이 어눌해졌어", "모르는 사람이 돈 보내래", "손이 저려", "요즘 자꾸 깜빡깜빡해", "나는 쓸모없어"):
+                with patch.object(rr, "ALERT_LOG", rr.os.devnull):
+                    self.assertTrue(self.reply(said))
+                self.assertEqual(self.asked, [], said)          # 틀리면 안 되는 말은 모델을 거치지 않는다
+        with patch.object(rr, "OWN_WORDS", True), patch.object(rr, "slm_route", lambda: (rr.BACKUP_URL, True)):
+            self.assertIn(self.reply("뭐해?"), rr.SMALL_ANSWERS[0][1])
+            self.assertEqual(self.asked, [])
 
     def test_tea_is_not_dinner(self):
         self.assertEqual(self.reply("배고파", "어떠세요? 김치찌개예요.", "김치찌개 어떠세요?"), "김치찌개 어떠세요?")

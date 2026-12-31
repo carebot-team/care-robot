@@ -2741,6 +2741,50 @@ def small_answer(text):
 
 ASK_NAME = re.compile(r"\W*(?:안녕\W*)?(?:모비야?\W*)?(?:너는? ?|넌 ?|네 ?|니 ?)?이름(?:이|은)? ?(?:뭐|뭔|무엇|어떻게)[가-힣 ?]{0,6}\W*")
 MY_NAME = ["저는 모비예요. 말동무 로봇이에요. 편하게 모비라고 불러 주세요.", "모비라고 해요. 심심하실 때 언제든 불러 주세요."]
+# 정해 둔 말은 뜻만 규칙으로 주고 말은 Gemma가 새로 짓게 한다 (12/31 가빈). 약과 사고처럼 틀리면 안 되는 말은 정해 둔 그대로 한다:
+# 규칙을 주어도 "약 두 번 먹은 것 같아"에 "한 번만 더 드시고", 데었다는 말에 "따뜻한 물에 15분"이라고 했다 (25개를 세 번씩, 12/31)
+OWN_WORDS = True
+SAME_MEANING = ("\n[규칙] 이번에는 다음과 같은 뜻으로 대답하세요: \"{line}\"\n"
+                "뜻은 꼭 지키고 말은 새로 지어서 한두 문장으로 하세요. 없는 내용을 더하지 마세요. 같이 하자거나 해 드리겠다고 하지 마세요.")
+FIXED_ONLY = re.compile(r"119|112|109|병원|가족분")          # 도움받을 곳을 알려 드리는 말은 그대로
+KEEP_WORDS = ("보일러", "이불", "축하", "시원한", "이름", "모비")
+ACT_COMMON = re.compile(r"앉아|천천히|좋아하|젊었|하나씩|저한테|옛날|들려|한$|몇|장$|칸$|줄$|주에|이번|있었|보기|쓰기|하기|듣기|적기|적어|그려|그리|읽기|마시기|따뜻|짧은|같은|것$|다시|때$|일$|할$|살던|나오는|가까운|좋은")
+
+
+def about(act, said):
+    """뽑아 준 할 거리를 권하는 말인지. "책", "차"처럼 한 글자인 것도 본다"""
+    words = [word for word in act.split() if not ACT_COMMON.match(word)]
+    return any(word[:2] in said if len(word) > 1 else re.search(rf"(?<![가-힣]){word}(?![가-힣]{{2}})", said) for word in words)
+
+
+def in_my_words(line, user_text):
+    return own_words(line, user_text) if line else None
+
+
+def own_words(line, user_text, act=None):
+    """정해 둔 말과 같은 뜻으로 Gemma가 새로 지은 말. 끊겼거나 뜻이 달라졌으면 정해 둔 말"""
+    if not OWN_WORDS or PROMPT_STYLE != "pc" or slm_route()[1] or FIXED_ONLY.search(line):
+        return line
+    try:
+        said = slm_chat_fit([{"role": "system", "content": COMPANION + SAME_MEANING.format(line=line)}, *COMPANION_TALK[:6],
+                             {"role": "user", "content": "심심해" if act else user_text}], 0.7).strip()
+    except Exception as error:                                 # 서버 오류여도 대화는 계속
+        print(f"  [sLM 오류] {error}")
+        return line
+    said = re.sub(r"\s+", " ", said).strip('"“” ')
+    sentences = [s.strip() for s in re.findall(r"[^.!?]+[.!?]*", said) if s.strip()]
+    wrong = (slm_route()[1] or not sentences or len(sentences) > 3 or len(said) > max(60, len(line) * 1.6)
+             or not all(POLITE_END.search(s) for s in sentences)
+             or HANJA.search(said) or LEAKED.search(said) or STIFF_TALK.search(said) or ODD_OFFER.search(said) or cannot_do(said)
+             or re.search(r"규칙|시라|어르신|할머니|할아버지|돌아가|단정|(?:같이|함께|저랑) [^.?!]*(?:볼까|할까|해요|하실)|권해|권하|드릴게요|드릴까요", said)
+             or any(word in line and word not in said for word in KEEP_WORDS)
+             or drop_made_up(said, user_text, [], False) != " ".join(sentences)
+             or act and not (about(act, said) and OFFER.search(said)))
+    if wrong:
+        print(f"  [대답 버림] {said}")
+    return line if wrong else said
+
+
 NEW_PEOPLE = re.compile(r"손주|손자|손녀|며느리|사위|남편분|아내분")
 
 
@@ -2872,7 +2916,7 @@ def looking_at(user_text, st):
 
 def suggest(line, refusing, act):
     """권한 말로 기억하고, 싫다고 하신 뒤면 가볍게 받아 준다"""
-    line = f"에이, 그럼 {line}" if refusing and not re.match(r"에이|아이고|그럼", line) else line
+    line = f"에이, 그럼 {re.sub(r'^(?:심심하|지루하)[^.?!]*[.?!] *', '', line)}" if refusing and not re.match(r"에이|아이고|그럼", line) else line
     _suggested.load()
     _suggested.remember(line)
     _offered.update(act=act, line=line, step=0)
@@ -2889,7 +2933,7 @@ def pc_line(st, user_text, history, user_id, fallback):
     if re.search(r"이름이? ?뭐라(?:고|구)", user_text) and not re.search(PEOPLE, user_text):
         return "모비예요. 편하게 모비라고 불러 주세요."
     if ASK_NAME.fullmatch(user_text):
-        return in_turn(MY_NAME)               # "편하게 이야기를 나누는 말벗이 되어 드릴 수 있어요" (12/31)
+        return own_words(in_turn(MY_NAME), user_text)               # "편하게 이야기를 나누는 말벗이 되어 드릴 수 있어요" (12/31)
     names = [name for name in PLAY_START if any(name in line for line in (offered, *list(_suggested)[-1:]))]
     how, begin = bool(names and ASK_HOW.search(user_text)), bool(names and accepts_idea(user_text, history))
     if begin and names[0] == "속담":
@@ -2906,7 +2950,7 @@ def pc_line(st, user_text, history, user_id, fallback):
             _doing.update(idea=_suggested[-1], until=time.time() + DOING_SEC, play=True)
         return recalled or (PLAY_HOW_TO[names[0]] if how else PLAY_START[names[0]] if begin else offline_answer(user_text)) or fallback
     if MISSING_SAY.search(user_text) and is_story(user_text) and not DANGER_TALK.search(user_text):
-        return offline_answer("보고 싶네")      # "보고 싶은 분이 계시군요", "영감님이 곁에 있었으면 좋겠어요"처럼 자꾸 어긋난다 (12/31)
+        return own_words(offline_answer("보고 싶네"), user_text)      # "보고 싶은 분이 계시군요", "영감님이 곁에 있었으면 좋겠어요"처럼 자꾸 어긋난다 (12/31)
     note_refusal(user_text, history)
     accepted, was_food = accepts_idea(user_text, history), _talking_food
     if accepted and was_food:                 # 작은 모델은 "좋아"에도 메뉴를 또 권한다 (12/31)
@@ -2945,7 +2989,7 @@ def pc_line(st, user_text, history, user_id, fallback):
     if choosing and not food and not looking:   # 권하는 말도 정해 둔 것이 Gemma가 지은 것보다 자연스러웠다 (12/31 가빈)
         _suggested.load()
         act = next_idea(outside=not bad_outside())
-        return suggest(idea_line(act), refusing or other, act)
+        return suggest(own_words(idea_line(act), user_text, act), refusing or other, act)
     if food and choosing and not looking:
         # "심심해", "싫어", "배고파"도 PC 버전의 "오늘 뭐 할까?"처럼 되묻지 않고 권한다 (12/31 "싫어" → "다른 것을 해드릴까요?")
         ask = CHOOSE.format(what="요리 이름이 분명한 메뉴를") + " 술은 권하지 마세요." + (DISLIKED if other else "")
@@ -3152,7 +3196,7 @@ def slm_line(kind, st, user_text, history, fallback):
                       if USE_MEMORY and user_id else None)   # "아들 이름 뭐였지?" 등
                   or medicine_answer(user_text, user_id=user_id)
                   or safe_answer(user_text) or body_answer(user_text)
-                  or time_answer(user_text) or small_answer(user_text) or comfort_answer(user_text) or meal_answer(user_text) or weather_answer(user_text)    # 응급·기억·약·시각·날씨는 코드가 바로 대답
+                  or time_answer(user_text) or in_my_words(small_answer(user_text) or comfort_answer(user_text), user_text) or meal_answer(user_text) or weather_answer(user_text)    # 응급·기억·약·시각·날씨는 코드가 바로 대답
                   or proverb_answer(user_text)
                   or again_answer(user_text, history)
                   or wrong_answer(user_text, history)

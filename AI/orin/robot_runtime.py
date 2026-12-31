@@ -2746,6 +2746,7 @@ MY_NAME = ["저는 모비예요. 말동무 로봇이에요. 편하게 모비라�
 OWN_WORDS = True
 SAME_MEANING = ("\n[규칙] 이번 대답에 담을 뜻: {rule}\n"
                 "뜻은 꼭 지키고 말은 새로 지어서 한두 문장으로 하세요. 없는 내용을 더하지 마세요. 같이 하자거나 해 드리겠다고 하지 마세요.")
+# 춥고 더운 말과 그리운 말은 "시원한 곳에서 벗으시고", "제가 들려드릴 이야기 있으신가요?"처럼 어긋나서 정해 둔 그대로 한다 (12/31)
 # 완성된 문장을 보여 주면 그대로 베낀다 (43개 중 30개쯤, 12/31). 그래서 뜻만 메모처럼 적는다. (정해 둔 말에 든 낱말, 뜻, 꼭 들어갈 말)
 MEANINGS = [
     ("말씀 기다리고|여기 있었어요", "어르신 말씀을 기다리고 있었다는 것, 지금 뭐 하고 계셨는지 여쭤보기", "기다|있었"),
@@ -2755,9 +2756,6 @@ MEANINGS = [
     ("아니에요", "그렇지 않다고 다독여 드리기, 무슨 일이 있으셨는지 가볍게 여쭤보기", "아니|그렇지 않|그런 말씀"),
     ("혼자 계시면|이야기 많이 해요", "혼자 계시면 적적하실 때도 있겠다는 것, 언제든 모비를 불러 달라는 것", "불러|이야기|말씀"),
     ("정신없이", "정신없이 지나가는 날도 있다는 것, 밥은 챙겨 드셨는지 여쭤보기", "드셨|식사"),
-    ("보일러|이불 덮고", "겉옷이나 이불로 몸을 따뜻하게 하시라는 것, 보일러가 켜져 있는지 보시라는 것", "보일러"),
-    ("시원한 물|물도 자주", "겉옷을 벗고 시원한 데서 쉬시라는 것, 물을 드시라는 것, 어지러우면 말씀해 달라는 것", "물"),
-    ("보고 싶|그리우", "많이 보고 싶으시겠다는 것, 함께한 이야기를 모비에게 들려 달라는 것", "보고 싶|그리"),
 ]
 FIXED_ONLY = re.compile(r"119|112|109|병원|가족분")          # 도움받을 곳을 알려 드리는 말은 그대로
 ACT_COMMON = re.compile(r"앉아|천천히|좋아하|젊었|하나씩|저한테|옛날|들려|한$|몇|장$|칸$|줄$|주에|이번|있었|보기|쓰기|하기|듣기|적기|적어|그려|그리|읽기|마시기|따뜻|짧은|같은|것$|다시|때$|일$|할$|살던|나오는|가까운|좋은")
@@ -2776,25 +2774,26 @@ def in_my_words(line, user_text):
 def own_words(line, user_text, act=None):
     """정해 둔 말과 같은 뜻으로 Gemma가 새로 지은 말. 끊겼거나 뜻이 달라졌으면 정해 둔 말"""
     meaning = (None, f"'{act}' 권하기 ('어떠세요?'처럼 가볍게), 왜 좋은지 짧은 한마디", "") if act else next((m for m in MEANINGS if re.search(m[0], line)), None)
-    if not OWN_WORDS or PROMPT_STYLE != "pc" or slm_route()[1] or not meaning or not act and FIXED_ONLY.search(line) and "보일러" not in meaning[1]:
+    if not OWN_WORDS or PROMPT_STYLE != "pc" or slm_route()[1] or not meaning or not act and FIXED_ONLY.search(line):
         return line
     try:
         said = slm_chat_fit([{"role": "system", "content": COMPANION + SAME_MEANING.format(rule=meaning[1])}, *COMPANION_TALK[:6],
-                             {"role": "user", "content": "심심해" if act else user_text}], 0.7).strip()
+                             {"role": "user", "content": "심심해" if act else user_text}], 0.6).strip()
     except Exception as error:                                 # 서버 오류여도 대화는 계속
         print(f"  [sLM 오류] {error}")
         return line
     sentences = [s.strip() for s in re.findall(r"[^.!?]+[.!?]*", re.sub(r"\s+", " ", said).strip('"“” ')) if s.strip()]
     if act:                                                    # "마음이 한가하세요." 같은 앞말은 빼고 권하는 문장부터
-        first = next((i for i, s in enumerate(sentences) if about(act, s) and OFFER.search(s)), None)
+        first = next((i for i, s in enumerate(sentences) if about(act, s) and re.search(r"어떠세요|어떠신|어때요|보세요|하세요|실래요|시겠어요|실까요|들려주", s)), None)
         sentences = sentences[first:first + 2] if first is not None else []
     said = " ".join(sentences)
     wrong = (slm_route()[1] or not sentences or len(sentences) > 3 or len(said) > 90
              or not all(POLITE_END.search(s) for s in sentences)
              or HANJA.search(said) or LEAKED.search(said) or STIFF_TALK.search(said) or ODD_OFFER.search(said) or cannot_do(said)
-             or re.search(r"규칙|시라|메모|어르신|할머니|할아버지|돌아가|단정|저희|권해|권하|드릴게요|드릴까요|앉아 있을게|지켜보|소중한|되살", said)
+             or re.search(r"규칙|시라|메모|할머니|할아버지|저도? 어르신|돌아가|단정|저희|권해|권하|드릴게요|드릴까요|앉아 있을게|지켜보|소중한|되살", said)
              or re.search(r"(?:같이|함께|저랑) ?[^.?!]*(?:볼까|할까|해요|하실|보시|어떠)", said)
              or meaning[2] and not re.search(meaning[2], said)
+             or act and re.search(r"저랑|같이|함께|어르신|옆에|날씨|햇살|햇볕|무슨", said)
              or drop_made_up(said, user_text, [], False) != said)
     if wrong:
         print(f"  [대답 버림] {said}")
@@ -2949,7 +2948,7 @@ def pc_line(st, user_text, history, user_id, fallback):
     if re.search(r"이름이? ?뭐라(?:고|구)", user_text) and not re.search(PEOPLE, user_text):
         return "모비예요. 편하게 모비라고 불러 주세요."
     if ASK_NAME.fullmatch(user_text):
-        return own_words(in_turn(MY_NAME), user_text)               # "편하게 이야기를 나누는 말벗이 되어 드릴 수 있어요" (12/31)
+        return in_turn(MY_NAME)               # "편하게 이야기를 나누는 말벗이 되어 드릴 수 있어요" (12/31)
     names = [name for name in PLAY_START if any(name in line for line in (offered, *list(_suggested)[-1:]))]
     how, begin = bool(names and ASK_HOW.search(user_text)), bool(names and accepts_idea(user_text, history))
     if begin and names[0] == "속담":
@@ -2966,7 +2965,7 @@ def pc_line(st, user_text, history, user_id, fallback):
             _doing.update(idea=_suggested[-1], until=time.time() + DOING_SEC, play=True)
         return recalled or (PLAY_HOW_TO[names[0]] if how else PLAY_START[names[0]] if begin else offline_answer(user_text)) or fallback
     if MISSING_SAY.search(user_text) and is_story(user_text) and not DANGER_TALK.search(user_text):
-        return own_words(offline_answer("보고 싶네"), user_text)      # "보고 싶은 분이 계시군요", "영감님이 곁에 있었으면 좋겠어요"처럼 자꾸 어긋난다 (12/31)
+        return offline_answer("보고 싶네")      # "보고 싶은 분이 계시군요", "영감님이 곁에 있었으면 좋겠어요"처럼 자꾸 어긋난다 (12/31)
     note_refusal(user_text, history)
     accepted, was_food = accepts_idea(user_text, history), _talking_food
     if accepted and was_food:                 # 작은 모델은 "좋아"에도 메뉴를 또 권한다 (12/31)
@@ -3212,7 +3211,7 @@ def slm_line(kind, st, user_text, history, fallback):
                       if USE_MEMORY and user_id else None)   # "아들 이름 뭐였지?" 등
                   or medicine_answer(user_text, user_id=user_id)
                   or safe_answer(user_text) or body_answer(user_text)
-                  or time_answer(user_text) or in_my_words(small_answer(user_text) or comfort_answer(user_text), user_text) or meal_answer(user_text) or weather_answer(user_text)    # 응급·기억·약·시각·날씨는 코드가 바로 대답
+                  or time_answer(user_text) or in_my_words(small_answer(user_text), user_text) or comfort_answer(user_text) or meal_answer(user_text) or weather_answer(user_text)    # 응급·기억·약·시각·날씨는 코드가 바로 대답
                   or proverb_answer(user_text)
                   or again_answer(user_text, history)
                   or wrong_answer(user_text, history)

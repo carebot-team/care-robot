@@ -320,13 +320,12 @@ class PcDialogue(unittest.TestCase):
             rr._suggested.clear()
             self.assertEqual(self.reply("심심해", "마음이 한가하세요. " + good), good)
             self.assertEqual(self.reply("싫어", "심심하시죠. " + good), "에이, 그럼 " + good)
-            for bad in ("창가에 앉아 보시는 건 어떠세요?", "저랑 같이 종이접기를 해 볼까요?", "저랑 같이 종이접기 하시는 건 어떠세요?", "종이접기를 권한다.", "종이접기를 권해요.", "어르신, 종이접기 어떠세요?", OSError("끊김")):
+            for bad in ("창가에 앉아 보시는 건 어떠세요?", "저랑 같이 종이접기를 해 볼까요?", "저랑 같이 종이접기 하시는 건 어떠세요?", "종이접기를 권한다.", "요즘 날씨가 좋으니 종이접기 어떠세요?", "무슨 종이접기 할까요?", "종이접기를 권해요.", "어르신, 종이접기 어떠세요?", OSError("끊김")):
                 rr._suggested.clear()
                 self.assertEqual(self.reply("심심해", bad), fixed)
-            self.assertEqual(self.reply("나 추워", "외투 걸치고 이불 덮으세요. 보일러가 켜져 있는지 한번 보시겠어요?"), "외투 걸치고 이불 덮으세요. 보일러가 켜져 있는지 한번 보시겠어요?")
+            self.assertEqual(self.reply("너도 외로워?", "저는 어르신과 이야기 나눌 때 제일 좋답니다. 언제든 불러 주세요."), "저는 어르신과 이야기 나눌 때 제일 좋답니다. 언제든 불러 주세요.")
             self.assertRegex(self.reply("생일이야 오늘", "맛있는 거 드셨어요?"), "축하")
-            self.assertRegex(self.reply("영감이 보고 싶네", "많이 보고 싶으시겠어요. 돌아가셨다고 단정할 수는 없어요."), "보고 싶|그리우")
-            for said in ("약 두 번 먹은 것 같아", "약 먹었는지 기억이 안 나", "뜨거운 물에 데었어", "말이 어눌해졌어", "모르는 사람이 돈 보내래", "손이 저려", "요즘 자꾸 깜빡깜빡해", "나는 쓸모없어"):
+            for said in ("약 두 번 먹은 것 같아", "약 먹었는지 기억이 안 나", "뜨거운 물에 데었어", "말이 어눌해졌어", "모르는 사람이 돈 보내래", "손이 저려", "요즘 자꾸 깜빡깜빡해", "나는 쓸모없어", "나 추워", "영감이 보고 싶네"):
                 with patch.object(rr, "ALERT_LOG", rr.os.devnull):
                     self.assertTrue(self.reply(said))
                 self.assertEqual(self.asked, [], said)          # 틀리면 안 되는 말은 모델을 거치지 않는다

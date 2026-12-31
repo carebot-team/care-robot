@@ -89,9 +89,26 @@ class Backup(unittest.TestCase):
 
     def test_cut_in_the_middle_of_an_answer(self):
         self.use(DEAD, serve(self, "저는 오린이에요.")[0])
-        alive = iter([True, True, True])       # 처음엔 살아 있다고 나왔는데 막상 물으니 끊김
-        with patch.object(rr, "slm_server_alive", lambda url=None: next(alive)):
+        with patch.object(rr, "slm_server_alive", lambda url=None: True):       # 살아 있다고 나왔는데 막상 물으니 끊김
             self.assertEqual(rr.slm_chat([{"role": "user", "content": "안녕"}]), "저는 오린이에요.")
+
+    def test_slow_pc_is_not_waited_for(self):
+        import socket
+        slow = socket.socket()                 # 연결은 되는데 대답하지 않음
+        slow.bind(("127.0.0.1", 0))
+        slow.listen(5)
+        self.addCleanup(slow.close)
+        self.use(f"http://127.0.0.1:{slow.getsockname()[1]}", serve(self, "저는 오린이에요.")[0])
+        started = time.monotonic()
+        alive = rr.slm_server_alive
+        with patch.object(rr, "SLM_SWITCH_SEC", 0.3), patch.object(rr, "slm_server_alive", lambda url=None: True if url is None else alive(url)):
+            self.assertEqual(self.say("오늘 시장 다녀왔어"), "저는 오린이에요.")
+        self.assertLess(time.monotonic() - started, 2)
+
+    def test_what_was_said_is_found_without_any_model(self):
+        self.use(DEAD, "")
+        talk = [{"role": "user", "content": "나 오늘 시장 다녀왔어"}, {"role": "assistant", "content": "그러셨군요."}]
+        self.assertEqual(rr.slm_line("reply", None, "내가 어디 다녀왔다고 했지?", talk, "네."), "시장 다녀왔다고 하셨어요.")
 
     def test_health_words_are_not_left_to_the_small_model(self):
         self.use(DEAD, serve(self, "천천히 일어나세요.")[0])

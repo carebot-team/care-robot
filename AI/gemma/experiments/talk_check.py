@@ -14,7 +14,7 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from compare_lora import ask, rt, talk  # noqa: E402
+from compare_lora import LOST, ask, rt, talk  # noqa: E402
 
 RESULT = Path.home() / "mobi_talk_check.txt"
 SLOW_S = 3.0
@@ -89,6 +89,10 @@ def main():
             for name, style in styles:
                 rt.LISTEN_NOTE = style
                 answers.append(talk(lines, 1.0, rt.SLM_TEMPERATURE))
+                if LOST:                 # 예비 문장을 모델의 대답으로 잘못 보지 않게
+                    show(f"\n!!! 여기서 모델과 연결이 끊겨 멈췄습니다 ({LOST[0]})\n    연결을 확인하고 처음부터 다시 돌려 주세요.")
+                    args.out.write_text("\n".join(rows) + "\n", encoding="utf-8")
+                    raise SystemExit(1)
             before = {name: [] for name, _ in styles}
             for turn, said in enumerate(lines):
                 total += 1

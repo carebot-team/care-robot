@@ -103,10 +103,20 @@ def get_weather():
     return data
 
 
+_fetching = threading.Lock()
+
+
 def known_weather():
     """이미 받아 둔 날씨만. 없거나 오래됐으면 뒤에서 새로 받고, 기다리지 않는다"""
     if not _cache.get("data") or time.time() - _cache.get("t", 0) >= CACHE_SEC:
-        threading.Thread(target=get_weather, daemon=True).start()
+        if _fetching.acquire(blocking=False):            # 받는 중이면 또 받지 않는다
+            def fetch():
+                try:
+                    get_weather()
+                finally:
+                    _fetching.release()
+
+            threading.Thread(target=fetch, daemon=True).start()
     return _cache.get("data")
 
 

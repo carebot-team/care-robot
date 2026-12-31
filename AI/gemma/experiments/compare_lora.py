@@ -41,6 +41,9 @@ def ask(messages, temperature, scale):
         return json.load(response)["choices"][0]["message"]["content"].strip()
 
 
+LOST = []            # 도중에 서버와 끊긴 곳
+
+
 def talk(lines, scale, first_temperature):
     """모비와 똑같은 힌트와 거르기를 거친 대답. [(모델이 처음 한 말, 모비가 할 말, 초)]"""
     rt._refused.clear()
@@ -52,6 +55,15 @@ def talk(lines, scale, first_temperature):
         raw = []
 
         def chat(messages, temperature):
+            if LOST:
+                raise ConnectionError("끊김")
+            try:
+                return heard(messages, temperature)
+            except OSError as error:
+                LOST.append(f"{said}: {error}")
+                raise
+
+        def heard(messages, temperature):
             raw.append(ask(messages, first_temperature if temperature is None else temperature, scale))
             return raw[-1]
 

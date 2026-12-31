@@ -95,7 +95,7 @@ class PcDialogue(unittest.TestCase):
     def test_bored_or_refusing_gets_an_idea_not_a_question(self):
         for said in ("심심해", "할 일이 없네"):
             rr._suggested.clear()
-            self.assertEqual(self.reply(said, "무슨 놀이를 해 드릴까요?", "끝말잇기 어떠세요?"), "끝말잇기 어떠세요?")
+            self.assertEqual(self.reply(said, "무슨 놀이를 해 드릴까요?", "실뜨기 어떠세요?"), "실뜨기 어떠세요?")
             self.assertIn("되묻지 말고", self.asked[0][-1]["content"])
         self.assertIn("전혀 다른 것", self.reply("싫어", "에이, 그럼 종이접기 어떠세요?") and self.asked[0][-1]["content"])
         self.reply("배고파", "잔치국수 어떠세요?")
@@ -220,6 +220,17 @@ class PcDialogue(unittest.TestCase):
             self.assertTrue(self.reply("심심해", *["옛날이야기 들려드릴까요?"] * 3))
         self.assertLess(len(self.asked), 3)
 
+    def test_things_mobi_cannot_do_are_not_suggested(self):
+        for bad in ("저랑 옛날이야기 듣는 건 어떠세요? 재미있어요.", "에이, 그럼 옛날이야기 한 편 들어보세요.", "죄송해요, 그건 제가 못해 드릴게요.", "끝말잇기 어떠세요?"):
+            rr._suggested.clear()
+            self.assertEqual(self.reply("심심해", bad, "뜨개질 해 보시는 건 어떠세요?"), "뜨개질 해 보시는 건 어떠세요?", bad)
+        self.assertTrue(rr.cannot_do("제가 옛날이야기 한 편을 들려 드릴게요."))
+        for fine in ("제가 옆에서 이야기를 들어 드릴게요.", "옛날 사진 꺼내서 이야기 나눠 보시는 건 어떠세요?", "저한테 옛날이야기 들려주세요."):
+            self.assertFalse(rr.cannot_do(fine), fine)
+        rr._suggested.clear()
+        rr._suggested.append("옛날 사진 꺼내서 이야기 나눠 보시는 건 어떠세요?")
+        self.assertNotIn("사진", self.reply("심심하다고", *["옛날 앨범 꺼내서 사진 구경 어떠세요?"] * 3))
+
     def test_menu_has_a_name(self):
         self.assertEqual(self.reply("배고파", "간단한 밥 어떠세요? 소화가 잘 되는 밥이에요.", "잔치국수 어떠세요?"), "잔치국수 어떠세요?")
         for vague in ("소고기가 어떠세요?", "에이, 그럼 따뜻한 국물 요리 어떠세요?", "된장찌개 말고 고기 어떠세요?", "따뜻한 식사 한 끼 어떠세요?"):
@@ -257,10 +268,10 @@ class PcDialogue(unittest.TestCase):
         self.assertNotIn("속담", self.reply("다른 놀이 하자", *["옛날이야기 들려드릴까요?"] * 3))
 
     def test_how_question_points_to_the_last_idea(self):
-        idea = "역할극 어떠세요? 재미있어요."
+        idea = "실뜨기 어떠세요? 재미있어요."
         self.reply("심심해", idea)
         self.reply("그거 어떻게 하는 건데?", "한 사람씩 역할을 정하고 말하면 돼요.", history=[{"role": "user", "content": "심심해"}, {"role": "assistant", "content": idea}])
-        self.assertIn("'역할극 어떠세요?'를 어떻게 하는지", self.asked[0][-1]["content"])
+        self.assertIn("'실뜨기 어떠세요?'를 어떻게 하는지", self.asked[0][-1]["content"])
 
     def test_yes_to_a_menu_is_not_asked_again(self):
         self.assertEqual(self.reply("저녁 뭐 먹을까?", "따뜻한 된장찌개 어떠세요?"), "따뜻한 된장찌개 어떠세요?")

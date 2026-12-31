@@ -668,6 +668,7 @@ _slm_down_until = 0.0        # 이 시각 전까지는 대화 모델에 요청�
 
 # PC와 끊기면 Orin의 작은 모델(backup-model.sh, 카나나 1.3B)이 대신 대답한다. 켜져 있지 않으면 고정 문장을 쓴다
 BACKUP_URL = "" if os.environ.get("MOBI_BACKUP") == "0" else "http://127.0.0.1:18099/v1/chat/completions"
+SLM_SWITCH_SEC = 4           # PC의 대답을 이만큼(초) 기다리다가 작은 모델로 넘긴다 (보통 0.5초, 느려도 2초)
 BACKUP_RETRY_SEC = 10        # 대신 대답하는 동안 PC가 돌아왔는지 다시 볼 간격(초)
 
 
@@ -708,10 +709,13 @@ def slm_chat(messages, max_tokens=SLM_MAX_TOKENS, temperature=None):
     body = {"messages": messages, "max_tokens": max_tokens,
             "temperature": SLM_TEMPERATURE if temperature is None else temperature,
             "chat_template_kwargs": {"enable_thinking": False}}   # Gemma 생각 단계 끔 (대답만 바로)
+    can_switch = not backup and bool(BACKUP_URL) and slm_server_alive(BACKUP_URL)
+
     def ask(address):
         req = urllib.request.Request(address, data=json.dumps(body).encode(),
                                      headers={"Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=SLM_TIMEOUT) as r:
+        # 대신 대답할 모델이 있으면 흔들리는 Wi-Fi를 오래 기다리지 않는다 (12/31 한 대답에 12초)
+        with urllib.request.urlopen(req, timeout=SLM_SWITCH_SEC if can_switch and address == SLM_URL else SLM_TIMEOUT) as r:
             return json.load(r)["choices"][0]["message"]["content"]
 
     if backup:
@@ -726,6 +730,10 @@ def slm_chat(messages, max_tokens=SLM_MAX_TOKENS, temperature=None):
         timed_out = isinstance(e, TimeoutError) or isinstance(getattr(e, "reason", None), TimeoutError)
         # 시간만 넘었고 서버는 살아 있으면(다른 요청 처리로 바쁨) 이번만 고정 문장, 다음 대답은 바로 다시 시도.
         # 서버도 답이 없을 때만 SLM_RETRY_SEC초 동안 쉰다 (끊긴 PC를 매번 8초씩 기다리지 않게)
+        if timed_out and can_switch:
+            _slm_down_until = time.time() + BACKUP_RETRY_SEC
+            print("  [PC Gemma가 늦음 → Orin 모델이 대신 대답]")
+            return ask(BACKUP_URL)
         if not (timed_out and slm_server_alive()):
             _slm_down_until = time.time() + SLM_RETRY_SEC
             url, backup = slm_route()
@@ -1638,7 +1646,7 @@ def beyond_words(end):
         r"찍어|녹음해|검색해|찾아봐|잠가|받아|충전해|말려|갈아|갈아입혀|입혀|신겨|먹여|발라|붙여|재어|측정해|진찰해|진단해|처방해|"
         r"송금해|운전해|태워|(?<!신경 )(?<!마음 )(?<!힘 )써|적어|인쇄해|들어 ?올려|안내해|바래다)" + end + "|"
         r"(?:노래|자장가|동요|트로트|가요|한 ?곡)[^.?!]{0,8}(?:불러|들려|해)" + end + "|"      # 목소리는 글을 읽을 뿐 음을 못 넣는다
-        r"(?:이야기|얘기|동화|전설)(?:를|을|로)?(?: ?(?:하나|한 ?편|한 ?번))? ?(?:들려|읽어)" + end + "|"      # 대사가 두 문장까지라 시작만 하고 끊긴다. "들어 드릴게요"는 된다
+        r"(?:이야기|얘기|동화|전설)(?:를|을|로)?(?: ?(?:하나|한 ?편|한 ?번)(?:를|을)?)? ?(?:들려|읽어)" + end + "|"      # 대사가 두 문장까지라 시작만 하고 끊긴다. "들어 드릴게요"는 된다
         r"(?:음악|라디오|영상|유튜브|뉴스|드라마|사진)(?:을|를|도)? ?(?:들려|보여|알려)" + end + "|"
         r"(?:청소|요리|설거지|빨래|정리|운전|주문|예약|전화|연락|배달|간호|진료)(?:를|을)? ?(?:할게요|해 ?둘게요|해 ?놓을게요|하겠습니다)|"
         r"(?:가져|(?<![가-힣])사|다녀|데리고|모시고|데리러|마중) ?(?:올|갈|나갈|오|가|나가)(?:게요|겠습니다|까요)|(?:켜|꺼|열어|닫아|치워|챙겨|적어|준비해) ?(?:둘게요|놓을게요)|"
@@ -1652,6 +1660,7 @@ def beyond_words(end):
 PROMISE_CANNOT = beyond_words(WILL)
 PROMISE_STORY = re.compile(r"(?:이야기|얘기)(?:를|을)?(?: ?하나)? ?해" + WILL + "|"
                            r"(?:놀이|게임|(?:이야기|얘기)(?:나|랑)[^.?!]{0,10})(?:를|을)? ?해" + WILL + "|"      # 12/31 "무슨 놀이를 해 드릴까요?"
+                           r"(?:이야기|얘기|동화|전설)(?:를|을)? ?(?:(?:한 ?편|하나|한 ?번)(?:를|을)? ?)?(?:듣는 ?(?:건|것|거)|들으시는|들어 ?보(?:세|시|실)|들어요)|"      # 12/31 "저랑 옛날이야기 듣는 건 어떠세요?"
                            r"(?:옛날 ?|옛 ?|재미있는 |재밌는 )(?:이야기|얘기)(?:를|을)?(?: ?하나)? ?(?:한 ?번 ?)?(?:들어 ?(?:보|볼)|들을까요)")   # "무슨 일인지 얘기해 줘"는 부탁이 아니라 따로 둔다
 
 # 못 하는 일을 시키면 Gemma에게 묻지 않고 못 한다고 바로 말한다 (12/30 가빈: 돌려 말하지 말고 할 수 없다고 하기)
@@ -2114,7 +2123,7 @@ EAT_WELL = ["네, 맛있게 드세요!", "좋아요, 천천히 맛있게 드세�
 
 
 # 작은 모델에 맡기지 않고 정해 둔 말로 답할 것 (12/31 "어지러워" → "천천히 일어나세요", "바보야" → "제가 잘못 알아들었나 봐요")
-SURE = re.compile(r"어지러|어지럽|핑 돌|휘청|아프|아파|아픈|통증|쑤셔|결려|저려|바보|멍청|꺼져|닥쳐|쓸모없|미안|사랑해|몇 ?살|"
+SURE = re.compile(r"어지러|어지럽|핑 돌|휘청|아프|아파|아픈|통증|쑤셔|결려|저려|바보|멍청|꺼져|닥쳐|쓸모없|미안|사랑해|몇 ?살|외로|외롭|"
                   r"(?:전화|연락|소식)(?:가|이|도|를|을)? ?(?:통 ?|잘 ?|요즘 ?)?(?:안 ?(?:해|하|와|오|받)|없|뜸)|쉬면 ?(?:돼|되|괜찮|나아|나을)")
 # "내 아들 이름이 뭐게?" (12/31 카나나가 "아드님이요"라고 함)
 ASK_THEIR_NAME = re.compile(PEOPLE + r"[^.?!]{0,4} ?(?:이름|성함)[^.?!]{0,4}(?:뭐|뭔|뭘|알아|기억|맞혀|맞춰)")
@@ -2369,7 +2378,9 @@ PLAY_HOW_TO = {"끝말잇기": "제가 낱말을 말하면, 그 끝 글자로 �
                "스무고개": "제가 떠올린 것을 맞히시면 돼요. '먹을 수 있어?'처럼 물어보시면 제가 대답할게요.",
                "속담": "제가 속담 앞부분을 말하면, 뒷부분을 이어 말씀하시면 돼요."}
 ASK_HOW = re.compile(r"어떻게 ?(?:하|해)|뭔데|방법|할 ?줄 ?몰라")
-OFFER = re.compile(r"어떠|어때|보실|하실|볼까|할까|드실|드셔|보세요|하세요|해요")
+OFFER = re.compile(r"어떠|어때|보실|하실|볼까|할까|드실|드셔|보세요|하세요|(?:같이|함께|한번)[^.?!]*요")
+# 시작은 해도 규칙을 지키며 이어 가지 못하는 놀이 (속담은 코드가 한다)
+CANNOT_PLAY = re.compile(r"끝말|스무고개|수수께끼|퀴즈|초성|역할극|빙고")
 RESUGGEST = re.compile(r"어떠세요|어떨까요|어떠신가요|보실래요|하실래요|해 ?보시겠어요")
 _doing = {"idea": "", "until": 0.0, "play": False}      # 하기로 한 것. "그다음엔?"에 이어 말하려고 잠깐 기억한다
 DOING_SEC = 180
@@ -2639,10 +2650,10 @@ def pc_line(st, user_text, history, user_id, fallback):
     def unfit(said):
         """말은 되지만 지금 하기에는 어긋난 대답인지"""
         if choosing:                       # 권하는 문장이 걸러지고 이유만 남은 것도 버린다 (12/31 "몸을 녹이면서 이야기 나누기 좋아요.")
-            return suggested_before(said) or not offers(said) or bool(food and PLAIN_FOOD.search(said))
+            return suggested_before(said) or not offers(said) or bool(food and PLAIN_FOOD.search(said) or CANNOT_PLAY.search(said))
         if doing:
             # "제가 먼저 시작할게요."라고만 하고 시작하지 않는 것도 (12/31)
-            return bool(RESUGGEST.search(said) or accepted and _doing["play"] and re.search(r"(?:시작할게요|할게요|시작해 ?볼까요|해 ?볼까요|해요|좋아요)[.!?~]*$", said))
+            return bool(RESUGGEST.search(said) or backup and accepted and re.search(r"(?:볼까요|할까요|볼래요)", said) or accepted and _doing["play"] and re.search(r"(?:시작할게요|할게요|시작해 ?볼까요|해 ?볼까요|해요|좋아요)[.!?~]*$", said))
         return feeling and (_felt.has(said) or not all(POLITE_END.search(s) for s in re.findall(r"[^.!?]+", said) if len(re.findall(r"[가-힣]", s)) > 1))
 
     for temperature in (0.8, 0.9, 0.9) if feeling else (0.8, 0.9, 1.0) if choosing or doing else (PC_TEMPERATURE, 0.7):
@@ -2666,7 +2677,9 @@ def pc_line(st, user_text, history, user_id, fallback):
     if doing and not line:
         play = next((start for name, start in PLAY_START.items() if name in _doing["idea"]), "좋아요! 그럼 끝말잇기로 해요. 제가 먼저 할게요, 사과!")
         line = (play if _doing["play"] else "좋아요! 천천히 시작해 보세요.") if accepted else "서두르지 말고 하고 싶은 만큼만 하세요."
-    line = line or ("" if choosing and (not offers(spare) or food and PLAIN_FOOD.search(spare)) else spare)
+    line = line or ("" if choosing and unfit(spare) else spare)
+    if not line and recalled:                 # Gemma도 작은 모델도 없을 때
+        line = recalled
     if choosing:
         line = line or f"{'에이, 그럼 ' if refusing else ''}{next_food() if food else PLAYS[0] if PLAY.search(user_text) and not suggested_before(PLAYS[0]) else next_idea()} 어떠세요?"
         _suggested.remember(line)

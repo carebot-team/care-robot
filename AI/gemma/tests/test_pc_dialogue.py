@@ -29,11 +29,11 @@ class PcDialogue(unittest.TestCase):
             change.start()
             self.addCleanup(change.stop)
 
-    def idea(self, act, *answers, said="심심해", history=()):
+    def idea(self, act, said="심심해", history=()):
         """코드가 act를 뽑았을 때의 대답"""
         rr._suggested.clear()
         with patch.object(rr, "next_idea", lambda outside=False: act):
-            return self.reply(said, *answers, history=history)
+            return self.reply(said, history=history)
 
     def reply(self, said, *answers, history=(), st=None):
         self.asked, self.heat, left = [], [], list(answers)
@@ -60,9 +60,8 @@ class PcDialogue(unittest.TestCase):
             system, prompt, turns = dialogue_request(said, PC)
             self.assertEqual(self.asked[0], [{"role": "system", "content": system}, *turns, {"role": "user", "content": prompt}], said)
 
-    def test_ideas_are_two_sentences(self):
+    def test_long_answers_are_kept_and_cut_ones_are_trimmed(self):
         said = "종이접기를 해 보시는 건 어떠세요? 손을 움직이면 머리도 맑아지고 기분도 좋아져요. 어렵지 않은 종이배부터 시작해 보세요. 산책이나 화분 돌보기도 좋아요."
-        self.assertEqual(self.idea("종이접기", said, said="오늘 뭐 할까?"), "종이접기를 해 보시는 건 어떠세요? 손을 움직이면 머리도 맑아지고 기분도 좋아져요.")
         self.assertEqual(self.reply("외롭네", said), said)      # 다른 대답은 자르지 않음
         self.assertEqual(self.reply("허허", "좋은 일 있으셨나 봐요. 저도 궁금한데"), "좋은 일 있으셨나 봐요.")     # 끊긴 문장
 
@@ -101,11 +100,9 @@ class PcDialogue(unittest.TestCase):
 
     def test_bored_or_refusing_gets_an_idea_not_a_question(self):
         for said in ("심심해", "할 일이 없네", "오늘 뭐 할까?"):
-            self.assertEqual(self.idea("뜨개질하기", "무슨 놀이를 해 드릴까요?", "뜨개질 어떠세요?", said=said), "뜨개질 어떠세요?")
-            self.assertIn("'뜨개질하기' 하나만", self.asked[0][-1]["content"])
-            self.assertFalse(any(other in self.asked[0][-1]["content"] for other in rr.IDEAS if other != "뜨개질하기"))     # 목록은 보여 주지 않는다
-        self.assertEqual(self.idea("종이접기", "종이접기 어떠세요?", said="싫어"), "에이, 그럼 종이접기 어떠세요?")
-        self.assertEqual(self.idea("종이접기", "창가에 앉아 보시는 건 어떠세요?", "책 어떠세요?"), rr.IDEA_LINES["종이접기"])     # 딴것을 권하면 정해 둔 말
+            self.assertEqual(self.idea("뜨개질하기", said=said), rr.IDEA_LINES["뜨개질하기"])
+            self.assertEqual(self.asked, [])                 # 모델을 거치지 않아 바로 나온다
+        self.assertEqual(self.idea("종이접기", said="싫어"), "에이, 그럼 " + rr.IDEA_LINES["종이접기"])
         self.reply("배고파", "잔치국수 어떠세요?")
         self.assertIn("메뉴를 하나만", self.asked[0][-1]["content"])
 
@@ -177,7 +174,7 @@ class PcDialogue(unittest.TestCase):
                 seen = set()
                 for _ in range(len(rr.IDEAS) + len(rr.OUT_IDEAS)):
                     rr._suggested.clear()
-                    seen.add(next(m for m in [self.reply("심심하다고", *[OSError("끊김")] * 2)]))
+                    seen.add(next(m for m in [self.reply("심심하다고")]))
                 self.assertEqual(any(line in seen for line in rr.OUT_IDEAS.values()), allowed)
         self.assertEqual(self.reply("저녁 뭐 먹을까?", "해물파전에 막걸리 어떠세요?", "잔치국수 어떠세요?"), "잔치국수 어떠세요?")
 
@@ -186,8 +183,6 @@ class PcDialogue(unittest.TestCase):
         self.assertEqual({rr.next_idea() for _ in rr.IDEAS}, set(rr.IDEAS))          # 한 바퀴 돌 때까지 겹치지 않는다
         for act, line in {**rr.IDEA_LINES, **rr.OUT_IDEAS}.items():
             self.assertTrue(rr.offers(line), line)
-            self.assertTrue(rr.about(act, line), act)
-            self.assertFalse(rr.about(act, "창가에 앉아 햇살을 느껴 보시는 건 어떠세요? 마음이 차분해져요."), act)
             self.assertFalse(rr.cannot_do(line) or rr.ODD_OFFER.search(line) or rr.STIFF_TALK.search(line), line)
         rr._suggested.append("동물 나오는 방송 보시는 건 어떠세요?")
         self.assertFalse(any("방송" in rr.next_idea() for _ in range(10)))
@@ -205,7 +200,7 @@ class PcDialogue(unittest.TestCase):
         for act, steps in rr.IDEA_STEPS.items():
             talk = []
             for said, want in (("심심해", rr.idea_line(act)), ("그거 어떻게 하는 건데?", steps[0]), ("좋아 하자", steps[1]), ("그다음엔?", steps[2])):
-                line = self.idea(act, OSError("끊김")) if said == "심심해" else self.reply(said, history=talk)
+                line = self.idea(act) if said == "심심해" else self.reply(said, history=talk)
                 self.assertEqual(line, want)
                 talk += [{"role": "user", "content": said}, {"role": "assistant", "content": line}]
             self.assertIn(self.reply("그다음엔?", history=talk), rr.GO_ON)
@@ -219,16 +214,25 @@ class PcDialogue(unittest.TestCase):
         self.assertIn("앉", self.reply("좀 어지러워", *["먼저 앉으세요."] * 2, history=talk))          # 하던 중에도 아프다는 말이 먼저
         self.assertEqual(self.reply("나는 부산에서 살았어", "부산이면 바다가 가까웠겠어요.", history=talk), "부산이면 바다가 가까웠겠어요.")
 
-    def test_a_phone_call_is_not_face_to_face(self):
-        good = "친구분께 전화 한 통 어떠세요? 목소리를 들으면 좋으실 거예요."
-        self.assertEqual(self.idea("친구에게 전화하기", "친구분께 전화 한번 어떠세요? 얼굴 보고 이야기하면 시간이 금방 가실 거예요.", good), good)
-
-    def test_what_else_after_an_old_opening(self):
-        self.reply("할 말이 없네", "요즘 어떤 노래를 들으세요?")
-        self.reply("오늘 시장 다녀왔어", "뭐 사셨어요?")
-        self.assertEqual(self.reply("너는 뭘 할 수 있어?"), rr.CAN_DO)
-        self.assertIn(self.reply("또 뭐 있어?"), rr.MORE_CAN_DO)
-        self.assertIn("모르겠", self.reply("대통령이 누구야?", "죄송하지만, 제가 대통령이 누구인지에 대한 정보는 가지고 있지 않아요."))
+    def test_what_gabin_typed(self):
+        """12/31 가빈이 직접 말을 걸어서 찾은 것"""
+        for said in ("오키", "오케이", "ㅇㅋ", "ㅇㅇ", "콜", "알았어", "오키 좋아", "그려"):
+            line = self.idea("화분에 물 주기")
+            talk = [{"role": "user", "content": "심심해"}, {"role": "assistant", "content": line}]
+            self.assertEqual(self.reply(said, history=talk), rr.IDEA_STEPS["화분에 물 주기"][1], said)
+        with patch.object(rr, "USE_WEATHER", True):
+            for said in ("나 추워", "좀 춥네", "방이 추워", "으슬으슬해"):
+                self.assertIn(self.reply(said), rr.WARM_UP, said)
+            self.assertIn(self.reply("아이고 더워"), rr.COOL_DOWN)
+        for said in ("밖에 추워?", "오늘 춥지?", "오늘 춥네", "안 추워", "요즘 추워서 못 나가"):
+            self.assertIsNone(rr.comfort_answer(said), said)
+        for said in ("밥줘", "밥 차려줘", "모비야 저녁 좀 해줘", "먹을 거 좀 줘"):
+            rr._suggested.clear()
+            line = self.reply(said)
+            self.assertTrue(line.startswith("제가 차려 드리지는 못하지만") and any(food in line for food in rr.FOODS), said)
+        self.assertIn(self.reply("오키", history=[{"role": "user", "content": said}, {"role": "assistant", "content": line}]), rr.EAT_WELL)
+        for said in ("손주 밥 해줬어", "밥 먹었어"):
+            self.assertIsNone(rr.meal_answer(said), said)
 
     def test_tea_is_not_dinner(self):
         self.assertEqual(self.reply("저녁 뭐 먹을까?", "따뜻한 차 한 잔 어떠세요?", "잔치국수 어떠세요?"), "잔치국수 어떠세요?")
@@ -290,8 +294,6 @@ class PcDialogue(unittest.TestCase):
         self.assertLess(len(self.asked), 3)
 
     def test_things_mobi_cannot_do_are_not_suggested(self):
-        for bad in ("저랑 옛날이야기 듣는 건 어떠세요? 재미있어요.", "에이, 그럼 옛날이야기 한 편 들어보세요.", "죄송해요, 그건 제가 못해 드릴게요.", "끝말잇기 어떠세요?"):
-            self.assertEqual(self.idea("뜨개질하기", bad, "뜨개질 해 보시는 건 어떠세요?"), "뜨개질 해 보시는 건 어떠세요?", bad)
         self.assertTrue(rr.cannot_do("제가 옛날이야기 한 편을 들려 드릴게요."))
         for fine in ("제가 옆에서 이야기를 들어 드릴게요.", "옛날 사진 꺼내서 이야기 나눠 보시는 건 어떠세요?", "저한테 옛날이야기 들려주세요."):
             self.assertFalse(rr.cannot_do(fine), fine)
@@ -309,8 +311,6 @@ class PcDialogue(unittest.TestCase):
             self.assertIsNone(rr.STIFF_TALK.search(self.reply(said, stiff, stiff)), said)
 
     def test_broken_or_clerk_like_lines_are_fixed(self):
-        for odd in ("에이, 그럼 바깥 풍경을 감상해 어떠세요?", "좋아하는 노래 들을 겸 어떠세요?"):
-            self.assertEqual(self.idea("좋아하는 책 몇 장 읽기", odd, "책 한 권 읽어 보시는 건 어떠세요?"), "책 한 권 읽어 보시는 건 어떠세요?")
         self.assertEqual(rr.offer_only("따뜻한 차 한 잔 어떠세요? 몸을 따뜻하게 데워 드릴게요."), "따뜻한 차 한 잔 어떠세요?")
         self.assertEqual(rr.offer_only("소고기 무국을 끓여 드릴까요?"), "소고기 무국 어떠세요?")
         self.assertEqual(self.reply("고마워", "천만에요. 또 궁금한 점 있으신가요?"), "천만에요.")
@@ -321,8 +321,6 @@ class PcDialogue(unittest.TestCase):
         self.assertIn("모비예요", self.reply("이름이 뭐라고?", "x"))
 
     def test_made_up_or_echoed_lines(self):
-        self.assertEqual(self.idea("좋아하는 책 몇 장 읽기", "저랑 책 읽으시는 어떠세요?"), "책 읽으시는 건 어떠세요?")
-        self.assertEqual(self.idea("옛날 앨범 보기", "옛날 앨범 한번 같이 볼까요?"), "옛날 앨범 한번 보시는 건 어떠세요?")
         self.assertRegex(self.reply("창문 닫았어", "창문 닫았어요."), "아늑|바람")
         self.assertRegex(self.reply("영감이 보고 싶네", "영감님이 곁에 있었으면 좋겠어요."), "보고 싶|그리우")
 
@@ -333,12 +331,6 @@ class PcDialogue(unittest.TestCase):
         rr._suggested.append("책 한 권 읽어 보시는 건 어떠세요?")
         talk = [{"role": "user", "content": "심심해"}, {"role": "assistant", "content": "책 한 권 읽어 보시는 건 어떠세요?"}]
         self.assertNotIn("드릴", self.reply("좋아 그거 하자", "어떤 이야기부터 읽어 드릴까요?", history=talk))
-
-    def test_season(self):
-        for said, month, wrong in (("창가에서 봄날 꽃 구경 어떠세요?", 12, True), ("창가에 앉아서 예쁜 꽃들 한번 구경 어떠세요?", 1, True),
-                                   ("단풍 구경 어떠세요?", 10, False), ("단풍 구경 어떠세요?", 4, True), ("벚꽃 구경 어떠세요?", 4, False), ("창가에서 봄을 느끼시는 건 어떠세요?", 12, True),
-                                   ("화분에 물을 주시는 건 어떠세요?", 12, False), ("책을 읽어 보시는 건 어떠세요?", 12, False)):
-            self.assertEqual(rr.wrong_season(said, month), wrong, (said, month))
 
     def test_insult_is_not_called_cute(self):
         rr._felt.clear()

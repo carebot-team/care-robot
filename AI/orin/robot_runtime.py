@@ -1377,6 +1377,36 @@ def asks_weather_only(text):
             and bool(re.search(r"\?|어때|어떠|몇 ?도|가져|와\W*$|오나|올까|알려", text)))
 
 
+# 본인이 춥거나 덥다는 말. 날씨를 묻는 것이 아니다 (12/31 "나 추워" → "지금 서울 강서구는 이슬비가 내리고 1도예요")
+FEEL_COLD = re.compile(r"(?!.*(?:\?|밖|바깥|날씨|오늘|내일|모레|어제|요즘|겨울|여름|나가|안 ?(?:추|춥|더|덥)))(?=.*(?:추워|춥|추운|으슬|오슬))")
+FEEL_HOT = re.compile(r"(?!.*(?:\?|밖|바깥|날씨|오늘|내일|모레|어제|요즘|겨울|여름|나가|안 ?(?:추|춥|더|덥)))(?=.*(?:더워|덥|더운))")
+WARM_UP = ["겉옷 하나 걸치시고 이불로 무릎을 덮어 보세요. 보일러도 켜져 있는지 봐 주세요.", "따뜻하게 이불 덮고 계세요. 계속 으슬으슬하시면 가족분이나 병원에 꼭 말씀하세요."]
+COOL_DOWN = ["겉옷을 하나 벗고 시원한 물 한 잔 드세요. 어지러우시면 바로 말씀해 주세요.", "바람이 드는 데서 좀 쉬세요. 물도 자주 드시고요."]
+
+
+def comfort_answer(text):
+    """본인이 춥거나 덥다고 하시면 바로 할 수 있는 것. 아니면 None"""
+    text = text or ""
+    if len(re.sub(r"[\s?!.~]", "", text)) > 12:
+        return None
+    return in_turn(WARM_UP) if FEEL_COLD.match(text) else in_turn(COOL_DOWN) if FEEL_HOT.match(text) else None
+
+
+# "밥 줘" → "밥을 드시겠어요?" (12/31). 차려 드리지는 못하니 메뉴를 권한다
+ASK_MEAL = re.compile(r"\W*(?:모비야?\W*)?(?:나 ?)?(?:밥|아침|점심|저녁|먹을 ?거|먹을 ?것|간식)(?:을|를|도)? ?(?:좀 ?)?(?:차려 ?|해 ?|만들어 ?|갖다 ?|가져다 ?|챙겨 ?)?(?:줘|주라|줄래|다오|달라고|주세요)요?\W*")
+
+
+def meal_answer(text):
+    global _talking_food
+    if not ASK_MEAL.fullmatch(text or ""):
+        return None
+    line = f"제가 차려 드리지는 못하지만, {next_food()} 어떠세요?"
+    _talking_food = True
+    _suggested.load()
+    _suggested.remember(line)
+    return line
+
+
 def _weather_answer(text):
     """날씨'만' 묻는 짧은 질문이면 숫자가 들어간 정확한 문장으로 바로 대답. 아니면 None (→ sLM)"""
     if not text or not USE_WEATHER or not any(w in text for w in WEATHER_ONLY):
@@ -1952,8 +1982,8 @@ def vague_answer(user_text):
 BORED = re.compile(r"[심힘]심(?:해|하|한|허)|지루|무료해|(?:뭐|뭘|무얼|무엇을) ?(?:할까|하지(?! ?마)|하면 좋|하고 놀)|할 ?(?:일|게|거)(?:이|가|도)? ?없|놀아 ?줘|놀자")
 BORED_HINT = ("[참고] 심심하시거나 할 일을 찾으시는 거야. 무엇이든 자유롭게 '~ 해 보실래요?'처럼 권해. "
               "단, 너는 팔다리가 없어서 말로만 함께할 수 있어.")
-# 무엇을 할지는 코드가 뽑고, 권하는 말은 Gemma가 한다. 스스로 고르게 하면 온도와 상관없이 절반이 "창가에 앉아"였고(24개 중 12~15개),
-# 하나를 정해 주면 41개가 모두 자연스러웠다 (12/31). 목록을 모델에게 보여 주지는 않는다. 오른쪽은 끊겼거나 Gemma의 말이 걸러졌을 때 쓰는 말
+# 할 거리와 권하는 말. Gemma가 스스로 고르게 하면 온도와 상관없이 절반이 "창가에 앉아"였고(24개 중 12~15개), 하나를 정해 주고 권하는 말만
+# 시켜도 "어르신께 소중한 기억을 되살릴 수 있답니다"처럼 딱딱할 때가 있어서 (12/31) 코드가 뽑아 정해 둔 말로 권한다
 IDEA_LINES = {
     "종이접기": "종이접기 한번 해 보시는 건 어떠세요? 손을 움직이면 기분 전환도 되고요.",
     "뜨개질하기": "뜨개질 한번 어떠세요? 손을 바쁘게 하면서 마음도 편해지실 거예요.",
@@ -2240,16 +2270,6 @@ def next_idea(outside=False):
         left = [idea for idea in _ideas_left if idea in fresh]
     _ideas_left.remove(left[-1])
     return left[-1]
-
-
-ACT_COMMON = re.compile(r"앉아|천천히|좋아하|젊었|하나씩|저한테|들려|한$|몇|장$|칸$|줄$|주에|이번|있었|보기|쓰기|하기|듣기|적기|적어|그려|그리|읽기|마시기|따뜻|짧은|같은|것$|다시|때$|일$|할$|살던|나오는|가까운|좋은")
-
-
-def about(act, said):
-    """뽑아 준 것을 권하는 말인지. "책", "차"처럼 한 글자인 것도 본다"""
-    first = re.split(r"(?<=[?.!])\s", said)[0]
-    words = [word for word in act.split() if not ACT_COMMON.match(word)]
-    return any(word[:2] in first if len(word) > 1 else re.search(rf"(?<![가-힣]){word}(?![가-힣]{{2}})", first) for word in words)
 
 
 def idea_line(act):
@@ -2562,8 +2582,6 @@ MISSING_SAY = re.compile("(?:" + PEOPLE + r")[^.?!]{0,6}(?:보고 ?싶|그립|�
 # 모비가 노래를 틀어 주는 것처럼 "트로트 곡을 말씀해 주세요"라고 했다 (12/31)
 BY_YOURSELF = " 상대가 집에서 직접 하는 일입니다. 모비는 말만 할 수 있어서 노래나 방송을 틀거나 전화를 걸어 주지 못합니다."
 PLAYS_FOR_YOU = re.compile(r"(?:곡|노래|가수|트로트|방송|채널|음악|제목|이름)[^.?!]*말씀|틀어 ?(?:드|줄)|재생해 ?(?:드|줄)")
-SUGGEST_ONE = ("친근한 한국어 존댓말로 대화하세요. 상대는 집에 계신 어르신입니다. 심심해하시는 어르신께 '{act}' 하나만 '어떠세요?'처럼 가볍게 권하고, 왜 좋은지 짧은 한 문장만 덧붙이세요. "
-               "광고처럼 꾸미지 말고 옆에서 말하듯 쉽게 말하세요. 다른 것은 권하지 마세요. 모비는 말로만 함께할 수 있으니 같이 하자거나 무엇을 해 주겠다고 하지 마세요.")
 CHOOSE = ("친근한 한국어 존댓말로 대화하세요. 상대는 집에 계신 어르신입니다. 되묻지 말고 {what} 하나만 골라 '어떠세요?'처럼 구체적으로 권하고, "
           "왜 좋은지 짧은 한 문장만 덧붙이세요. 광고처럼 꾸미지 말고 옆에서 말하듯 쉽게 말하세요. 다른 대안은 말하지 마세요. 모비는 말로만 함께할 수 있으니 무엇을 해 주겠다고 하지 마세요.")
 PLAY = re.compile(r"놀아|놀자|놀래|같이 ?(?:하자|놀)|게임|놀이")
@@ -2581,13 +2599,12 @@ DOING_SEC = 180
 NEXT_STEP = re.compile(r"그 ?다음|다음(?:엔|은|에는)|이제 ?(?:뭐|어떻게)|어떻게 ?(?:해|하)|(?:다|벌써) ?했|했어\W*$|또 ?뭐")
 RETRY_LIMIT_SEC = 3.5        # 다시 만드느라 이보다 오래 걸렸으면 가진 말로 대답 (12/31 "나랑 놀아줘"에 8.8초)
 POLITE_END = re.compile(r"(?:요|죠|니다|니까)\W*$")
-OUTSIDE = re.compile(r"환기|창문(?:을)? ?(?:좀 ?|활짝 ?|잠깐 ?)?(?:열|여)|산책|공원|나들이|피크닉|소풍|등산|카페|시장에|바깥|밖에|나가")
 DRINK = re.compile(r"막걸리|소주|맥주|와인|술(?:을|도|이|과|한| )|한잔 ?걸치")
 LEAKED = re.compile(r"존댓말|빠짐없이|사용자|지시문|\[참고\]")      # 지시문을 읽어 버린 말 (12/31 "그냥 그래")
 DISLIKED = " 방금 권한 것이 싫다는 뜻이니 '에이, 그럼'처럼 가볍게 받아주고 전혀 다른 것을 권하세요."
 _DO = r"(?:하자|할래|할게|그럴게|해 ?보자|해 ?볼까|해 ?볼래|해 ?볼게|먹자|먹을래|먹을게|먹어야겠다)"
-ACCEPT = re.compile(r"\W*(?:(?:응|네|예|그래|어|오|와|아|모비야|그럼|진짜|아주|나|나도|좋아|그것도)\W*)*"
-                    r"(?:응|네|예|그래|좋아|좋지|좋네|좋다|좋겠다|재밌겠다|재미있겠다|맛있겠다|좋은 생각이(?:야|네)|그러자|그럴까|그러지 ?뭐|(?:[가-힣]{2,8} ?)?(?:한번 ?)?" + _DO + r")요?\W*")
+ACCEPT = re.compile(r"\W*(?:(?:응|네|예|그래|어|오키|오|와|아|모비야|그럼|진짜|아주|나|나도|좋아|그것도)\W*)*"
+                    r"(?:응|네|예|그래|오키|오케이?|ㅇㅋ|ㅇㅇ|콜|알았어|알겠어|그려|그랴|오냐|해 ?봐야겠다|해 ?봐야지|해 ?보지 ?뭐|좋아|좋지|좋네|좋다|좋겠다|재밌겠다|재미있겠다|맛있겠다|좋은 생각이(?:야|네)|그러자|그럴까|그러지 ?뭐|(?:[가-힣]{2,8} ?)?(?:한번 ?)?" + _DO + r")요?\W*")
 # 물음표도 "너"도 없는 "저녁은 먹었어"는 본인이 드셨다는 말이다
 ASK_ATE = re.compile(r"(?=.*(?:\?|니\W*$|냐\W*$|너|넌|모비[는도]))\W*(?:모비야?\W*)?(?:너는?|넌|너도|모비는|모비도)? ?(?:밥|아침|점심|저녁)(?:은|을|도)? ?(?:먹었어|먹었니|먹었냐|드셨어)요?\W*")
 ATE = "[참고] 모비가 밥을 먹었는지 묻는 말입니다. 모비는 로봇이라 밥을 먹지 않는다고 먼저 대답하세요."
@@ -2605,16 +2622,6 @@ def accepts_idea(text, history):
     return bool(_suggested and _suggested[-1] in lately and ACCEPT.fullmatch(text)
                 and not is_refusal(text) and not WANT_OTHER.search(text)
                 and not re.search(r"나중|이따|다음에|내일|그만", text))
-
-
-def wrong_season(said, month=None):
-    """지금 볼 수 없는 계절 이야기인지 (12/31 "창가에서 봄날 꽃 구경 어떠세요?")"""
-    month = month or time.localtime().tm_mon
-    now = "겨울" if month in (12, 1, 2) else "봄" if month < 6 else "여름" if month < 9 else "가을"
-    others = {"봄": r"봄(?:을|이|의) |봄 ?(?:날|꽃|기운|바람|햇)|벚꽃", "여름": r"여름|물놀이", "가을": r"가을|단풍|낙엽", "겨울": r"겨울|눈사람|눈 (?:구경|오는)"}
-    if any(re.search(words, said) for season, words in others.items() if season != now):
-        return True
-    return now == "겨울" and bool(re.search(r"꽃[^.?!]{0,6} ?구경|(?:창|밖)[^.?!]{0,14}꽃", said))
 
 
 def bad_outside():
@@ -2786,7 +2793,10 @@ def pc_line(st, user_text, history, user_id, fallback):
         return steps[2] if _offered["step"] == 1 else in_turn(GO_ON)
     ate, story = bool(ASK_ATE.fullmatch(user_text)), LISTEN_NOTE and not (choosing or accepted or doing or looking or danger) and is_story(user_text)
     other = refusing or bool(WANT_OTHER.search(user_text))
-    act = next_idea(outside=not bad_outside()) if choosing and not food and not looking else None
+    if choosing and not food and not looking:   # 권하는 말도 정해 둔 것이 Gemma가 지은 것보다 자연스러웠다 (12/31 가빈)
+        _suggested.load()
+        act = next_idea(outside=not bad_outside())
+        return suggest(idea_line(act), refusing or other, act)
     if food and choosing and not looking:
         # "심심해", "싫어", "배고파"도 PC 버전의 "오늘 뭐 할까?"처럼 되묻지 않고 권한다 (12/31 "싫어" → "다른 것을 해드릴까요?")
         ask = CHOOSE.format(what="요리 이름이 분명한 메뉴를") + " 술은 권하지 마세요." + (DISLIKED if other else "")
@@ -2840,10 +2850,6 @@ def pc_line(st, user_text, history, user_id, fallback):
         _suggested.load()
         _suggested.remember(line)
         return line
-    if act and backup:
-        return suggest(idea_line(act), refusing or other, act)
-    if act:
-        turns, prompt = [], f"{SUGGEST_ONE.format(act=act)}\n질문: 심심해"        # 앞 대화나 권한 것을 보여 주면 그쪽으로 끌려간다
     if backup and doing and not _doing["play"]:                                   # "좋아"에 다른 것을 하자고 함
         return in_turn(START_WELL if accepted else GO_ON)
 
@@ -2859,9 +2865,6 @@ def pc_line(st, user_text, history, user_id, fallback):
             text = re.sub(r"(?<![가-힣])저희 ", "", text)
             text = re.sub(r"차를 (한 ?잔) 어떠세요", r"차 \1 어떠세요", text)
             text = re.sub(r"시는 어떠세요", "시는 건 어떠세요", text)
-            if act:                                                              # 모비는 책이나 사진을 함께 보지 못한다
-                text = re.sub(r"(?:같이|함께) (들을|볼|읽을)까요\?", lambda m: {"들을": "들어 ", "볼": "", "읽을": "읽어 "}[m[1]] + "보시는 건 어떠세요?", text)
-                text = re.sub(r"(?<![가-힣])(?:저랑|저와|모비랑|모비와) (?:같이 |함께 )?|(?<![가-힣])(?:같이|함께) (?=[^.?!]*어떠세요)", "", text)
         text = text.replace("움직여면", "움직이면").replace("설쳤군요", "설치셨군요").replace("보실게요", "보세요")                                   # 어르신이 하실 일을 모비가 할 일처럼 말함
         text = re.sub(r"(?<![가-힣])(팔았|했)어요\?", lambda m: {"팔았": "파셨", "했": "하셨"}[m[1]] + "어요?", text)
         text = re.sub(r"^(천만에요[.!]) *(?:또|더) [^.?!]*\?", r"\1", text)         # 상담원 같은 말
@@ -2888,7 +2891,7 @@ def pc_line(st, user_text, history, user_id, fallback):
         if food:                              # 저녁을 물으셨는데 "그럼 점심은 생선구이 어떠세요?" (12/31)
             asked = user_text + " ".join(m["content"] for m in history[-6:] if m["role"] == "user")
             said = re.sub(r"(아침|점심|저녁)(?:은|엔|에는|에|으로|으로는|메뉴로|밥으로)? ", lambda m: m[0] if m[1] in asked else "", said)
-        if choosing and (act not in OUT_IDEAS and OUTSIDE.search(said) and act or DRINK.search(said) and not DRINK.search(user_text)):
+        if choosing and DRINK.search(said) and not DRINK.search(user_text):
             return ""
         if not looking:
             said = drop_unseen(said)
@@ -2920,8 +2923,6 @@ def pc_line(st, user_text, history, user_id, fallback):
 
     def unfit(said):
         """말은 되지만 지금 하기에는 어긋난 대답인지"""
-        if act:                            # 정해 준 것을 권하는 말이어야 한다
-            return not offers(said) or not about(act, said) or wrong_season(said) or bool(ODD_OFFER.search(said) or re.search(r"저희|같이|함께|얼굴 ?(?:을 )?(?:보고|보며|보면)", said))      # 전화하시라면서 "얼굴 보고 안부를 전하면"
         if choosing:                       # 권하는 문장이 걸러지고 이유만 남은 것도 버린다 (12/31 "몸을 녹이면서 이야기 나누기 좋아요.")
             return suggested_before(said) or not offers(said) or bool(ODD_OFFER.search(said) or food and (PLAIN_FOOD.search(said) or re.search(r"(?<![가-힣])차(?:를)? ?(?:한|어떠)|커피|녹차|보리차", said)))
         if re.search(r"(?:읽어|들려|틀어) ?(?:드릴|줄)(?:까요|게요)", said):        # "좋아"에 "어떤 이야기부터 읽어 드릴까요?" (12/31)
@@ -2939,7 +2940,7 @@ def pc_line(st, user_text, history, user_id, fallback):
             return True
         return feeling and (_felt.has(said) or not all(POLITE_END.search(s) for s in re.findall(r"[^.!?]+", said) if len(re.findall(r"[가-힣]", s)) > 1))
 
-    for temperature in (0.3, 0.7) if act else (0.8, 0.9, 0.9) if feeling else (0.8, 0.8, 0.8) if food else (0.3, 0.5, 0.7) if doing and not _doing["play"] else (0.8, 0.9, 1.0) if choosing or doing else (PC_TEMPERATURE, 0.7):
+    for temperature in (0.8, 0.9, 0.9) if feeling else (0.8, 0.8, 0.8) if food else (0.3, 0.5, 0.7) if doing and not _doing["play"] else (0.8, 0.9, 1.0) if choosing or doing else (PC_TEMPERATURE, 0.7):
         try:
             raw = slm_chat_fit(messages, temperature).strip()
         except Exception as error:                             # 서버 오류여도 대화는 계속
@@ -2968,8 +2969,6 @@ def pc_line(st, user_text, history, user_id, fallback):
     line = line or ("" if choosing and unfit(spare) else spare)
     if not line and recalled:                 # Gemma도 작은 모델도 없을 때
         line = recalled
-    if act:
-        return suggest(line or idea_line(act), refusing or other, act)
     if choosing:
         line = line or f"{'에이, 그럼 ' if refusing else ''}{next_food()} 어떠세요?"
         _suggested.remember(line)
@@ -2998,7 +2997,7 @@ def slm_line(kind, st, user_text, history, fallback):
                   or (memory_store.answer(user_text, user_id=user_id)
                       if USE_MEMORY and user_id else None)   # "아들 이름 뭐였지?" 등
                   or medicine_answer(user_text, user_id=user_id)
-                  or time_answer(user_text) or weather_answer(user_text)    # 응급·기억·약·시각·날씨는 코드가 바로 대답
+                  or time_answer(user_text) or comfort_answer(user_text) or meal_answer(user_text) or weather_answer(user_text)    # 응급·기억·약·시각·날씨는 코드가 바로 대답
                   or proverb_answer(user_text)
                   or again_answer(user_text, history)
                   or wrong_answer(user_text, history)

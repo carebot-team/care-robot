@@ -8,6 +8,7 @@ import inspect
 import json
 import os
 import re
+import subprocess
 import threading
 import time
 import unicodedata
@@ -219,8 +220,44 @@ STT_MAX_NEW_TOKENS = 128    # 12초 안에 할 수 있는 말보다 넉넉한 �
 STT_MAX_HINT_CHARS = 512
 
 
+BACKUP_EAR = (Path.home() / "voicevenv/bin/python", Path(__file__).resolve().with_name("backup_ear.py"))
+
+
+class BackupEar:
+    """Orin에서 따로 도는 받아쓰기(backup_ear.py). 설치하지 않았거나 켜지 못하면 OSError"""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.process = subprocess.Popen([str(part) for part in BACKUP_EAR], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                        stderr=subprocess.DEVNULL, text=True)
+        if self.ask(None, 60).get("ready") is not True:
+            raise OSError("backup_ear.py가 준비되지 않음")
+
+    def ask(self, order, timeout):
+        """한 줄 보내고 한 줄 받기. 멈추면 끄고 OSError"""
+        with self.lock:
+            stuck = threading.Timer(timeout, self.process.kill)
+            stuck.start()
+            try:
+                if order is not None:
+                    self.process.stdin.write(json.dumps(order) + "\n")
+                    self.process.stdin.flush()
+                line = self.process.stdout.readline()
+            finally:
+                stuck.cancel()
+        if not line:
+            raise OSError("backup_ear.py가 꺼짐")
+        return json.loads(line)
+
+    def transcribe(self, audio):
+        import numpy as np
+        sound = np.asarray(audio, dtype="<f4").tobytes()
+        return self.ask({"audio": base64.b64encode(sound).decode("ascii")}, 10)["text"]
+
+
 class WhisperEngine:
     model = None        # 이 기기에서 돌리는 모델. 외부 STT만 쓰면 없음
+    ear = None          # 끊겼을 때 쓸 가벼운 받아쓰기
 
     def __init__(self, model, *, remote_url=None, log_transcript=True, cpu_threads=0, device="cpu"):
         self.remote_url = (os.environ.get("STT_URL", "") if remote_url is None else remote_url).strip()
@@ -237,6 +274,12 @@ class WhisperEngine:
 
     def load_backup(self, model):
         """PC와 끊겼을 때 Orin CPU로 받아쓸 모델. 안 되면 예전처럼 끊긴 동안 듣지 못한다"""
+        try:
+            self.ear = BackupEar()
+            print("[받아쓰기] 끊길 때 쓸 모델 준비됨 (SenseVoice)", flush=True)
+            return
+        except (OSError, ValueError) as error:
+            print(f"[받아쓰기] SenseVoice를 쓰지 못함 · {error} → 느린 Whisper로 대신함", flush=True)
         try:
             self.load(model, "cpu", 4)
             print("[Whisper] 끊길 때 쓸 모델 준비됨", flush=True)
@@ -267,17 +310,27 @@ class WhisperEngine:
 
     def transcribe(self, audio, hint=None):
         started = time.monotonic()
-        remote = bool(self.remote_url) and (self.model is None or self.remote_alive())
+        remote = bool(self.remote_url) and (self.model is None and self.ear is None or self.remote_alive())
         text = self.transcribe_remotely(audio, hint) if remote else None
         if text is None:                       # 외부가 없거나 끊김
             remote = False
-            text = self.transcribe_locally(audio, hint) if self.model is not None else ""
+            text = self.transcribe_with_ear(audio) if self.ear else None
+            if text is None:
+                text = self.transcribe_locally(audio, hint) if self.model is not None else ""
         if self.log_transcript:
             stage = "문맥 재인식" if hint else "기본 인식"
-            backend = "외부 STT" if remote else "Whisper"
+            backend = "외부 STT" if remote else "SenseVoice" if self.ear else "Whisper"
             shown = "" if self.log_transcript == "time" else f" {text}"   # "time": 시간만 남기고 내용은 숨김
             print(f"  [{backend} {stage} {time.monotonic() - started:.2f}s]{shown}", flush=True)
         return text
+
+    def transcribe_with_ear(self, audio):
+        try:
+            return self.ear.transcribe(audio)
+        except (OSError, ValueError) as error:
+            print(f"[받아쓰기] {error}", flush=True)
+            self.ear = None
+            return None
 
     def transcribe_locally(self, audio, hint):
         segments, _ = self.model.transcribe(

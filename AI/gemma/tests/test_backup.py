@@ -14,6 +14,7 @@ from unittest.mock import patch
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "orin"))
+import backup_ear  # noqa: E402
 import backup_voice  # noqa: E402
 import robot_runtime as rr  # noqa: E402
 import voice_vision_chat_whisper as whisper  # noqa: E402
@@ -122,9 +123,30 @@ class Backup(unittest.TestCase):
             self.assertEqual(engine.transcribe(sound), "오린이 들음")
         self.assertEqual(self.ear("http://127.0.0.1:9", local=None).transcribe(sound), "")   # 준비한 모델이 없으면 예전처럼
 
+    def test_light_ear_is_used_first(self):
+        script = Path(tempfile.mkdtemp(), "ear.py")
+        script.write_text("""import json, sys
+print(json.dumps({"ready": True}), flush=True)
+for line in sys.stdin:
+    print(json.dumps({"text": "가볍게 들음"}), flush=True)
+    break
+""")
+        engine = self.ear("http://127.0.0.1:9", local=None)
+        with patch.object(whisper, "BACKUP_EAR", (sys.executable, script)):
+            engine.load_backup("small")
+        process = engine.ear.process
+        self.addCleanup(lambda: (process.stdout.close(), process.wait(5)))
+        self.assertEqual(engine.transcribe(np.zeros(1600, "f4")), "가볍게 들음")
+        process.wait(5)
+        self.assertEqual(engine.transcribe(np.zeros(1600, "f4")), "")          # 꺼져도 대화는 계속
+        self.assertIsNone(engine.ear)
+        engine.remote_url = serve(self, "PC가 들음")[0]
+        self.assertEqual(engine.transcribe(np.zeros(1600, "f4")), "PC가 들음")
+        self.assertEqual([backup_ear.clean(text) for text in ("그.", ".", "응.", " 모비야. ")], ["", "", "응.", "모비야."])
+
     def test_backup_model_that_cannot_load_does_not_stop_hearing(self):
         engine = self.ear(serve(self, "PC가 들음")[0], local=None)
-        with patch.object(engine, "load", side_effect=SystemExit("faster-whisper 없음")):
+        with patch.object(whisper, "BACKUP_EAR", ("/없음",)), patch.object(engine, "load", side_effect=SystemExit("faster-whisper 없음")):
             engine.load_backup("small")
         self.assertEqual(engine.transcribe(np.zeros(1600, "f4")), "PC가 들음")
 

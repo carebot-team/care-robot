@@ -1679,7 +1679,7 @@ ASK_ABILITY = re.compile(r"(?:너|넌|네가|니가|모비)[^.?!]{0,6}(?:뭘|뭐
                          r"^\W*(?:뭘|뭐|무엇을|무얼) ?할 ?(?:수 ?있|줄 ?알)")
 # Gemma가 만든 질문 예시는 "냉장고에 남은 양파와 당근으로…"처럼 말로 들으면 어색해서 쓰지 않는다 (12/31). 실제로 되는 것만 적는다
 CAN_DO = "저는 말동무예요. 날씨나 시간도 알려 드리고, 심심하실 때 할 만한 것도 같이 찾아봐요."
-MORE_CAN_DO = ["뭐 드실지 고민되실 때 저한테 물어보세요. 메뉴를 골라 드릴게요.", "끝말잇기나 스무고개도 같이 할 수 있어요.",
+MORE_CAN_DO = ["뭐 드실지 고민되실 때 저한테 물어보세요. 메뉴를 골라 드릴게요.", "속담 이어 말하기도 같이 할 수 있어요. 심심하실 때 놀자고 하세요.",
                "모르는 말이 있으면 쉽게 풀어서 알려 드려요.", "넘어지시면 괜찮으신지 여쭤보고 살펴봐요.", "하신 이야기를 기억했다가 다시 물으시면 알려 드려요."]
 ABILITY_REPLY = "저는 말동무를 해 드리고, 날씨와 시간도 알려 드려요. 넘어지시면 괜찮으신지 여쭤보기도 해요."
 
@@ -2361,9 +2361,9 @@ CHOOSE = ("친근한 한국어 존댓말로 대화하세요. 상대는 집에 �
           "왜 좋은지 짧은 한 문장만 덧붙이세요. 광고처럼 꾸미지 말고 옆에서 말하듯 쉽게 말하세요. 다른 대안은 말하지 마세요. 모비는 말로만 함께할 수 있으니 무엇을 해 주겠다고 하지 마세요.")
 PLAY = re.compile(r"놀아|놀자|놀래|같이 ?(?:하자|놀)|게임|놀이")
 PLAY_HOW = " 도구 없이 모비와 말로만 주고받을 수 있는 놀이여야 합니다. 모비는 옛날이야기를 들려주거나 노래를 부르지 못합니다."
-PLAYS = ["끝말잇기", "스무고개", "속담 이어 말하기"]       # Gemma의 대답이 다 걸러졌을 때만
+PLAYS = ["속담 이어 말하기"]       # 스무고개와 끝말잇기는 모델이 떠올린 것과 규칙을 지키지 못한다. 속담은 코드가 문제를 내고 맞힌다
 PLAY_START = {"끝말잇기": "좋아요! 제가 먼저 할게요, 사과!", "스무고개": "좋아요! 제가 동물을 하나 떠올렸어요. 뭐든 물어보세요!",
-              "속담": "좋아요! '가는 말이 고와야', 그다음은 뭘까요?"}
+              "속담": ""}      # proverb_start가 문제를 낸다
 PLAY_HOW_TO = {"끝말잇기": "제가 낱말을 말하면, 그 끝 글자로 시작하는 낱말을 말씀하시면 돼요.",
                "스무고개": "제가 떠올린 것을 맞히시면 돼요. '먹을 수 있어?'처럼 물어보시면 제가 대답할게요.",
                "속담": "제가 속담 앞부분을 말하면, 뒷부분을 이어 말씀하시면 돼요."}
@@ -2404,7 +2404,7 @@ def accepts_idea(text, history):
 
 def bad_outside():
     """지금 나가시라고 권하면 안 되는 날씨인지. 모르면 False"""
-    now = weather.get_weather() if USE_WEATHER else None
+    now = weather.known_weather() if USE_WEATHER else None      # 기다리면 "심심해"에 7초 걸린다 (12/31)
     return bool(now and (now["rain"] > 0 or now["pop"] >= 50 or now["feels"] < 0 or now["feels"] >= 31))
 
 
@@ -2449,6 +2449,46 @@ PLAIN_FOOD = re.compile(r"^(?:(?:에이|아이고|아|음)[, ]+)?(?:그럼 ?)?(?
                         r"(?:밥|식사|국|국물|국물 요리|음식|요리|반찬|고기|소고기|돼지고기|닭고기|생선|채소|과일|간식|한 ?끼|메뉴)(?:이|가|은|는|을|를)? ?(?:한 ?(?:그릇|끼|입))? ?(?:어떠|어때|드셔|드시|드세)")
 
 
+# ----- 속담 이어 말하기: 모델 없이 되므로 PC와 끊겨도 같다 -----
+PROVERBS = [("가는 말이 고와야", "오는 말이 곱다"), ("낮말은 새가 듣고", "밤말은 쥐가 듣는다"), ("콩 심은 데 콩 나고", "팥 심은 데 팥 난다"),
+            ("원숭이도", "나무에서 떨어진다"), ("티끌 모아", "태산"), ("세 살 버릇", "여든까지 간다"), ("소 잃고", "외양간 고친다"),
+            ("돌다리도", "두들겨 보고 건너라"), ("하늘의", "별 따기"), ("등잔 밑이", "어둡다"), ("고생 끝에", "낙이 온다"), ("백지장도", "맞들면 낫다")]
+PROVERB_ROUND = 5
+PROVERB_SEC = 120            # 이만큼 대답이 없으면 끝난 것으로 봄
+_proverb = {"left": [], "now": None, "until": 0.0}
+
+
+def proverb_next(lead):
+    _proverb["now"] = _proverb["left"].pop() if _proverb["left"] else None
+    if not _proverb["now"]:
+        return f"{lead} 속담을 정말 많이 아시네요, 재미있었어요!"
+    _proverb["until"] = time.time() + PROVERB_SEC
+    return f"{lead} '{_proverb['now'][0]}', 그다음은 뭘까요?"
+
+
+def proverb_start():
+    _proverb["left"] = random.sample(PROVERBS, PROVERB_ROUND)
+    return proverb_next("좋아요!")
+
+
+def proverb_answer(text):
+    """속담 문제에 대한 대답이면 맞았는지 말하고 다음 문제. 놀이 중이 아니거나 다른 이야기면 None"""
+    now, _proverb["now"] = _proverb["now"], None
+    text = text or ""
+    if not now or time.time() > _proverb["until"] or DANGER_TALK.search(text) and "떨어" not in text or is_refusal(text) or BOTHERED.fullmatch(text) or re.search("그만|재미없|힘들", text):
+        return None
+    if SAY_AGAIN.fullmatch(text):
+        _proverb["now"], _proverb["until"] = now, time.time() + PROVERB_SEC
+        return f"'{now[0]}', 그다음은 뭘까요?"
+    said, right = (re.sub(r"[^가-힣]", "", part) for part in (text, now[1]))
+    close = max(SequenceMatcher(None, said, right).ratio(), SequenceMatcher(None, said, re.sub(r"[^가-힣]", "", "".join(now))).ratio())
+    if right in said or close >= 0.6:
+        return proverb_next(f"맞아요, '{now[0]} {now[1]}'! 그럼")
+    if close < 0.35 and not re.search("모르|몰라|글쎄|뭐더라|뭐지|뭐였", text) and (past_words(text) or QUESTION.search(text) or len(said) > 12):
+        return None                           # 다른 이야기를 꺼내셨다
+    return proverb_next(f"정답은 '{now[1]}'였어요. 그럼")
+
+
 def offers(said):
     """첫 문장이 무엇을 권하는 말인지. 권하는 문장이 걸러지고 이유만 남으면 아니다"""
     return bool(OFFER.search(re.split(r"(?<=[?.!])\s", said)[0]))
@@ -2466,6 +2506,15 @@ def pc_line(st, user_text, history, user_id, fallback):
     # 작은 모델은 놀이 이름을 첫 낱말로 말해서(12/31 "첫 번째 단어는 '끝말잇기'입니다") 설명과 시작은 정해 둔 말로 한다
     names = [name for name in PLAY_START if any(name in line for line in (offered, *list(_suggested)[-1:]))]
     how, begin = bool(names and ASK_HOW.search(user_text)), bool(names and accepts_idea(user_text, history))
+    if begin and names[0] == "속담":
+        return proverb_start()
+    if how and names[0] == "속담":
+        return PLAY_HOW_TO["속담"]
+    if PLAY.search(user_text) and not is_refusal(user_text) and not WANT_OTHER.search(user_text) and not suggested_before(PLAYS[0]) and not DANGER_TALK.search(user_text):
+        note = f"{PLAYS[0]} 어떠세요? 제가 앞부분을 말하면 뒤를 이어 주시면 돼요."
+        _suggested.load()
+        _suggested.remember(note)             # 처음엔 확실히 되는 놀이를 권하고, 싫다고 하시면 모델이 다른 것을 권한다
+        return note
     if (recalled or sure or how or begin) and slm_route()[1]:
         if begin:
             _doing.update(idea=_suggested[-1], until=time.time() + DOING_SEC, play=True)
@@ -2528,6 +2577,8 @@ def pc_line(st, user_text, history, user_id, fallback):
                         else "하던 것에 이어서 그다음에 할 것을 하나만 말하세요."))
     elif ate:
         notes.append(ATE)
+    elif _suggested and _suggested[-1] == offered and ASK_HOW.search(user_text) and not choosing:
+        notes.append(f"[참고] 모비가 방금 권한 '{re.split(r'(?<=[?.!]) ', offered)[0]}'를 어떻게 하는지 묻는 말입니다. 되묻지 말고 하는 법을 두 문장 이내로 쉽게 알려 주세요.")
     elif MISSING_SAY.search(user_text) and is_story(user_text):
         notes.append(MISSING)
     if story and not feeling and system != prompts.IDENTITY:
@@ -2541,9 +2592,11 @@ def pc_line(st, user_text, history, user_id, fallback):
     if notes:
         prompt = "\n".join(notes) + "\n" + prompt
 
+    backup = slm_route()[1]
+
     def passed(text):
         """PC 버전처럼 길이는 자르지 않고, 못 하는 약속과 지어낸 말만 지운 대답"""
-        said = clean_reply(text, 2 if choosing else 20, 1000)
+        said = clean_reply(text, (1 if backup else 2) if choosing else 20, 1000)      # 작은 모델이 붙이는 이유는 엉뚱할 때가 많다
         if said and not re.search(r"[.!?。]$", said):         # 토큰 한도에서 끊긴 마지막 문장
             said = said[:max(said.rfind(mark) for mark in ".!?") + 1] or said
         said = drop_weather_talk(said).replace("알겠습니다", "알겠어요")
@@ -2617,6 +2670,8 @@ def pc_line(st, user_text, history, user_id, fallback):
 def slm_line(kind, st, user_text, history, fallback):
     """sLM으로 한국어 대사 만들기 (사진 없이 VLM의 판단 결과만 사용)"""
     user_id = current_user_id(st)
+    if USE_WEATHER:
+        weather.known_weather()               # 인사할 때 미리 받아 둔다
     if kind == "reply" and USE_MEMORY and user_id:
         try:
             saved = memory_store.capture(user_text, user_id=user_id)  # 사용자별 SQLite 기억
@@ -2633,6 +2688,7 @@ def slm_line(kind, st, user_text, history, fallback):
                       if USE_MEMORY and user_id else None)   # "아들 이름 뭐였지?" 등
                   or medicine_answer(user_text, user_id=user_id)
                   or time_answer(user_text) or weather_answer(user_text)    # 응급·기억·약·시각·날씨는 코드가 바로 대답
+                  or proverb_answer(user_text)
                   or again_answer(user_text, history)
                   or wrong_answer(user_text, history)
                   or name_answer(user_text, history)

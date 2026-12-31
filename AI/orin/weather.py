@@ -10,6 +10,7 @@ weather.py — 현재 날씨를 가져와서 sLM용 [참고] 힌트 한 줄로 �
 단독 테스트:  python weather.py
 """
 import json
+import threading
 import time
 import urllib.request
 
@@ -100,6 +101,13 @@ def get_weather():
         return None
     _cache.update(t=now, data=data)
     return data
+
+
+def known_weather():
+    """이미 받아 둔 날씨만. 없거나 오래됐으면 뒤에서 새로 받고, 기다리지 않는다"""
+    if not _cache.get("data") or time.time() - _cache.get("t", 0) >= CACHE_SEC:
+        threading.Thread(target=get_weather, daemon=True).start()
+    return _cache.get("data")
 
 
 def advice(w):

@@ -20,7 +20,7 @@ class PcDialogue(unittest.TestCase):
         rr._refused.clear()
         rr._suggested.clear()
         rr._reply_count.clear()
-        rr._doing["until"] = 0.0
+        rr._doing["until"], rr._proverb["now"] = 0.0, None
         rr._last_refusal_t, rr._refusal_count, rr._talking_food = 0.0, 0, False
         rr._pc = None
         for change in (patch.object(rr, "PROMPT_STYLE", "pc"), patch.object(rr, "USE_MEMORY", False),
@@ -93,7 +93,7 @@ class PcDialogue(unittest.TestCase):
         self.assertIn(self.reply("미안해", *["헤헤, 벌써 다 풀렸어요!"] * 3), ["괜찮아요. 마음 다 풀렸어요.", "헤헤, 저는 괜찮아요."])   # 계속 같으면 정해 둔 다른 말
 
     def test_bored_or_refusing_gets_an_idea_not_a_question(self):
-        for said in ("심심해", "나랑 놀아줘", "할 일이 없네"):
+        for said in ("심심해", "할 일이 없네"):
             rr._suggested.clear()
             self.assertEqual(self.reply(said, "무슨 놀이를 해 드릴까요?", "끝말잇기 어떠세요?"), "끝말잇기 어떠세요?")
             self.assertIn("되묻지 말고", self.asked[0][-1]["content"])
@@ -151,6 +151,7 @@ class PcDialogue(unittest.TestCase):
         self.assertEqual(self.reply("그래서 말이야", "네, 알겠습니다."), "네, 알겠어요.")
 
     def test_play_is_spoken_and_follow_up_is_kept(self):
+        rr._suggested.append("속담 이어 말하기 어떠세요?")      # 처음 권하는 속담 놀이는 지나갔다
         self.reply("나랑 놀아줘", "끝말잇기 어떠세요? 저랑 바로 할 수 있어요.")
         self.assertIn(rr.PLAY_HOW, self.asked[0][-1]["content"])
         idea = rr._suggested[-1]
@@ -162,7 +163,7 @@ class PcDialogue(unittest.TestCase):
 
     def test_no_going_out_in_bad_weather_and_no_alcohol(self):
         now = dict(sky="구름 조금", temp=-2, feels=-5, humid=87, rain=0, pop=100, tmin=-4, tmax=3, wind="약함")
-        with patch.object(rr, "USE_WEATHER", True), patch.object(rr.weather, "get_weather", lambda: now):
+        with patch.object(rr, "USE_WEATHER", True), patch.object(rr.weather, "known_weather", lambda: now):
             self.assertEqual(self.reply("오늘 뭐 할까?", "공원에서 산책 어떠세요?", "사진첩을 꺼내 보시는 건 어떠세요?"), "사진첩을 꺼내 보시는 건 어떠세요?")
             self.assertIn(rr.STAY_IN, self.asked[0][-1]["content"])
         self.assertEqual(self.reply("저녁 뭐 먹을까?", "해물파전에 막걸리 어떠세요?", "잔치국수 어떠세요?"), "잔치국수 어떠세요?")
@@ -198,16 +199,11 @@ class PcDialogue(unittest.TestCase):
         self.reply("허리가 아파", "많이 불편하세요?", history=history)
         self.assertNotIn("하는 중입니다", self.asked[0][-1]["content"])
 
-    def test_play_never_ends_with_half_a_sentence(self):
-        story = "옛날이야기 들어보실래요? 몸을 녹이면서 이야기 나누기 좋아요."
-        line = self.reply("나랑 놀아줘", *[story] * 3)
-        self.assertTrue(any(play in line for play in rr.PLAYS), line)
-        history = [{"role": "user", "content": "나랑 놀아줘"}, {"role": "assistant", "content": line}]
-        self.assertEqual(self.reply("좋아 하자", "좋아요! 제가 먼저 할게요. 사과!", history=history), "좋아요! 제가 먼저 할게요. 사과!")
+    def test_play_from_the_model_starts_at_once(self):
+        rr._suggested.append("끝말잇기 어떠세요?")
+        history = [{"role": "user", "content": "나랑 놀아줘"}, {"role": "assistant", "content": "끝말잇기 어떠세요?"}]
+        self.assertRegex(self.reply("좋아 하자", *["좋아요! 제가 먼저 시작할게요."] * 3, history=history), "사과")
         self.assertIn("첫 낱말이나 첫 문제", self.asked[0][-1]["content"])
-        rr._suggested.clear()
-        rr._suggested.append(line)
-        self.assertRegex(self.reply("좋아 하자", *["좋아요! 제가 먼저 시작할게요."] * 3, history=history[:2]), "사과|동물|가는 말")
         history += [{"role": "user", "content": "좋아 하자"}, {"role": "assistant", "content": "좋아요! 제가 먼저 할게요. 사과!"}]
         self.reply("과일", "일기!", history=history)
         self.assertIn("규칙에 맞게", self.asked[0][-1]["content"])
@@ -230,6 +226,39 @@ class PcDialogue(unittest.TestCase):
             self.assertTrue(rr.PLAIN_FOOD.search(vague), vague)
         for named in ("비빔밥 어떠세요?", "소고기 무국 어떠세요?", "따뜻한 콩나물국 어떠세요?", "맑은 소고기국 어떠세요?", "생선구이 어떠세요?", "김밥 어떠세요?", "불고기 어떠세요?", "과일 샐러드 어떠세요?"):
             self.assertFalse(rr.PLAIN_FOOD.search(named), named)
+
+    def test_proverb_game(self):
+        line = self.reply("나랑 놀아줘")
+        self.assertIn("속담", line)
+        self.assertEqual(self.asked, [])
+        talk = [{"role": "user", "content": "나랑 놀아줘"}, {"role": "assistant", "content": line}]
+        self.assertEqual(self.reply("그거 어떻게 하는 건데?", history=talk), rr.PLAY_HOW_TO["속담"])
+        talk += [{"role": "user", "content": "그거 어떻게 하는 건데?"}, {"role": "assistant", "content": rr.PLAY_HOW_TO["속담"]}]
+        self.assertIn("그다음은 뭘까요?", self.reply("좋아 하자", history=talk))
+        first = rr._proverb["now"]
+        self.assertTrue(self.reply(first[1] + ".").startswith("맞아요"))
+        second = rr._proverb["now"]
+        self.assertNotEqual(first, second)
+        self.assertIn(f"정답은 '{second[1]}'", self.reply("모르겠어"))
+        self.assertTrue(self.reply(rr._proverb["now"][1]).startswith("맞아요"))
+        self.reply(rr._proverb["now"][1])
+        self.assertIn("재미있었어요", self.reply(rr._proverb["now"][1]))
+        self.assertIsNone(rr._proverb["now"])
+        for other in ("나 오늘 시장 다녀왔어", "허리가 아파", "그만하자"):
+            rr.proverb_start()
+            self.reply(other, *["그러셨군요."] * 3)
+            self.assertIsNone(rr._proverb["now"], other)          # 다른 이야기를 하시면 놀이를 끝냄
+        rr.proverb_start()
+        rr._proverb["now"] = ("원숭이도", "나무에서 떨어진다")
+        self.assertTrue(self.reply("나무에서 떨어진다").startswith("맞아요"))
+        rr._proverb["now"] = None
+        self.assertNotIn("속담", self.reply("다른 놀이 하자", "손뼉 치며 노래해 보시는 건 어떠세요?"))      # 싫다고 하시면 모델이 다른 것을
+
+    def test_how_question_points_to_the_last_idea(self):
+        idea = "역할극 어떠세요? 재미있어요."
+        self.reply("심심해", idea)
+        self.reply("그거 어떻게 하는 건데?", "한 사람씩 역할을 정하고 말하면 돼요.", history=[{"role": "user", "content": "심심해"}, {"role": "assistant", "content": idea}])
+        self.assertIn("'역할극 어떠세요?'를 어떻게 하는지", self.asked[0][-1]["content"])
 
     def test_umbrella(self):
         now = dict(sky="구름 조금", temp=-2, feels=-5, humid=87, rain=0, pop=60, tmin=-4, tmax=3, wind="약함")

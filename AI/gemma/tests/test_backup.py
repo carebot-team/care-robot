@@ -58,6 +58,7 @@ class Backup(unittest.TestCase):
     def setUp(self):
         rr._slm_down_until = 0.0
         rr._suggested.clear()
+        rr._proverb["now"] = None
         self.addCleanup(setattr, rr, "_slm_down_until", 0.0)
         for change in (patch.object(rr, "USE_MEMORY", False), patch.object(rr, "USE_WEATHER", False), patch("builtins.print")):
             change.start()
@@ -113,7 +114,7 @@ class Backup(unittest.TestCase):
     def test_play_is_explained_and_started_properly(self):
         self.use(DEAD, serve(self, "네, 좋아요! 저랑 끝말잇기 한 판 하실래요?")[0])
         talk = []
-        for said, word in (("나랑 놀아줘", "끝말잇기"), ("그거 어떻게 하는 건데?", "끝 글자로 시작하는"), ("좋아 하자", "사과")):
+        for said, word in (("나랑 놀아줘", "속담"), ("그거 어떻게 하는 건데?", "뒷부분을 이어"), ("좋아 하자", "그다음은 뭘까요?")):
             line = rr.slm_line("reply", None, said, talk, "네.")
             self.assertIn(word, line, said)
             talk += [{"role": "user", "content": said}, {"role": "assistant", "content": line}]

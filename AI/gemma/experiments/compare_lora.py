@@ -46,7 +46,7 @@ def talk(lines, scale, first_temperature):
     rt._refused.clear()
     rt._last_refusal_t, rt._refusal_count, rt._idea_count, rt._talking_food = 0.0, 0, 0, False
     rt._suggested.clear()
-    rt._doing["until"] = 0.0
+    rt._doing["until"], rt._proverb["now"] = 0.0, None
     history, answers = [], []
     for said in lines:
         raw = []

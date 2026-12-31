@@ -32,6 +32,7 @@ struct Gesture {
     double length() const { return frames.back().first; }
 };
 using Gestures = std::map<std::string, Gesture>;
+constexpr double RETURN_SPEED = 60;     // 동작이 끝나거나 none이 왔을 때 0°로 돌아오는 속도 (도/초)
 
 using Point = std::array<double, 3>;
 using Look = std::pair<double, double>;     // (좌우, 위아래) 오차
@@ -78,5 +79,6 @@ private:
     bool starting_ = false;
     double gaze_[2] = {0, 0};       // 시선이 정한 목 방향 (몸짓 전)
     double gesture_start_ = 0, search_start_ = 0;
+    Partial release_;               // none이 왔을 때의 자세. 여기서 0°로 천천히 돌아간다
     Partial held_, pose_;           // hold 몸짓이 남긴 자세, 지금 몸짓이 정한 자세 (목은 차이값)
 };

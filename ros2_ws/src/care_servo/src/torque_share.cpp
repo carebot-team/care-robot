@@ -36,7 +36,8 @@ bool TorqueShare::fit(const Partial& low, Partial& high) const {
         for (int j : joints) {
             const double lo = std::min(high[j], low.at(j)), hold = std::min(high[j], set_.hold);
             high[j] = fits ? lo + (high[j] - lo) * (budget - need) / (want - need)
-                           : hold + (lo - hold) * std::max(0.0, budget - base) / (need - base);
+                           : need > base ? hold + (lo - hold) * std::max(0.0, budget - base) / (need - base)
+                                        : hold * budget / base;
         }
     };
     std::vector<int> all;

@@ -150,7 +150,7 @@ static int cmd_status(Bus& bus, const Args& a) {
         std::string err = "정상";
         if (s.err) {
             const std::string names = error_names(s.err);
-            err = "오류(" + (names.empty() ? std::to_string(s.err) : names) + ")";
+            err = "오류(" + names + ")";
         }
         const Bytes m = bus.read(id, A_MODE, 4);            // 33~36
         const Bytes b = bus.read(id, A_MIN, 4);
@@ -260,6 +260,7 @@ static int cmd_move(Bus& bus, const Args& a) {
 static int cmd_stall(Bus& bus, const Args& a) {
     if (a.id.size() != 1) throw ServoError("막힘 전류는 서보 하나씩만 잽니다");
     if (!(a.sec > 0 && a.sec <= STALL_MAX_S)) throw ServoError(fmt("막는 시간은 %.0f초까지만 됩니다", STALL_MAX_S));
+    if (!(std::fabs(a.deg) >= 5)) throw ServoError("미는 각도는 5도 이상이어야 합니다");
     const int id = a.id[0];
     const double push = pick_direction(bus, a.id, a.deg);
     bus.out << fmt("%+g도 방향으로 밉니다", push) << std::endl;

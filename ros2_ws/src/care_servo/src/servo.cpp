@@ -55,6 +55,7 @@ std::string error_names(int err) {
     std::string s;
     for (auto& [bit, name] : bits)
         if (err & bit) s += (s.empty() ? "" : ", ") + std::string(name);
+    if (const int rest = err & ~(1 | 2 | 4 | 8 | 32)) s += (s.empty() ? "" : ", ") + fmt("모르는 오류 %d", rest);
     return s;
 }
 
@@ -146,8 +147,7 @@ void check_state(Bus& bus, int id, const State& s) {
                              id, want->second, s.limit));
     if (bus.rec.engaged.count(id) && !s.torque_on)  // 저장된 제한이 같으면 위 검사로는 전원 끊김을 모른다
         throw ServoError(fmt("서보 %d: 토크가 꺼져 있습니다. 12V가 끊겼다 들어온 것 같습니다", id));
-    if (auto bad = error_names(s.err); !bad.empty())
-        throw ServoError(fmt("서보 %d: 오류 상태 (%s)", id, bad.c_str()));
+    if (s.err) throw ServoError(fmt("서보 %d: 오류 상태 (%s)", id, error_names(s.err).c_str()));
     auto& temps = bus.rec.temps[id];
     temps.push_back(s.temp);
     if (temps.size() > 5) temps.pop_front();
@@ -156,7 +156,12 @@ void check_state(Bus& bus, int id, const State& s) {
             throw ServoError(fmt("서보 %d: %d도로 계속 뜨겁습니다. 전원을 끄고 식히세요", id, s.temp));
         if (bus.rec.keep_rows) bus.rec.spikes.push_back(s.temp);
     }
-    if (s.volt < VOLT_MIN || s.volt > VOLT_MAX)
+    auto bad = [](double v) { return v < VOLT_MIN || v > VOLT_MAX; };
+    auto& volts = bus.rec.volts[id];                // 힘을 쓰는 순간 잠깐 떨어지는 것은 넘어간다
+    volts.push_back(s.volt);
+    if (volts.size() > 5) volts.pop_front();
+    const bool before = !bus.rec.engaged.count(id);  // 토크를 켜기 전에는 한 번만 벗어나도 시작하지 않는다
+    if (bad(s.volt) && (before || std::count_if(volts.begin(), volts.end(), bad) >= 4))
         throw ServoError(fmt("서보 %d: 전압 %.1fV가 범위(%.1f~%.1fV) 밖입니다", id, s.volt, VOLT_MIN, VOLT_MAX));
 }
 
@@ -272,7 +277,7 @@ std::optional<int> move_to(Bus& bus, const std::map<int, double>& targets, doubl
             pos[id] = s.deg;
             peak[id] = std::max(peak[id], s.amp);
             auto& tr = trail[id];
-            tr.emplace_back(bus.rec.rows.back().t, s.deg);
+            tr.emplace_back(now_s(), s.deg);
             while (tr.size() > 2 && tr.back().first - tr[1].first >= 0.1) tr.pop_front();
             if (const double span = tr.back().first - tr.front().first; span >= 0.1)
                 fastest[id] = std::max(fastest[id], std::fabs(tr.back().second - tr.front().second) / span);

@@ -116,6 +116,7 @@ bool Motion::set_gesture(const std::string& name, double now) {
     if (it == gestures_.end() && name != "none") return false;
     // 같은 유지 몸짓(droop)이 진행 중이거나 이미 유지 중이면 처음부터 다시 하지 않는다
     if (it != gestures_.end() && it->second.hold && (name == gesture_ || name == held_name_)) return true;
+    release_ = name == "none" ? pose_ : Partial{};
     gesture_ = name;
     gesture_start_ = now;
     held_.clear();
@@ -160,6 +161,12 @@ Pose Motion::target(double now) {
             }
             gesture_ = "none";
         }
+    } else if (!release_.empty()) {
+        double far = 0;
+        for (auto& [_, angle] : release_) far = std::max(far, std::fabs(angle));
+        const double left = far - RETURN_SPEED * (now - gesture_start_);
+        if (left <= 0) release_.clear();
+        for (auto& [joint, angle] : release_) pose[joint] = angle * std::min(1.0, left / far);
     }
     pose_ = pose;
     Pose goal{};
@@ -170,6 +177,7 @@ Pose Motion::target(double now) {
 
 std::pair<Pose, Pose> Motion::step(double now, double dt) {
     dt = std::clamp(dt, 0.0, MAX_DT);
+    if (starting_) gesture_start_ = now;        // 처음 자세를 잡은 다음에 몸짓을 시작한다. 안 그러면 앞부분이 잘린다
     const Pose goal = target(now);
     Pose velocity{};
     double left = 0;

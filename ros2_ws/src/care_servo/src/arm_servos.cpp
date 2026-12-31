@@ -32,8 +32,8 @@ Configs make_configs(const std::array<JointSetting, JOINT_COUNT>& joints) {
 
 TorqueShare make_share(const Configs& configs, const TorqueShare::Settings& settings) {
     const auto [hold, line, total, speed_per_percent] = settings;
-    if (!(hold > 0 && hold <= HOLD_LIMIT))
-        throw ServoError(fmt("hold_limit는 0보다 크고 %g%% 이하여야 합니다 (받은 값 %g)", HOLD_LIMIT, hold));
+    if (!(hold >= 1 && hold <= HOLD_LIMIT))
+        throw ServoError(fmt("hold_limit는 1~%g%%여야 합니다 (받은 값 %g)", HOLD_LIMIT, hold));
     if (!(line >= 30 && line <= LINE_MAX))
         throw ServoError(fmt("line_limit는 30~%g%%여야 합니다 (받은 값 %g)", LINE_MAX, line));
     if (!(total >= 60 && total <= TOTAL_MAX))
@@ -46,6 +46,14 @@ TorqueShare make_share(const Configs& configs, const TorqueShare::Settings& sett
             throw ServoError(fmt("%s: torque %g%%가 hold_limit %g%%보다 낮습니다", JOINTS[joint].name, c.limit, hold));
         servos[joint] = {c.limit, c.line};
     }
+    // 모두 쉬고 있을 때의 합도 한도 안이어야 나눠 줄 몫이 생긴다
+    std::map<std::string, int> count;
+    for (auto& [_, s] : servos) ++count[s.line];
+    for (auto& [name, n] : count)
+        if (n * hold > line)
+            throw ServoError(fmt("%s: 서보 %d대가 쉴 때 쓰는 합 %g%%가 line_limit %g%%를 넘습니다. hold_limit를 낮추세요", name.c_str(), n, n * hold, line));
+    if (servos.size() * hold > total)
+        throw ServoError(fmt("서보가 모두 쉴 때 쓰는 합 %g%%가 total_limit %g%%를 넘습니다. hold_limit를 낮추세요", servos.size() * hold, total));
     return TorqueShare(servos, settings);
 }
 

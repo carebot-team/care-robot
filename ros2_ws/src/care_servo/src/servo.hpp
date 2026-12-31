@@ -34,7 +34,7 @@ constexpr double JAM_MOVE = 1.5;      // 이만큼(도)도 못 움직였으면 �
 constexpr double LEAD_MAX = 8.0;      // 목표가 실제보다 앞서갈 수 있는 최대 각도. 풀렸을 때 튀지 않게 한다
 constexpr double SPEED_MAX = 120.0;   // 도/초
 constexpr int TEMP_MAX = 55;          // 도(C). 최근 5번 중 4번 이상 넘으면 멈춘다
-constexpr double VOLT_MIN = 10.5, VOLT_MAX = 12.9;
+constexpr double VOLT_MIN = 10.5, VOLT_MAX = 12.9;    // V. 움직이는 중에는 최근 5번 중 4번 이상 벗어나면 멈춘다
 constexpr double STALL_MAX_S = 5.0;
 constexpr double STALL_DEFAULT_S = 4.0;
 constexpr double PERIOD = 0.02;       // 50Hz
@@ -113,6 +113,7 @@ struct Recorder {
     std::map<int, double> goal, limit;
     std::set<int> engaged;                  // 토크를 켠 서보
     std::map<int, std::deque<int>> temps;   // 서보마다 최근 온도 5개
+    std::map<int, std::deque<double>> volts;    // 서보마다 최근 전압 5개
     std::vector<int> spikes;                // 순간적으로 튄 온도
     std::vector<std::pair<double, int>> jams;
     bool save(const std::string& path) const;

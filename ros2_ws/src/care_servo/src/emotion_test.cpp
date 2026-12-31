@@ -110,6 +110,8 @@ static int run(const Options& o) {
     double last = now_s();
     std::map<int, double> low, high, fastest, amp;
     std::map<int, std::pair<double, double>> mark;      // 0.1초마다 속도를 잰다
+    int ticks = 0;
+    double busy = 0, worst = 0;                         // 서보 통신에 걸린 시간 (초)
     auto tick = [&] {
         const double now = now_s();
         const auto [pose, velocity] = motion.step(now, now - last);
@@ -126,7 +128,9 @@ static int run(const Options& o) {
                 mark[joint] = {now, angle};
             }
         }
-        sleep_s(TICK - (now_s() - now));
+        const double took = now_s() - now;
+        ++ticks, busy += took, worst = std::max(worst, took);
+        sleep_s(TICK - took);
     };
     std::cout << "0° 자세로 천천히 갑니다" << std::endl;
     while (motion.starting()) tick();
@@ -148,6 +152,8 @@ static int run(const Options& o) {
         motion.set_gesture("none", now_s());            // droop처럼 유지하는 자세에서 돌아온다
         for (const double end = now_s() + 1.5; now_s() < end;) tick();
     }
+    std::cout << fmt("서보 통신: 한 번에 평균 %.1fms, 최대 %.1fms (%.1fms보다 짧아야 초당 30번을 지킵니다)\n",
+                     busy / ticks * 1000, worst * 1000, TICK * 1000);
     return 0;
 }
 

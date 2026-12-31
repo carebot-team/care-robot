@@ -64,7 +64,7 @@ happy:      # 감정 이름. 아래는 토크 제한(%), 빠르기(%), 각도(%)
 | 감정 하나의 횟수 | `motions.yaml` | `repeat` (1~50) | 위 표 |
 | 동작 모양 | `motions.yaml` | `start`, `loop`, `end` 줄. 쓰는 법은 파일 맨 위 | |
 | 한 줄(H5, H3)의 토크 합 | `tuning.yaml` | `line_limit` (30~100) | 75 |
-| 멈춘 관절의 토크 | `tuning.yaml` | `hold_limit` (10까지) | 5 |
+| 멈춘 관절의 토크 | `tuning.yaml` | `hold_limit` (1~10) | 5 |
 | 관절의 최고 속도 | `tuning.yaml` | `joints`의 `speed` (120까지) | 어깨 앞뒤 120, 어깨 옆 105, 도리도리 70, 끄덕끄덕 60 |
 | 쳐다보기와 제자리로 돌아올 때의 토크 | `tuning.yaml` | `joints`의 `torque` (80까지) | 어깨 60, 목 45 |
 | 어떤 감정에 어떤 동작을 할지 | `tuning.yaml` | `emotions` | 감정마다 같은 이름의 동작 |

@@ -7,8 +7,6 @@
 #include <sstream>
 
 namespace {
-constexpr double RETURN_SPEED = 60;    // 동작이 끝나고 0°로 돌아오는 속도 (도/초)
-
 std::string trim(const std::string& s) {
     const auto a = s.find_first_not_of(" \t\r"), b = s.find_last_not_of(" \t\r");
     return a == std::string::npos ? "" : s.substr(a, b - a + 1);

@@ -1956,7 +1956,7 @@ IDEAS = ["앉아서 어깨를 천천히 돌려 보시는 건", "박자에 맞춰
          "집 안을 천천히 한 바퀴 걸어 보시는 건", "종이에 그림을 그려 보시는 건", "가족분께 안부 전화를 해 보시는 건",
          "어릴 적 이야기를 저한테 들려주시는 건", "옛날 사진첩을 꺼내 보시는 건", "화분에 물을 주시는 건",
          "창밖을 잠시 내다보시는 건", "따뜻한 차를 한 잔 드시는 건", "좋아하시는 책을 몇 장 읽어 보시는 건"]
-_idea_count = 0
+_idea_count = random.randrange(len(IDEAS))      # 켤 때마다 같은 것부터 권하지 않게
 # 권할 것의 목록은 주지 않는다. 주면 그 안에서만 고른다 (12/30 가빈). 대신 온도를 높이고 최근에 권한 말을 알려 주며 다른 것을 고르게 한다
 IDEA_TEMPERATURE = 0.8
 # 하나만 고르라고 하면 늘 제일 뻔한 것(된장찌개, 차)이 나온다. 여러 개를 말하게 하고 거르기를 통과한 것 중에서 뽑는다
@@ -2133,7 +2133,8 @@ OFFLINE = [(re.compile(said), lines) for said, lines in (
     (r"편하(?:네|다|구나)", ["편하시다니 다행이에요.", "편히 기대고 쉬세요."]),
     (r"물[^.?!]{0,8}마셨", ["목이 마르셨나 봐요.", "한 잔 드시니 좀 개운하시죠?"]),
     (r"문(?:을|도)? ?(?:다 |꼭 )?(?:닫|잠)", ["아, 닫으셨어요? 이제 아늑하겠네요.", "네, 이제 바람이 안 들어오겠어요."]),
-    (r"보고 ?싶|그리워|그립", ["많이 보고 싶으시죠. 어떤 분인지 저한테도 들려주세요.", "그리우시겠어요. 같이 지내신 이야기 들려주실래요?"]),
+    (r"보고 ?싶|그리워|그립", ["많이 보고 싶으시죠. 같이 지내신 이야기 들려주실래요?", "많이 그리우시겠어요. 제일 생각나는 일이 있으세요?",
+                               "보고 싶은 마음이 크시겠어요. 저한테 이야기 들려주세요."]),
     (r"외로|외롭", ["적적하시죠. 저랑 이야기해요, 오늘은 뭐 하셨어요?", "제가 옆에 있을게요. 무슨 이야기든 편하게 해 주세요."]),
     (r"외로|외롭|슬퍼|슬프|우울|속상|기분이? ?안 ?좋|힘들|보고 ?싶|그리워|그립", ["마음이 많이 쓰이시겠어요. 제가 옆에서 들을게요.", "그러셨군요. 편하게 더 말씀해 주세요."]),
     (r"피곤|졸려|못 ?잤|잠이", ["피곤하시겠어요. 오늘은 편하게 쉬세요."]),
@@ -2397,7 +2398,7 @@ LISTEN = "[참고] 이야기를 들려준 것입니다. 들은 말을 그대로 
 MISSING = "[참고] 그리운 마음을 말한 것입니다. 세상을 떠난 분일 수도 있으니 어디 있는지 묻지 마세요. 옆에 앉은 사람처럼 따뜻하게 말하세요."
 # 기록을 읽는 것처럼 들리는 말 (12/31 "영감님을 그리워하시는군요", "외로움을 느끼시는군요")
 STIFF_TALK = re.compile(r"(?:그리워하|느끼|생각하|말씀하|원하)시는군요|(?:외로움|슬픔|그리움|피로|통증)을 느끼|느끼신다니|하고 계시는군요|"
-                        r"보고 ?싶으(?:시군요|신가 ?봐요|시네요)|(?:마음|그리움|정)이 (?:많이 )?느껴|걱정되|무슨 일 있으신 건|바랍니다|겠습니다|이유에 대해서는|^봉지|^[가-힣 ]{1,6} (?:하나|한 개)요[.?]")
+                        r"보고 ?싶으(?:시군요|신가 ?봐요|시네요)|(?:마음|그리움|정)이 (?:많이 )?느껴|걱정되|뜸하신가요|곁에 있었으면|무슨 일 있으신 건|바랍니다|겠습니다|이유에 대해서는|^봉지|^[가-힣 ]{1,6} (?:하나|한 개)요[.?]")
 MISSING_SAY = re.compile("(?:" + PEOPLE + r")[^.?!]{0,6}(?:보고 ?싶|그립|그리워|그리운|생각나|생각이 나)")
 # PC 버전은 이유와 대안까지 말하게 해서 소리로 들으면 15초가 넘는다 (12/31 talk_check). 로봇은 하나만 짧게 권한다
 CHOOSE = ("친근한 한국어 존댓말로 대화하세요. 상대는 집에 계신 어르신입니다. 되묻지 말고 {what} 하나만 골라 '어떠세요?'처럼 구체적으로 권하고, "
@@ -2673,6 +2674,9 @@ def pc_line(st, user_text, history, user_id, fallback):
         if choosing:
             text = re.sub(r"^\s*아니(?:(?:요|에요)?[,.] *(?:그럼 )?|면 )", "에이, 그럼 ", text)
             text = re.sub(r"(?<![가-힣])저희 ", "", text)
+            text = re.sub(r"시는 어떠세요", "시는 건 어떠세요", text)
+            if not PLAY.search(user_text):                                       # 모비는 책이나 사진을 함께 보지 못한다
+                text = re.sub(r"(?<![가-힣])(?:저랑|저와|모비랑|모비와) (?:같이 |함께 )?|(?<![가-힣])(?:같이|함께) (?=[^.?!]*어떠세요)", "", text)
         text = re.sub(r"(?<![가-힣])(팔았|했)어요\?", lambda m: {"팔았": "파셨", "했": "하셨"}[m[1]] + "어요?", text)
         text = re.sub(r"^(천만에요[.!]) *(?:또|더) [^.?!]*\?", r"\1", text)         # 상담원 같은 말
         text = re.sub(r"(?:무엇을|뭘) 도와드릴까요\?", "오늘은 어떻게 지내셨어요?", text)
@@ -2722,11 +2726,16 @@ def pc_line(st, user_text, history, user_id, fallback):
     said_lately = [m["content"] for m in history if m["role"] == "assistant"][-2:]
     line, spare, started = "", "", time.time()
 
+    def stiff(said):
+        """기록을 읽는 것 같거나, 하신 말을 모비가 한 일처럼 되풀이한 말 ("창문 닫았어" → "창문 닫았어요.")"""
+        first = re.sub(r"요?[.!~ ]*$", "", re.split(r"(?<=[?.!])\s", said)[0])
+        return bool(STIFF_TALK.search(said)) or story and first == user_text.strip(" .!~")
+
     def unfit(said):
         """말은 되지만 지금 하기에는 어긋난 대답인지"""
         if choosing:                       # 권하는 문장이 걸러지고 이유만 남은 것도 버린다 (12/31 "몸을 녹이면서 이야기 나누기 좋아요.")
-            return suggested_before(said) or not offers(said) or bool(ODD_OFFER.search(said)) or bool(food and PLAIN_FOOD.search(said) or CANNOT_PLAY.search(said))
-        if not looking and STIFF_TALK.search(said):
+            return suggested_before(said) or not offers(said) or bool(ODD_OFFER.search(said) or re.search(r"아까|방금|봤던", said)) or bool(food and PLAIN_FOOD.search(said) or CANNOT_PLAY.search(said))
+        if not looking and stiff(said):
             return True
         if doing:
             # "제가 먼저 시작할게요."라고만 하고 시작하지 않는 것도 (12/31)
@@ -2744,6 +2753,9 @@ def pc_line(st, user_text, history, user_id, fallback):
         line = passed(raw)
         if HANJA.search(line):
             line = ""
+        if story and not choosing and line and stiff(line) and any(said.search(user_text) for said, _ in OFFLINE):
+            line = offline_answer(user_text)       # 다시 시켜도 "영감님이 곁에 있었으면 좋겠어요"처럼 어긋나서 정해 둔 말로 (12/31)
+            break
         if line and (unfit(line) or any(SequenceMatcher(None, line, old).ratio() >= SIMILAR_RATIO for old in said_lately)):
             spare, line = spare or line, ""
         if line:
@@ -2751,7 +2763,7 @@ def pc_line(st, user_text, history, user_id, fallback):
         if time.time() - started > RETRY_LIMIT_SEC:
             break
         print(f"  [대답 버림] {raw}")
-    if not choosing and not line and spare and STIFF_TALK.search(spare):
+    if not choosing and not line and spare and stiff(spare):
         line = offline_answer(user_text) or spare
     if feeling and not line:
         line = offline_answer(user_text) or spare

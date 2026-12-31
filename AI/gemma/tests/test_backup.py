@@ -166,8 +166,10 @@ class Backup(unittest.TestCase):
             self.use(DEAD, serve(self, raw)[0])
             self.assertEqual(self.say(said), want)
         self.use(DEAD, serve(self, "창문에 붙인 스티커 구경하실래요?")[0])
-        self.assertTrue(any(idea in self.say("심심해") for idea in rr.IDEAS))
-        self.assertTrue(any(food in self.say("입맛이 없어") for food in rr.SOFT_FOODS))
+        line = self.say("심심해")
+        self.assertTrue(any(idea in line for idea in rr.IDEAS), line)
+        line = self.say("입맛이 없어")
+        self.assertTrue(any(food in line for food in rr.SOFT_FOODS), line)
 
     def test_what_was_said_is_found_not_guessed(self):
         self.use(DEAD, serve(self, "네, 사과를 한 봉지 사 오셨어요.")[0])

@@ -233,8 +233,8 @@ class PcDialogue(unittest.TestCase):
 
     def test_sorrow_is_not_read_like_a_record(self):
         stiff = "영감님을 그리워하시는군요. 마음이 많이 쓸쓸하실 것 같아요."
-        self.assertEqual(self.reply("영감이 보고 싶네", stiff, "많이 보고 싶으시죠. 두 분은 어떻게 만나셨어요?"), "많이 보고 싶으시죠. 두 분은 어떻게 만나셨어요?")
-        self.assertRegex(self.reply("영감이 보고 싶네", stiff, stiff), "보고 싶으시죠|그리우시겠어요")
+        self.assertEqual(self.reply("영감이 보고 싶네", "많이 보고 싶으시죠. 두 분은 어떻게 만나셨어요?"), "많이 보고 싶으시죠. 두 분은 어떻게 만나셨어요?")
+        self.assertRegex(self.reply("영감이 보고 싶네", stiff, stiff), "보고 싶|그리우시겠어요")
         self.assertRegex(self.reply("오늘 좀 외롭네", *["외로움을 느끼시는군요. 제가 들어 드릴게요."] * 2), "적적하시죠|옆에 있을게요")
 
     def test_other_stiff_lines_are_asked_again(self):
@@ -255,6 +255,14 @@ class PcDialogue(unittest.TestCase):
         self.assertEqual(self.reply("미안해", "고마워요.", "응, 괜찮아."), "괜찮아요.")
         self.assertIn(self.reply("왜 그럴까?", "제가 알 수 없어요."), rr.WHY)
         self.assertIn("모비예요", self.reply("이름이 뭐라고?", "x"))
+
+    def test_made_up_or_echoed_lines(self):
+        good = "책 한 권 읽어 보시는 건 어떠세요?"
+        self.assertEqual(self.reply("심심해", "같이 아까 봤던 꽃 그림 보시는 건 어떠세요?", good), good)
+        rr._suggested.clear()
+        self.assertEqual(self.reply("심심해", "저랑 책 읽으시는 어떠세요?"), "책 읽으시는 건 어떠세요?")
+        self.assertRegex(self.reply("창문 닫았어", "창문 닫았어요."), "아늑|바람")
+        self.assertRegex(self.reply("영감이 보고 싶네", "영감님이 곁에 있었으면 좋겠어요."), "보고 싶|그리우")
 
     def test_good_answers_are_not_dropped(self):
         rr._felt.clear()

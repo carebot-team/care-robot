@@ -110,6 +110,14 @@ class Backup(unittest.TestCase):
         self.assertIn("엄마", rr.drop_wrong_calls("엄마가 보고 싶으시군요.", "우리 엄마 생각이 나", []))
         self.assertEqual(rr.drop_wrong_calls("저는 나이가 없어요. 당신은 몇 살이에요?", "너 몇 살이야?", []), "저는 나이가 없어요.")
 
+    def test_play_is_explained_and_started_properly(self):
+        self.use(DEAD, serve(self, "네, 좋아요! 저랑 끝말잇기 한 판 하실래요?")[0])
+        talk = []
+        for said, word in (("나랑 놀아줘", "끝말잇기"), ("그거 어떻게 하는 건데?", "끝 글자로 시작하는"), ("좋아 하자", "사과")):
+            line = rr.slm_line("reply", None, said, talk, "네.")
+            self.assertIn(word, line, said)
+            talk += [{"role": "user", "content": said}, {"role": "assistant", "content": line}]
+
     def test_what_was_said_is_found_not_guessed(self):
         self.use(DEAD, serve(self, "네, 사과를 한 봉지 사 오셨어요.")[0])
         talk = [m for said in ("나 오늘 시장 다녀왔어", "사과를 한 봉지 샀어", "점심에 국수 먹었어요.", "바보야", "미안해", "밥은 먹었어?")

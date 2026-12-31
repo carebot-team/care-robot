@@ -2364,6 +2364,10 @@ PLAY_HOW = " 도구 없이 모비와 말로만 주고받을 수 있는 놀이여
 PLAYS = ["끝말잇기", "스무고개", "속담 이어 말하기"]       # Gemma의 대답이 다 걸러졌을 때만
 PLAY_START = {"끝말잇기": "좋아요! 제가 먼저 할게요, 사과!", "스무고개": "좋아요! 제가 동물을 하나 떠올렸어요. 뭐든 물어보세요!",
               "속담": "좋아요! '가는 말이 고와야', 그다음은 뭘까요?"}
+PLAY_HOW_TO = {"끝말잇기": "제가 낱말을 말하면, 그 끝 글자로 시작하는 낱말을 말씀하시면 돼요.",
+               "스무고개": "제가 떠올린 것을 맞히시면 돼요. '먹을 수 있어?'처럼 물어보시면 제가 대답할게요.",
+               "속담": "제가 속담 앞부분을 말하면, 뒷부분을 이어 말씀하시면 돼요."}
+ASK_HOW = re.compile(r"어떻게 ?(?:하|해)|뭔데|방법|할 ?줄 ?몰라")
 OFFER = re.compile(r"어떠|어때|보실|하실|볼까|할까|드실|드셔|보세요|하세요|해요")
 RESUGGEST = re.compile(r"어떠세요|어떨까요|어떠신가요|보실래요|하실래요|해 ?보시겠어요")
 _doing = {"idea": "", "until": 0.0, "play": False}      # 하기로 한 것. "그다음엔?"에 이어 말하려고 잠깐 기억한다
@@ -2372,7 +2376,7 @@ NEXT_STEP = re.compile(r"그 ?다음|다음(?:엔|은|에는)|이제 ?(?:뭐|어
 RETRY_LIMIT_SEC = 3.5        # 다시 만드느라 이보다 오래 걸렸으면 가진 말로 대답 (12/31 "나랑 놀아줘"에 8.8초)
 POLITE_END = re.compile(r"(?:요|죠|니다|니까)\W*$")
 STAY_IN = " 지금은 밖이 춥거나 덥거나 눈비가 와서 나가는 일은 권하지 마세요."
-OUTSIDE = re.compile(r"산책|공원|나들이|피크닉|소풍|등산|카페|시장에|바깥|밖에|나가")
+OUTSIDE = re.compile(r"환기|창문(?:을)? ?(?:좀 ?|활짝 ?|잠깐 ?)?(?:열|여)|산책|공원|나들이|피크닉|소풍|등산|카페|시장에|바깥|밖에|나가")
 DRINK = re.compile(r"막걸리|소주|맥주|와인|술(?:을|도|이|과|한| )|한잔 ?걸치")
 LEAKED = re.compile(r"존댓말|빠짐없이|사용자|지시문|\[참고\]")      # 지시문을 읽어 버린 말 (12/31 "그냥 그래")
 DISLIKED = " 방금 권한 것이 싫다는 뜻이니 '에이, 그럼'처럼 가볍게 받아주고 전혀 다른 것을 권하세요."
@@ -2458,8 +2462,14 @@ def looking_at(user_text, st):
 def pc_line(st, user_text, history, user_id, fallback):
     prompts, guide, unused_topics = pc_dialogue()
     recalled, sure = recall_answer(user_text, history), SURE.search(user_text) or MISSING_SAY.search(user_text) or ASK_ATE.fullmatch(user_text)
-    if (recalled or sure) and slm_route()[1]:
-        return recalled or offline_answer(user_text) or fallback
+    offered = next((m["content"] for m in reversed(history) if m["role"] == "assistant"), "")
+    # 작은 모델은 놀이 이름을 첫 낱말로 말해서(12/31 "첫 번째 단어는 '끝말잇기'입니다") 설명과 시작은 정해 둔 말로 한다
+    names = [name for name in PLAY_START if any(name in line for line in (offered, *list(_suggested)[-1:]))]
+    how, begin = bool(names and ASK_HOW.search(user_text)), bool(names and accepts_idea(user_text, history))
+    if (recalled or sure or how or begin) and slm_route()[1]:
+        if begin:
+            _doing.update(idea=_suggested[-1], until=time.time() + DOING_SEC, play=True)
+        return recalled or (PLAY_HOW_TO[names[0]] if how else PLAY_START[names[0]] if begin else offline_answer(user_text)) or fallback
     note_refusal(user_text, history)
     accepted, was_food = accepts_idea(user_text, history), _talking_food
     bored, refusing, food = idea_topic(user_text)

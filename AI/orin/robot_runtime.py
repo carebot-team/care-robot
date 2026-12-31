@@ -2764,6 +2764,8 @@ ACT_COMMON = re.compile(r"앉아|천천히|좋아하|젊었|하나씩|저한테|
 def about(act, said):
     """뽑아 준 할 거리를 권하는 말인지. "책", "차"처럼 한 글자인 것도 본다"""
     word = next(word for word in act.split() if not ACT_COMMON.match(word))       # 첫 낱말이 꼭 있어야 한다 ("화분에 물 주기" → "창밖의 꽃잎이 싱싱해지도록 물 좀 주시는 건")
+    if act == "종이접기":                                       # "접기 종이 한번 만져보실래요?" (12/31)
+        return bool(re.search(r"종이 ?접", said))
     return word[:2] in said if len(word) > 1 else bool(re.search(rf"(?<![가-힣]){word}(?![가-힣]{{2}})", said))
 
 
@@ -2797,7 +2799,8 @@ def own_words(line, user_text, act=None):
              or act and "마음이 편" in said and "마음이 편" not in line
              or act and re.search(r"저랑|같이|함께|어르신|옆에|무슨", said)
              or act not in OUT_IDEAS and re.search(r"창밖으로|창문 ?밖으로|나가 ?보|나가서|나가시|나갔다", said)      # "창밖 구경하기" → "창밖으로 잠시 나가 보시는 건" (12/31)
-             or re.search(r"에 어떠|(?:지|되|펴)면 좋을|저는 언제든[^.?!]*불러 ?주세요|예전에 드라마|앨범 좀 어떠", said)
+             or not act and any(part not in user_text for part in re.findall(r"무릎|허리|어깨|머리|다리|가슴|아프|불편", said))      # "어디 가지 마" → "무릎이 좀 불편하신가요?" (12/31)
+             or re.search(r"[춰해] 어떠|에 어떠|(?:지|되|펴)면 좋을|저는 언제든[^.?!]*불러 ?주세요|예전에 드라마|앨범 좀 어떠", said)
              or drop_made_up(said, user_text, [], False) != said)
     if wrong:
         print(f"  [대답 버림] {said}")
@@ -3105,7 +3108,7 @@ def pc_line(st, user_text, history, user_id, fallback):
             if re.search(r"잘못 ?(?:이해|알아)|잘 모르겠", said) and "그건 제가" not in said:                     # "이걸로는..." → "죄송해요, 잘 모르겠어요."
                 said = "제가 잘못 알아들었나 봐요. 다시 한번 말씀해 주실래요?"
         if food and choosing:                 # 근거 없는 건강 이야기 (12/31 "닭갈비 어떠세요? 소화가 잘 돼서 속이 편하실 거예요.")
-            said = " ".join(s.strip() for s in re.findall(r"[^.!?]+[.!?]*", said) if s.strip() and (s.strip().endswith("?") or not HEALTH_CLAIM.search(s)))
+            said = " ".join(s.strip() for s in re.findall(r"[^.!?]+[.!?]*", said) if s.strip() and (s.strip().endswith("?") or not re.search(r"드릴게요|드릴 거예요", s) and not HEALTH_CLAIM.search(s)))       # "속을 든든하게 채워 드릴게요": 모비가 해 드리는 것처럼 들린다
         if food:                              # 저녁을 물으셨는데 "그럼 점심은 생선구이 어떠세요?" (12/31)
             asked = user_text + " ".join(m["content"] for m in history[-6:] if m["role"] == "user")
             said = re.sub(r"(아침|점심|저녁)(?:은|엔|에는|에|으로|으로는|메뉴로|밥으로)? ", lambda m: m[0] if m[1] in asked else "", said)

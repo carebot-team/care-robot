@@ -2749,13 +2749,13 @@ SAME_MEANING = ("\n[규칙] 이번 대답에 담을 뜻: {rule}\n"
 # 춥고 더운 말과 그리운 말은 "시원한 곳에서 벗으시고", "제가 들려드릴 이야기 있으신가요?"처럼 어긋나서 정해 둔 그대로 한다 (12/31)
 # 완성된 문장을 보여 주면 그대로 베낀다 (43개 중 30개쯤, 12/31). 그래서 뜻만 메모처럼 적는다. (정해 둔 말에 든 낱말, 뜻, 꼭 들어갈 말)
 MEANINGS = [
-    ("말씀 기다리고|여기 있었어요", "어르신 말씀을 기다리고 있었다는 것, 지금 뭐 하고 계셨는지 여쭤보기", "기다|있었"),
+    ("말씀 기다리고|여기 있었어요", "말씀을 기다리고 있었다는 것, 뭐 하고 계셨는지 여쭤보기", "기다|있었"),
     ("어디 안 가요|저 여기 있어요", "아무 데도 가지 않는다는 것, 안심시켜 드리기", "있을게|안 가|안 떠나|걱정"),
-    ("이야기 나눌 때가", "모비는 어르신과 이야기 나눌 때가 제일 좋다는 것, 언제든 불러 달라는 것", "이야기"),
+    ("이야기 나눌 때가", "저는 이야기 나눌 때가 제일 좋다는 것, 언제든 불러 달라는 것", "이야기"),
     ("생신", "생신을 축하드리기, 오늘 맛있는 것을 드셨는지 여쭤보기", "축하"),
     ("아니에요", "그렇지 않다고 다독여 드리기, 무슨 일이 있으셨는지 가볍게 여쭤보기", "아니|그렇지 않|그런 말씀"),
-    ("혼자 계시면|이야기 많이 해요", "혼자 계시면 적적하실 때도 있겠다는 것, 언제든 모비를 불러 달라는 것", "불러|이야기|말씀"),
-    ("정신없이", "정신없이 지나가는 날도 있다는 것, 밥은 챙겨 드셨는지 여쭤보기", "드셨|식사"),
+    ("혼자 계시면|이야기 많이 해요", "혼자 계시면 적적하실 때도 있겠다는 것, 언제든 저를 불러 달라는 것", "불러|이야기|말씀"),
+    ("정신없이", "정신없이 지나가는 날도 있다는 것, 밥은 챙겨 드셨는지 여쭤보기", "정신없[^.?!]*[.!?] *[^.?!]*드셨"),
 ]
 FIXED_ONLY = re.compile(r"119|112|109|병원|가족분")          # 도움받을 곳을 알려 드리는 말은 그대로
 ACT_COMMON = re.compile(r"앉아|천천히|좋아하|젊었|하나씩|저한테|옛날|들려|한$|몇|장$|칸$|줄$|주에|이번|있었|보기|쓰기|하기|듣기|적기|적어|그려|그리|읽기|마시기|따뜻|짧은|같은|것$|다시|때$|일$|할$|살던|나오는|가까운|좋은")
@@ -2773,7 +2773,7 @@ def in_my_words(line, user_text):
 
 def own_words(line, user_text, act=None):
     """정해 둔 말과 같은 뜻으로 Gemma가 새로 지은 말. 끊겼거나 뜻이 달라졌으면 정해 둔 말"""
-    meaning = (None, f"'{act}' 권하기 ('어떠세요?'처럼 가볍게), 왜 좋은지 짧은 한마디", "") if act else next((m for m in MEANINGS if re.search(m[0], line)), None)
+    meaning = (None, f"'{act}' 권하기 ('어떠세요?'처럼 가볍게), 좋은 점은 이것 하나만: {idea_line(act).split('? ', 1)[-1]}", "들려주" if "저한테" in act else "") if act else next((m for m in MEANINGS if re.search(m[0], line)), None)
     if not OWN_WORDS or PROMPT_STYLE != "pc" or slm_route()[1] or not meaning or not act and FIXED_ONLY.search(line):
         return line
     try:
@@ -2793,6 +2793,8 @@ def own_words(line, user_text, act=None):
              or re.search(r"규칙|시라|메모|할머니|할아버지|저도? 어르신|돌아가|단정|저희|권해|권하|드릴게요|드릴까요|앉아 있을게|지켜보|소중한|되살", said)
              or re.search(r"(?:같이|함께|저랑) ?[^.?!]*(?:볼까|할까|해요|하실|보시|어떠)", said)
              or meaning[2] and not re.search(meaning[2], said)
+             or re.search(r"힐링|튼튼|드릴 거예요|사람 없이|는지요|아니세요|모비 불러|(?:이야기|노래|방송)[가이] 어떠", said)
+             or act and "마음이 편" in said and "마음이 편" not in line
              or act and re.search(r"저랑|같이|함께|어르신|옆에|날씨|햇살|햇볕|무슨", said)
              or drop_made_up(said, user_text, [], False) != said)
     if wrong:
@@ -3137,7 +3139,7 @@ def pc_line(st, user_text, history, user_id, fallback):
     def unfit(said):
         """말은 되지만 지금 하기에는 어긋난 대답인지"""
         if choosing:                       # 권하는 문장이 걸러지고 이유만 남은 것도 버린다 (12/31 "몸을 녹이면서 이야기 나누기 좋아요.")
-            return suggested_before(said) or not offers(said) or bool(ODD_OFFER.search(said) or re.match(r"\W*어떠", said) or food and (PLAIN_FOOD.search(said) or re.search(r"(?<![가-힣])차(?:를)? ?(?:한|어떠)|커피|녹차|보리차", said)))
+            return suggested_before(said) or not offers(said) or bool(ODD_OFFER.search(said) or re.match(r"\W*어떠", said) or re.search(r"(?<!얼마나 )(?:맛있|좋|든든)[가-힣]{0,2}지 몰라", said) or food and (PLAIN_FOOD.search(said) or re.search(r"(?<![가-힣])차(?:를)? ?(?:한|어떠)|커피|녹차|보리차", said)))
         if re.search(r"(?:읽어|들려|틀어) ?(?:드릴|줄)(?:까요|게요)", said):        # "좋아"에 "어떤 이야기부터 읽어 드릴까요?" (12/31)
             return True
         if not looking and stiff(said):

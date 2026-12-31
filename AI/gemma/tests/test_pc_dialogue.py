@@ -223,6 +223,13 @@ class PcDialogue(unittest.TestCase):
         good = "친구분께 전화 한 통 어떠세요? 목소리를 들으면 좋으실 거예요."
         self.assertEqual(self.idea("친구에게 전화하기", "친구분께 전화 한번 어떠세요? 얼굴 보고 이야기하면 시간이 금방 가실 거예요.", good), good)
 
+    def test_what_else_after_an_old_opening(self):
+        self.reply("할 말이 없네", "요즘 어떤 노래를 들으세요?")
+        self.reply("오늘 시장 다녀왔어", "뭐 사셨어요?")
+        self.assertEqual(self.reply("너는 뭘 할 수 있어?"), rr.CAN_DO)
+        self.assertIn(self.reply("또 뭐 있어?"), rr.MORE_CAN_DO)
+        self.assertIn("모르겠", self.reply("대통령이 누구야?", "죄송하지만, 제가 대통령이 누구인지에 대한 정보는 가지고 있지 않아요."))
+
     def test_tea_is_not_dinner(self):
         self.assertEqual(self.reply("저녁 뭐 먹을까?", "따뜻한 차 한 잔 어떠세요?", "잔치국수 어떠세요?"), "잔치국수 어떠세요?")
 

@@ -2866,7 +2866,7 @@ def pc_line(st, user_text, history, user_id, fallback):
         text = re.sub(r"(?<![가-힣])(팔았|했)어요\?", lambda m: {"팔았": "파셨", "했": "하셨"}[m[1]] + "어요?", text)
         text = re.sub(r"^(천만에요[.!]) *(?:또|더) [^.?!]*\?", r"\1", text)         # 상담원 같은 말
         text = re.sub(r"(?:무엇을|뭘) 도와드릴까요\?", "오늘은 어떻게 지내셨어요?", text)
-        if re.search(r"정보가 없|직접 알 수가? 없|어떤 나라의", text):
+        if re.search(r"정보(?:가|는|도)? ?(?:없|가지고 있지)|직접 알 수가? 없|어떤 나라의", text):
             text = "죄송해요, 그건 제가 잘 모르겠어요."
         if feeling:
             text = re.sub(r"괜찮아(?=[.!]|$)", "괜찮아요", text)
@@ -2900,6 +2900,7 @@ def pc_line(st, user_text, history, user_id, fallback):
             re.search("질문|물어|할말|무슨말|대화.*(모르겠|막막)", text) or guide.last_was_opening and text.startswith(("다른", "또"))):
         guide.previous = guide.last_was_opening = True         # "할 말이 없네"도 "뭘 물어봐야 하지?"처럼
         return starter_answer("뭘 물어봐야 하지?")              # Guide.opening은 켤 때마다 같은 주제로 시작해서 쓰지 않는다
+    guide.last_was_opening = False              # 남겨 두면 한참 뒤의 "또 뭐 있어?"에도 새 질문을 꺼낸다 (12/31)
     more = guide.previous
     guide.previous = not prompts.needs_local_evidence(user_text) and guide.eligible(user_text, prompts.request_kind(user_text))
     if guide.previous:

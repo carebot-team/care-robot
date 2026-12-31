@@ -43,6 +43,7 @@ sb_x1 = x_ci;  sb_x0 = spk_front_from_edge() + spk_ear_x[1];   // 기둥 앞뒤
 sb_w = 10;                                // 기둥 폭
 sb_in = 3.6;  sb_out = 5;                 // 기둥 높이: 나사에서 스피커 몸체 쪽, 바깥쪽 (몸체 끝까지 3.95)
 sb_nut_t = m3_nut_h + 0.3;                // 너트 홈 두께
+sb_nut_x = min(x_ci - sb_nut_t, sb_x0 + 1.6);   // 너트 홈 뒤 면: 귀에서 1.6 벽 (M3x8이 닿게)
 sb_blind = 0.6;                           // 나사 끝이 앞판 안으로 들어가는 깊이 (겉면 1.0 남음)
 function cover_inner_x() = x_ci;
 
@@ -92,8 +93,8 @@ module front_cover() {
         // 스피커 나사 구멍 + 너트 홈
         for (s = [-1, 1]) translate([0, 0, spk_z + s * spk_ear_pitch / 2]) {
             translate([sb_x0 - 1, 0, 0]) rotate([0, 90, 0]) cylinder(d = m3_hole, h = x_ci + sb_blind - sb_x0 + 1, $fn = 24);
-            translate([x_ci - sb_nut_t, 0, 0]) rotate([0, 90, 0]) rotate([0, 0, 90]) cylinder(d = (m3_nut_af + c) / cos(30), h = sb_nut_t, $fn = 6);
-            translate([x_ci - sb_nut_t, -sb_w, -(m3_nut_af + c) / 2]) cube([sb_nut_t, sb_w, m3_nut_af + c]);
+            translate([sb_nut_x, 0, 0]) rotate([0, 90, 0]) rotate([0, 0, 90]) cylinder(d = (m3_nut_af + c) / cos(30), h = sb_nut_t, $fn = 6);
+            translate([sb_nut_x, -sb_w, -(m3_nut_af + c) / 2]) cube([sb_nut_t, sb_w, m3_nut_af + c]);
         }
         // 나사 구멍 + 앞에서 들어가는 머리 구멍 (기둥 바닥 boss_floor만 남김)
         for (z = scr_zs, s = [-1, 1]) translate([0, s * scr_y, z]) rotate([0, 90, 0]) {
@@ -130,7 +131,7 @@ module cover_anchors_assembled() {
     }
 }
 
-assert(x_ci - sb_nut_t - sb_x0 >= 0.8, "10 스피커 기둥의 너트 턱이 너무 얇습니다");
+assert(sb_nut_x - sb_x0 >= 0.8, "10 스피커 기둥의 너트 턱이 너무 얇습니다");
 assert(x_ci > spk_front_from_edge(), "10 커버가 스피커 앞면에 닿습니다");
 assert(a_y0 > a_tab_y - 6 && scr_y - (m3_nut_af + c) / 2 > a_tab_y + (m3_nut_af + c) / 2 + 0.8, "10b 너트 홈이 판 귀 볼트에 닿습니다");
 assert(z_bot > tb_lidar_top + 3, "10 커버가 라이다 높이까지 내려옵니다");

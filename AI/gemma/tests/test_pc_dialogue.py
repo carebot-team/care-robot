@@ -251,8 +251,10 @@ class PcDialogue(unittest.TestCase):
         rr.proverb_start()
         rr._proverb["now"] = ("원숭이도", "나무에서 떨어진다")
         self.assertTrue(self.reply("나무에서 떨어진다").startswith("맞아요"))
-        rr._proverb["now"] = None
+        self.assertTrue(rr.proverb_start() and self.reply("그만하자").startswith("네, 여기까지"))
+        self.assertIsNone(rr._proverb["now"])
         self.assertNotIn("속담", self.reply("다른 놀이 하자", "손뼉 치며 노래해 보시는 건 어떠세요?"))      # 싫다고 하시면 모델이 다른 것을
+        self.assertNotIn("속담", self.reply("다른 놀이 하자", *["옛날이야기 들려드릴까요?"] * 3))
 
     def test_how_question_points_to_the_last_idea(self):
         idea = "역할극 어떠세요? 재미있어요."

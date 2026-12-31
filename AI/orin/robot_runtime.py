@@ -2475,7 +2475,9 @@ def proverb_answer(text):
     """속담 문제에 대한 대답이면 맞았는지 말하고 다음 문제. 놀이 중이 아니거나 다른 이야기면 None"""
     now, _proverb["now"] = _proverb["now"], None
     text = text or ""
-    if not now or time.time() > _proverb["until"] or DANGER_TALK.search(text) and "떨어" not in text or is_refusal(text) or BOTHERED.fullmatch(text) or re.search("그만|재미없|힘들", text):
+    if now and time.time() <= _proverb["until"] and re.search(r"그만|안 ?할래|재미없|끝내", text) and not DANGER_TALK.search(text):
+        return "네, 여기까지 해요. 또 하고 싶으시면 놀자고 말씀해 주세요."
+    if not now or time.time() > _proverb["until"] or DANGER_TALK.search(text) and "떨어" not in text or is_refusal(text) or BOTHERED.fullmatch(text) or "힘들" in text:
         return None
     if SAY_AGAIN.fullmatch(text):
         _proverb["now"], _proverb["until"] = now, time.time() + PROVERB_SEC
@@ -2660,7 +2662,7 @@ def pc_line(st, user_text, history, user_id, fallback):
         line = (play if _doing["play"] else "좋아요! 천천히 시작해 보세요.") if accepted else "서두르지 말고 하고 싶은 만큼만 하세요."
     line = line or ("" if choosing and (not offers(spare) or food and PLAIN_FOOD.search(spare)) else spare)
     if choosing:
-        line = line or f"{'에이, 그럼 ' if refusing else ''}{next_food() if food else random.choice(PLAYS) if PLAY.search(user_text) else next_idea()} 어떠세요?"
+        line = line or f"{'에이, 그럼 ' if refusing else ''}{next_food() if food else PLAYS[0] if PLAY.search(user_text) and not suggested_before(PLAYS[0]) else next_idea()} 어떠세요?"
         _suggested.remember(line)
     if feeling and line:
         _felt.remember(line)

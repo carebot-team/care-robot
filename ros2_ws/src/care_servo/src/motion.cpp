@@ -21,7 +21,9 @@ static constexpr double FOLLOW_GAIN = 0.5;      // 쳐다보기: 한 번에 오�
 static constexpr double FOLLOW_DEADBAND = 2.0;  // 이보다 작은 오차는 무시 (도)
 static constexpr double MAX_DT = 0.1;           // 한 번에 계산하는 시간 상한 (초)
 
-static constexpr double START_SPEED = 30.0;     // 켤 때 처음 자세를 잡는 속도 (도/초)
+static constexpr double START_SPEED = 30.0;     // 켤 때 처음 자세를 잡거나, 밀렸다가 돌아오는 속도 (도/초)
+static constexpr double GOAL_STILL = 0.5;       // 목표가 이보다 느리게 바뀌면(도/초) 멈춘 것으로 본다
+static constexpr double REST_AFTER = 0.5;       // 목표에 닿고 이만큼(초) 지나면 쉬는 것으로 본다
 
 static double degrees(double rad) { return rad * 180.0 / PI; }
 static double limit(int joint, double value) { return std::clamp(value, JOINTS[joint].low, JOINTS[joint].high); }
@@ -182,10 +184,15 @@ std::pair<Pose, Pose> Motion::step(double now, double dt) {
     Pose velocity{};
     double left = 0;
     for (int joint = 0; joint < JOINT_COUNT; ++joint) {
-        const double most = (starting_ ? std::min(START_SPEED, max_speed_[joint]) : max_speed_[joint]) * dt;
+        const bool still = std::fabs(goal[joint] - goal_[joint]) <= GOAL_STILL * dt;
+        if (!still || (!resting_[joint] && std::fabs(goal[joint] - current[joint]) > 0.5)) busy_at_[joint] = now;
+        resting_[joint] = now - busy_at_[joint] >= REST_AFTER;
+        goal_[joint] = goal[joint];
+        const bool slow = starting_ || resting_[joint];
+        const double most = (slow ? std::min(START_SPEED, max_speed_[joint]) : max_speed_[joint]) * dt;
         const double delta = std::clamp(goal[joint] - current[joint], -most, most);
         current[joint] += delta;
-        velocity[joint] = dt > 0 ? delta / dt : 0;
+        velocity[joint] = dt > 0 && !resting_[joint] ? delta / dt : 0;     // 쉬는 관절은 쉴 때의 약한 토크로만 돌아온다
         left = std::max(left, std::fabs(goal[joint] - current[joint]));
     }
     if (left < 0.5) starting_ = false;

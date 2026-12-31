@@ -38,8 +38,8 @@ public:
     ArmServos(Transport& port, std::ostream& out, Configs configs, TorqueShare share, double hold);
 
     // 목표 각도(도), 그 속도(도/초), 몸짓의 토크 제한(%, 없으면 0)을 보내고 실제 각도를 돌려준다. 막히면 모두 멈추고 ServoError.
-    // 이 객체가 사라질 때 토크를 끈다.
-    const Partial& write(const Pose& targets, const Pose& velocity, double torque);
+    // resting인 관절은 밀려도 막힌 것으로 보지 않는다(Motion::resting). 이 객체가 사라질 때 토크를 끈다.
+    const Partial& write(const Pose& targets, const Pose& velocity, double torque, const std::array<bool, JOINT_COUNT>& resting);
     const Partial& positions() const { return positions_; }
     const Partial& amps() const { return amps_; }       // 서보가 알려 준 내부 전류 (A)
 

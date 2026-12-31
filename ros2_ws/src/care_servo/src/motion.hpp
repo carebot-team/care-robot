@@ -63,6 +63,8 @@ public:
     std::pair<Pose, Pose> step(double now, double dt);
     // 실제 서보 각도를 받아, 계산한 자세가 실제보다 lead도 넘게 앞서가지 않게 한다
     void sync(const Partial& actual, double lead);
+    // 자세를 잡고 쉬는 관절인지. 이때 벌어지는 것은 막힌 것이 아니라 사람이 밀거나 무게로 처진 것이다
+    const std::array<bool, JOINT_COUNT>& resting() const { return resting_; }
 
     // 지금 하는 몸짓의 토크 제한 (%). 몸짓이 없으면 0
     double torque() const;
@@ -77,6 +79,8 @@ private:
     Gestures gestures_;
     std::string gaze_mode_ = "hold", gesture_ = "none", held_name_ = "none";
     bool starting_ = false;
+    std::array<bool, JOINT_COUNT> resting_{};
+    Pose goal_{}, busy_at_{};       // 직전 목표, 마지막으로 목표가 바뀌었거나 아직 가는 중이던 시각
     double gaze_[2] = {0, 0};       // 시선이 정한 목 방향 (몸짓 전)
     double gesture_start_ = 0, search_start_ = 0;
     Partial release_;               // none이 왔을 때의 자세. 여기서 0°로 천천히 돌아간다

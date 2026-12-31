@@ -96,7 +96,7 @@ void ArmServos::share_torque(const Pose& targets, const Pose& velocity, double t
         }
 }
 
-const Partial& ArmServos::write(const Pose& targets, const Pose& velocity, double torque) {
+const Partial& ArmServos::write(const Pose& targets, const Pose& velocity, double torque, const std::array<bool, JOINT_COUNT>& resting) {
     share_torque(targets, velocity, torque);
     for (auto& [joint, c] : configs_) {
         const State s = read_state(bus_, c.id);
@@ -106,7 +106,8 @@ const Partial& ArmServos::write(const Pose& targets, const Pose& velocity, doubl
         if (!std::isfinite(targets[joint])) throw ServoError(fmt("%s: 목표 각도가 숫자가 아닙니다", JOINTS[joint].name));
         const double goal = std::clamp(targets[joint], actual - LEAD_MAX, actual + LEAD_MAX);
         set_joint(joint, goal);
-        if (jam_[joint].update(now_s(), goal, actual)) {
+        if (resting[joint]) jam_[joint] = {};
+        else if (jam_[joint].update(now_s(), goal, actual)) {
             for (auto& [other, oc] : configs_) freeze(bus_, oc.id, std::clamp(oc.to_servo(positions_[other]), 0.0, 4095 * STEP));
             throw ServoError(fmt("막힘 감지: %s, %+.0f°에서 멈춤 (목표 %+.0f°). 자동으로 다시 시도하지 않습니다. "
                                  "걸린 것을 치우고 다시 실행하세요", JOINTS[joint].name, actual, targets[joint]));

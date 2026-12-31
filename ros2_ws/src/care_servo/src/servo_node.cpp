@@ -95,7 +95,7 @@ private:
         const double now = now_s(), dt = now - last_tick_;
         last_tick_ = now;
         auto [pose, velocity] = motion_->step(now, dt);
-        const Partial& actual = servos_->write(pose, velocity, motion_->torque());
+        const Partial& actual = servos_->write(pose, velocity, motion_->torque(), motion_->resting());
         motion_->sync(actual, LEAD_MAX);
         for (auto& [joint, angle] : actual) pose[joint] = angle;    // 계산값 대신 읽은 각도를 알린다
 

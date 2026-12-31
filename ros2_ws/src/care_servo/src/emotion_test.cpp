@@ -116,7 +116,7 @@ static int run(const Options& o) {
         const double now = now_s();
         const auto [pose, velocity] = motion.step(now, now - last);
         last = now;
-        const Partial actual = servos.write(pose, velocity, motion.torque());
+        const Partial actual = servos.write(pose, velocity, motion.torque(), motion.resting());
         motion.sync(actual, LEAD_MAX);
         for (auto& [joint, angle] : actual) {
             low[joint] = std::min(low.count(joint) ? low[joint] : angle, angle);

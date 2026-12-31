@@ -2,8 +2,8 @@
 //
 // 토픽과 움직임은 care_hardware의 servo_node(Python, 가짜 서보)와 같다. 둘 중 하나만 켠다.
 // 통신 끊김, 과열, 전압 이상, 서보 오류면 토크를 끄고 종료 코드 1로 끝난다. 스스로 다시 시작하지 않는다.
-// 막히면 그 동작을 버리고 3초 쉰 뒤 보던 쪽을 다시 본다. 1분 안에 3번 막히면 위와 같이 끝난다.
-// 쉰 뒤 10초 안에 또 막히면 같은 막힘으로 보고, 세지 않는 대신 6초, 12초로 더 쉰다.
+// 막히면 그 동작을 버리고 3초 쉰 뒤 보던 쪽을 다시 본다. 1분 안에 따로 3번 막히면 위와 같이 끝난다.
+// 쉰 뒤 10초 안에 또 막히면(다른 관절이라도) 같은 막힘으로 보고 6초, 12초로 더 쉬되, 5번을 넘어 계속 풀리지 않으면 끝난다.
 #include "settings.hpp"
 
 #include <algorithm>
@@ -98,18 +98,25 @@ private:
         RCLCPP_INFO(get_logger(), "표현 받음: 표정 %s, 몸짓 %s, 시선 %s", msg.face.c_str(), gesture.c_str(), gaze.c_str());
     }
 
-    // 막히면 그 자리에 멈춰 쉰다. 1분 안에 따로 3번 막히면 ServoError
+    // 막히면 그 자리에 멈춰 쉰다. 1분 안에 따로 3번 막히거나, 같은 막힘이 계속 풀리지 않으면 ServoError
     void rest_after_jam(const JamError& e, double now) {
-        // 손이 계속 잡고 있으면 쉬고 나서 곧 또 막힌다. 새로 센 것이 아니라 더 오래 쉰다
-        const bool same = jam_times_.size() > 0 && now - cooldown_until_ < JAM_SAME_S;
-        rest_s_ = same ? std::min(rest_s_ * 2, JAM_COOLDOWN_MAX_S) : JAM_COOLDOWN_S;
+        while (!jam_times_.empty() && now - jam_times_.front() > JAM_WINDOW_S) jam_times_.pop_front();
+
+        // 안고 있으면 쉬고 나서 곧 또 막히고, 만지는 곳에 따라 막히는 관절도 바뀐다. 새로 세지 않고 더 오래 쉰다
+        const bool same = cooldown_until_ > 0 && now - cooldown_until_ < JAM_SAME_S;
+        if (same && same_streak_ >= JAM_SAME_MAX)
+            throw ServoError(fmt("같은 막힘이 %d번 넘게 풀리지 않아 멈춥니다 (%s). 걸린 것을 치우고 다시 실행하세요", JAM_SAME_MAX, e.what()));
+        if (same) ++same_streak_;
+        const double rest_s = same ? std::min(rest_s_ * 2, JAM_COOLDOWN_MAX_S) : JAM_COOLDOWN_S;
         if (!same) {
-            while (!jam_times_.empty() && now - jam_times_.front() > JAM_WINDOW_S) jam_times_.pop_front();
+            same_streak_ = 0;
             jam_times_.push_back(now);
             if (int(jam_times_.size()) >= JAM_LIMIT)
                 throw ServoError(fmt("%d초 안에 %d번 막혀 멈춥니다 (%s). 걸린 것을 치우고 다시 실행하세요",
                                      int(JAM_WINDOW_S), JAM_LIMIT, e.what()));
         }
+        rest_s_ = rest_s;
+
         resume_.reset();
         if (motion_->gaze_mode() != Expression::GAZE_HOLD) {    // 보던 쪽은 쉰 뒤에 다시 본다
             resume_.emplace();
@@ -118,9 +125,11 @@ private:
         }
         servos_->recover_jam();
         motion_->abort_to(servos_->positions(), now);
-        cooldown_until_ = now + rest_s_;
-        RCLCPP_WARN(get_logger(), "%s -> 동작을 버리고 %.0f초 쉽니다 (%zu/%d회%s)", e.what(), rest_s_,
-                    jam_times_.size(), JAM_LIMIT, same ? ", 이어서 막힘" : "");
+        cooldown_until_ = now + rest_s;
+        const std::string detail = same
+            ? fmt("이어서 막힘 %d/%d", same_streak_, JAM_SAME_MAX)
+            : fmt("%zu/%d회", jam_times_.size(), JAM_LIMIT);
+        RCLCPP_WARN(get_logger(), "%s -> 동작을 버리고 %.0f초 쉽니다 (%s)", e.what(), rest_s, detail.c_str());
     }
 
     // 막히기 전이나 쉬는 동안 온 마지막 시선을 따른다. 몸짓은 늦었으니 하지 않고 0°로 돌아온다
@@ -133,7 +142,9 @@ private:
     }
 
     void on_people(const PersonArray& msg) {
-        if (now_s() < cooldown_until_) return;
+        const double now = now_s();
+        if (now < cooldown_until_) return;
+        if (resume_) after_cooldown(now);
         std::vector<std::pair<std::string, Point>> people;
         for (auto& p : msg.people) people.push_back({p.person_id, {p.position.x, p.position.y, p.position.z}});
         if (auto position = pick_person(people, target_person_, msg.header.frame_id))
@@ -174,11 +185,12 @@ private:
         was_moving_ = moving;
     }
 
-    static constexpr double JAM_COOLDOWN_S = 3.0;   // 막힌 뒤 새 명령을 받지 않고 쉬는 시간 (초)
+    static constexpr double JAM_COOLDOWN_S = 3.0;       // 막힌 뒤 새 명령을 받지 않고 쉬는 시간 (초)
     static constexpr double JAM_COOLDOWN_MAX_S = 12.0;  // 이어서 막히면 두 배씩 늘려 여기까지 쉰다
-    static constexpr double JAM_SAME_S = 10.0;      // 쉰 뒤 이 안에 또 막히면 같은 막힘으로 본다
-    static constexpr double JAM_WINDOW_S = 60.0;    // 이 시간 안에
-    static constexpr int JAM_LIMIT = 3;             // 이 횟수만큼 막히면 끝낸다
+    static constexpr double JAM_SAME_S = 10.0;          // 쉰 뒤 이 안에 또 막히면 같은 막힘으로 본다
+    static constexpr int JAM_SAME_MAX = 5;              // 같은 막힘도 이 횟수를 넘어 계속 풀리지 않으면 끝낸다 (약 1분)
+    static constexpr double JAM_WINDOW_S = 60.0;        // 이 시간 안에
+    static constexpr int JAM_LIMIT = 3;                 // 이 횟수만큼 따로 막히면 끝낸다
 
     Settings settings_;
     std::optional<Motion> motion_;
@@ -186,8 +198,9 @@ private:
     std::unique_ptr<ArmServos> servos_;     // port_보다 먼저 사라지며 토크를 끈다
     std::string target_person_;
     std::deque<double> jam_times_;
-    std::optional<Expression> resume_;      // 막힌 뒤 쉬고 나서 따를 시선 (막히기 전 것이나 쉬는 동안 온 마지막 것)
     double rest_s_ = 0;                     // 마지막으로 쉰 시간 (초)
+    std::optional<Expression> resume_;      // 막힌 뒤 쉬고 나서 따를 시선 (막히기 전 것이나 쉬는 동안 온 마지막 것)
+    int same_streak_ = 0;                   // 이어서 막혀 쉰 연속 횟수
     double log_every_ = 1, last_log_ = 0, last_tick_ = 0, cooldown_until_ = 0;
     bool was_moving_ = false;
     rclcpp::Subscription<Expression>::SharedPtr expression_sub_;

@@ -233,6 +233,13 @@ void Motion::sync(const Partial& actual, double lead) {
 }
 
 void Motion::abort_to(const Partial& actual, double now) {
+    Partial low, high;      // 하던 몸짓이 관절마다 움직이는 범위. shake처럼 방향이 바뀌는 중에 막혀도 몸짓 몫을 알 수 있다
+    if (const auto it = gestures_.find(gesture_); it != gestures_.end())
+        for (auto& [_, frame] : it->second.frames)
+            for (auto& [joint, angle] : frame) {
+                low[joint] = std::min(get(low, joint), angle);
+                high[joint] = std::max(get(high, joint), angle);
+            }
     gesture_ = "none";
     held_name_ = "none";
     release_.clear();
@@ -244,8 +251,12 @@ void Motion::abort_to(const Partial& actual, double now) {
         const double clamped = limit(joint, angle);
         current[joint] = actual_[joint] = clamped;
         has_actual_[joint] = true;
-        // 목은 시선과 몸짓을 나눠 둔다. 모두 시선으로 두면 다음 none에도 고개가 막힌 자리에 남는다
-        if (joint <= NECK_TILT && gaze_mode_ != "hold") gaze_[joint] = limit(joint, clamped - get(pose_, joint));
+        // 목은 시선과 몸짓을 나눠 둔다. 몸짓이 막힌 오차를 시선에 반대로 떠넘기지 않는다
+        if (joint <= NECK_TILT && gaze_mode_ != "hold") {
+            const double p = get(pose_, joint);
+            const double h = std::clamp(clamped - gaze_[joint], std::min(get(low, joint), p), std::max(get(high, joint), p));
+            gaze_[joint] = limit(joint, clamped - h);
+        }
         held_[joint] = clamped - (joint <= NECK_TILT ? gaze_[joint] : 0);
     }
     gaze_mode_ = "hold";

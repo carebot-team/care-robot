@@ -52,7 +52,7 @@ module view() {
         translate([0, y * (d435_l - d435_h) / 2, d435_h / 2]) rotate([0, 90, 0]) cylinder(d = d435_h, h = d435_d);
     if (g == "sts1_L" || g == "sts1_R") sh1(s) rotate([0, 0, 180]) rotate([90, 0, 0]) dummy_sts3215_full();
     if (g == "sts2_L" || g == "sts2_R") sh2(s) translate([0, lift_y, shoulder_lift_axis()[0] + sts_shaft_x]) rotate([0, 90, 0]) dummy_sts3215_full();
-    if (g == "sts_pan") neck_pan() translate([-sts_shaft_x, 0, neck_pan_servo_z() + sts_t / 2]) dummy_sts3215_full(idler = false);
+    if (g == "sts_pan") neck_pan() translate([-sts_shaft_x, 0, neck_pan_servo_z() + sts_tk / 2]) dummy_sts3215_full(idler = false);
     if (g == "sts_tilt") translate([neck_x, 0, tilt_z0]) translate([-sts_shaft_x, 0, neck_tilt_axis_z()]) rotate([90, 0, 0]) dummy_sts3215_full();
 }
 // 상체는 assembly 좌표라 버거 좌표로 옮긴다

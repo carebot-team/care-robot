@@ -11,12 +11,14 @@
 include <../params.scad>
 use <../lib/common.scad>
 use <../lib/dummies.scad>
+use <../lib/servo.scad>
 
 part = "print";      // "print" = 출력 배치 4개, "L" = 조립 위치의 L (05a + 05b)
 show_dummy = false;
 
 c       = fit_clear;
 cheek_t = 3;         // 볼 두께. 서보 M2 = cheek_t + 3 → M2x6
+pad_t   = 1;         // 아랫면 쪽 볼을 판 자리에서 더 두껍게 (판 자리를 1.8 파내므로)
 wall_t  = 3;
 top_t   = 3;
 disc_t  = 4;         // 05b 혼 판 두께. 혼 나사 M3 = disc_t + 2 → M3x6
@@ -24,10 +26,11 @@ tube_r  = 13;        // 05b 관 바깥 반지름. 1축이 돌 때 이 원 안만
 bore_r  = 10.5;      // 관 안 (혼 나사 머리 Ø5.5가 반지름 6.9에 있음 → 9.7)
 
 // ---------- 05a 받침 ----------
-a_in   = sts_t / 2 + c;               // 서보 면 |y| (받침 좌표)
+a_in   = sts_tk / 2 + c;              // 서보 면 |y| (받침 좌표)
 a_x0   = 8;                           // 볼 뒤 끝. 커넥터(x +1.6)·혼(뒤 x -12.5, 칼라 r11)은 비움
 a_x1   = sts_l / 2 + c + 3;           // 앞 벽 앞면
 a_zb   = -sts_w / 2 - sh_base_t;      // 받침 바닥 = 2층 판 윗면
+a_pad_x = -sts_panel_bot[0] + 0.8;     // 두꺼운 볼 끝 x (나사 머리 앞까지)
 a_fl_y = -(sh_pitch_y - 1.5);         // 안쪽 날개 끝 (로봇 가운데에서 1.5mm)
 a_slot_y = 1.5 + 2 + sh_slot_len / 2 - sh_pitch_y;   // 긴 홈 가운데 y
 a_slot_x = [10.3, 22.3];              // 2층 큰 구멍 앞뒤 43, 55 (|좌우| 6). 서보 가운데는 층 가운데에서 32.7 앞
@@ -50,12 +53,15 @@ module shoulder_cradle() {
             translate([a_wx0, a_fl_y, a_zb]) cube([a_x1 - a_wx0, -a_fl_y - a_in, sh_base_t]);
             // 양 볼 (앞쪽 절반)
             for (s = [-1, 1]) translate([a_x0, s > 0 ? a_in : -a_in - cheek_t, a_zb]) cube([a_x1 - a_x0, cheek_t, sh_base_t + sts_w]);
+            translate([a_x0, -a_in - cheek_t - pad_t, a_zb]) cube([a_pad_x - a_x0, pad_t + 1, sh_base_t + sts_w]);
             // 앞 벽 (낮게)
             translate([sts_l / 2 + c, -a_in - cheek_t, a_zb]) cube([3, 2 * (a_in + cheek_t), sh_base_t + sts_w / 2]);
         }
         // 볼 M2: 바깥 볼 = 서보 출력면 구멍, 안쪽 볼 = 아랫면 구멍 (뒤쪽 것만, 앞쪽 것은 혼·커넥터 근처)
         for (h = sts_case_holes_top) if (h[0] < -10) translate(a_pt(h) + [0, a_in + cheek_t / 2, 0]) td_along_y(sts_case_screw_hole, cheek_t + 2);
         for (h = sts_case_holes_bot) if (h[0] < -10) translate(a_pt(h) - [0, a_in + cheek_t / 2, 0]) td_along_y(sts_case_screw_hole, cheek_t + 2);
+        // 서보 판이 지나갈 자리
+        rotate([0, 0, 180]) rotate([90, 0, 0]) sts_panel_relief(c);
         // 판 고정 M3 긴 홈 (y 방향)
         for (x = a_slot_x) translate([x, a_slot_y, 0]) rotate([0, 0, 90]) slot(m3_hole, sh_slot_len);
     }
@@ -68,7 +74,7 @@ b_yc  = sh_lift_y_in + sts_w / 2;            // 2축 서보 가운데 y
 b_yo  = sh_lift_y_in + sts_w + c;            // 바깥 끝
 b_zc  = sh_lift_dz + sts_shaft_x;            // 2축 서보 가운데 z (출력축이 아래쪽 끝)
 b_ztop = b_zc + sts_l / 2 + c;               // 서보 위 끝 + 여유 = 윗판 아랫면
-b_xin = sts_t / 2 + c;                       // 볼 안쪽 면 |x|
+b_xin = sts_tk / 2 + c;                      // 볼 안쪽 면 |x|
 b_zf0 = sh_lift_dz + sts_collar_d / 2 + 1.5; // 앞 볼 아래 끝: 출력 칼라 위
 b_zb0 = b_zc - sts_conn_x + sts_conn_w / 2 + 1.5;   // 뒤 볼 아래 끝: 아랫면 커넥터 위
 b_zw0 = -tube_r;                             // 안쪽 벽 아래 끝
@@ -76,7 +82,7 @@ b_zw0 = -tube_r;                             // 안쪽 벽 아래 끝
 // 서보 몸체 좌표 → 05b 좌표: 서보 길이 x는 아래(-z), 폭 y는 바깥(+y), 출력 z는 앞(+x)
 function b_pt(h) = [0, b_yc + h[1], b_zc - h[0]];
 
-function shoulder_lift_box() = [[-b_xin - cheek_t, b_yh, b_zw0], [2 * (b_xin + cheek_t), b_yo - b_yh, b_ztop + top_t - b_zw0]];
+function shoulder_lift_box() = [[-b_xin - cheek_t - pad_t, b_yh, b_zw0], [2 * (b_xin + cheek_t) + pad_t, b_yo - b_yh, b_ztop + top_t - b_zw0]];
 function shoulder_tube() = [tube_r, b_yh, b_yw + wall_t];   // 반지름, y 시작, y 끝
 function shoulder_lift_axis() = [sh_lift_dz, b_yc];          // 2축 축 (z, y)
 
@@ -92,6 +98,7 @@ module shoulder_lift_bracket() {
             // 앞 볼 (출력면), 뒤 볼 (아랫면)
             translate([b_xin, b_yw, b_zf0]) cube([cheek_t, b_yo - b_yw, b_ztop + top_t - b_zf0]);
             translate([-b_xin - cheek_t, b_yw, b_zb0]) cube([cheek_t, b_yo - b_yw, b_ztop + top_t - b_zb0]);
+            translate([-b_xin - cheek_t - pad_t, b_yw, b_zb0]) cube([pad_t + 1, b_yo - b_yw, b_zc + a_pad_x - b_zb0]);
             // 윗판
             translate([-b_xin - cheek_t, b_yw, b_ztop]) cube([2 * (b_xin + cheek_t), b_yo - b_yw, top_t]);
         }
@@ -100,6 +107,11 @@ module shoulder_lift_bracket() {
         // 1축 혼 M3 4개 + 가운데 나사 머리
         for (i = [-1, 1], j = [-1, 1]) translate([i * sts_horn_sq / 2, b_yh, j * sts_horn_sq / 2]) rotate([-90, 0, 0]) hole(sts_horn_screw_hole, 3 * disc_t);
         translate([0, b_yh, 0]) rotate([-90, 0, 0]) hole(sts_horn_center_d, 3 * disc_t);
+        // 서보 판이 지나갈 자리 (안쪽 벽은 깎지 않게 서보 폭 안에서만)
+        intersection() {
+            translate([0, b_yc, b_zc]) rotate([0, 90, 0]) sts_panel_relief(c);
+            translate([-50, b_yc - sts_w / 2, -50]) cube([100, sts_w, 200]);
+        }
         // 볼 M2: 앞 = 출력면 구멍, 뒤 = 아랫면 구멍 (위쪽 것만)
         for (h = sts_case_holes_top) if (h[0] < -10) translate(b_pt(h) + [b_xin + cheek_t / 2, 0, 0]) td_along_x(sts_case_screw_hole, cheek_t + 2);
         for (h = sts_case_holes_bot) if (h[0] < -10) translate(b_pt(h) - [b_xin + cheek_t / 2, 0, 0]) td_along_x(sts_case_screw_hole, cheek_t + 2);
@@ -116,7 +128,7 @@ module shoulder_print() {
 
 assert(b_yw > layer_out / 2, "05b 안쪽 벽이 판 귀 안쪽에 있습니다 (어깨가 돌 때 판에 닿음)");
 assert(b_zf0 < b_pt(sts_case_holes_top[2])[2] - 2, "05b 앞 볼이 나사 구멍을 덮지 못합니다");
-assert(a_slot_y + sh_slot_len / 2 + 3 < -a_in - cheek_t, "05a 날개 볼트 머리가 안쪽 볼에 닿습니다");
+assert(a_slot_y + sh_slot_len / 2 + 3 < -a_in - cheek_t - pad_t, "05a 날개 볼트 머리가 안쪽 볼에 닿습니다");
 
 if (part == "print") shoulder_print();
 else {

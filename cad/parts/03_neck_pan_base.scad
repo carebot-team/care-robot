@@ -27,7 +27,7 @@ case_screw_len = deck_t + 3;
 
 // 조립 모델용 값
 function neck_pan_servo_z() = z_s;                         // 서보 아랫면 높이
-function neck_pan_top() = z_s + sts_t / 2 + sts_horn_z1;   // 혼 윗면 높이 (끄덕임 브래킷 바닥)
+function neck_pan_top() = z_s + sts_tk / 2 + sts_horn_z1;   // 혼 윗면 높이 (끄덕임 브래킷 바닥)
 function neck_pan_fix() = [for (b = bolts) [-b[1], b[0]]];   // 볼트 [로봇 앞뒤, 좌우] (축 기준)
 function neck_pan_box() = [[plate_x0, -out_w / 2], [plate_x1 - plate_x0, out_w, z_s + lip_h]];
 
@@ -51,6 +51,8 @@ module neck_pan_base(print = false) {
         // 데크: 커넥터 자리
         translate([sx + sts_conn_x - sts_conn_w / 2 - 1, -sts_conn_y - 1, z_s - deck_t - 1])
             cube([sts_conn_w + 1.2, 2 * sts_conn_y + 1, deck_t + 2]);
+        // 데크: 서보 아랫면 판 자리 (데크보다 1.8 튀어나옴)
+        translate([sx + sts_panel_bot[0] - 0.5, -sts_panel_bot[1] - 0.4, z_s - deck_t - 1]) cube([sts_panel_bot[3] - sts_panel_bot[0] + 3, 2 * sts_panel_bot[1] + 0.8, deck_t + 2]);
         // 데크: 축 테두리·보조축 자리
         translate([0, 0, z_s - deck_t - 1]) cylinder(d = sts_collar_d + 0.4, h = deck_t + 2);
         // 데크: 서보 고정 M2 구멍 + 바닥판에 드라이버 구멍
@@ -70,5 +72,5 @@ module neck_pan_base(print = false) {
 assert(bolts[0][0] + m3_head_d / 2 < in_x0 - wall, "03 볼트 머리가 서보 벽에 닿습니다");
 assert(z_s - base_t >= sts_plug_h, "서보 플러그를 꺾을 자리가 모자랍니다");
 neck_pan_base(print = !show_dummy);
-if (show_dummy) translate([sx, 0, z_s + sts_t / 2]) dummy_sts3215_full(idler = false);
+if (show_dummy) translate([sx, 0, z_s + sts_tk / 2]) dummy_sts3215_full(idler = false);
 echo(str("03 목 좌우 받침: 서보 고정 M2 x ", case_screw_len, "mm 4개 (동봉 나사, 실물 길이 확인), 플레이트 고정 M3 x 16mm + 와셔 + 너트 2개"));

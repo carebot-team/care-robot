@@ -32,14 +32,18 @@ module dummy_sts3215() {
 // idler = true면 아랫면 보조 혼까지 그린다
 module dummy_sts3215_full(idler = true) {
     color("black", 0.85) translate([-sts_l / 2, -sts_w / 2, -sts_t / 2]) cube([sts_l, sts_w, sts_t]);
-    // 축 테두리
-    color("black") for (s = [-1, 1]) translate([sts_shaft_x, 0, s > 0 ? sts_t / 2 : -sts_t / 2 - 1.5])
-        cylinder(d = sts_collar_d, h = 1.5);
+    // 두꺼운 부분 (아랫면은 커넥터 홈만큼 비움) + 튀어나온 판
+    color("black") difference() {
+        translate([-sts_l / 2, -sts_w / 2, -sts_tk / 2]) cube([sts_step_x + sts_l / 2, sts_w, sts_tk]);
+        translate([-4.1, -sts_conn_y, -sts_tk / 2 - 1]) cube([20, 2 * sts_conn_y, (sts_tk - sts_t) / 2 + 1]);
+    }
+    color("black") translate([sts_panel_top[0], -sts_panel_top[1], 0]) cube([sts_panel_top[3] - sts_panel_top[0], 2 * sts_panel_top[1], sts_panel_top[2]]);
+    color("black") translate([sts_panel_bot[0], -sts_panel_bot[1], -sts_panel_bot[2]]) cube([sts_panel_bot[3] - sts_panel_bot[0], 2 * sts_panel_bot[1], sts_panel_bot[2]]);
     // 출력 혼
     color("silver") translate([sts_shaft_x, 0, sts_horn_z0]) cylinder(d = sts_horn_d, h = sts_horn_z1 - sts_horn_z0);
     // 보조 축 + 보조 혼
     color("silver") translate([sts_shaft_x, 0, -sts_t / 2 - sts_idler_boss_h]) cylinder(d = sts_idler_boss_d, h = sts_idler_boss_h);
-    if (idler) color("silver") translate([sts_shaft_x, 0, -sts_horn_z1]) cylinder(d = sts_horn_d, h = sts_horn_z1 - sts_horn_z0);
+    if (idler) color("silver") translate([sts_shaft_x, 0, -sts_idler_z1]) cylinder(d = sts_horn_d, h = 2.1);
     // 커넥터
     color("white") translate([sts_conn_x - sts_conn_w / 2, -sts_conn_y, -sts_t / 2 - sts_conn_h]) cube([sts_conn_w, 2 * sts_conn_y, sts_conn_h]);
 }

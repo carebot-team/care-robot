@@ -122,7 +122,7 @@ items = concat(plates, supports, [
     B("목 좌우 서보", [neck_x, -sts_shaft_x], neck_z0 + neck_pan_servo_z(), [sts_w, sts_l, neck_pan_top() - neck_pan_servo_z()], m_sts, "black", 0, "neck"),
     // 머리 (껍데기 안의 항목은 그룹 head)
     B("04 목 끄덕임 브래킷", [neck_x + tilt_box[0][0] + tilt_box[1][0] / 2, 0], tilt_z0, [tilt_box[1][0], tilt_box[1][1], tilt_box[1][2]], m_neck_bracket, "khaki", 0, "head", true),
-    B("목 끄덕임 서보", [neck_x - sts_shaft_x, 0], tilt_ax_z - sts_w / 2, [sts_l, 2 * sts_horn_z1, sts_w], m_sts, "black", 0, "head"),
+    B("목 끄덕임 서보", [neck_x - sts_shaft_x, (sts_idler_z1 - sts_horn_z1) / 2], tilt_ax_z - sts_w / 2, [sts_l, sts_horn_z1 + sts_idler_z1, sts_w], m_sts, "black", 0, "head"),
     head_item("06 머리 프레임", [[head_x_back(), -head_half_w(), head_zr[0]], [head_x_front() - head_x_back(), 2 * head_half_w(), head_zr[1] - head_zr[0]]],
               m_head_frame, [1, 1, 1, 0.25], true),
     head_item("화면", head_screen_box(), m_screen, "navy"),
@@ -171,7 +171,7 @@ if (show_parts) {
     }
     translate([neck_x, 0, neck_z0]) rotate([0, 0, 90]) {
         color("khaki") neck_pan_base();
-        translate([-sts_shaft_x, 0, neck_pan_servo_z() + sts_t / 2]) dummy_sts3215_full(idler = false);
+        translate([-sts_shaft_x, 0, neck_pan_servo_z() + sts_tk / 2]) dummy_sts3215_full(idler = false);
     }
     translate([neck_x, 0, tilt_z0]) {
         color("khaki") neck_tilt_bracket();
@@ -250,12 +250,14 @@ height = max([for (it = items) top(it)]);
 
 // 끄덕임 범위: 머리 바깥 점들을 축 둘레로 돌려 목 아래쪽 장애물(옆에서 본 사각형, y는 겹친다고 봄)에 닿는지
 // 장애물 (끄덕임 축 기준 [x0, x1, z0, z1, |y| 최대]): 좌우 서보 몸체, 그 혼·칼라, 03 받침, 04 브래킷, 맨 위층 판, 마이크
-pan_c = neck_z0 + neck_pan_servo_z() + sts_t / 2 - tilt_ax_z;   // 좌우 서보 몸체 가운데 높이
+pan_c = neck_z0 + neck_pan_servo_z() + sts_tk / 2 - tilt_ax_z;   // 좌우 서보 몸체 가운데 높이
 nod_obst = [
-    [-sts_w / 2, sts_w / 2, pan_c - sts_t / 2, pan_c + sts_t / 2, sts_shaft_x + sts_l / 2],
+    [-sts_w / 2, sts_w / 2, pan_c - sts_tk / 2, pan_c + sts_tk / 2, sts_shaft_x + sts_l / 2],
     [-sts_collar_d / 2, sts_collar_d / 2, pan_c, pan_c + sts_horn_z1, sts_collar_d / 2],
     [-pan_box[1][1] / 2, pan_box[1][1] / 2, neck_z0 - tilt_ax_z, neck_z0 + pan_box[1][2] - tilt_ax_z, max(abs(pan_box[0][0]), abs(pan_box[0][0] + pan_box[1][0]))],
-    [tilt_box[0][0], tilt_box[0][0] + tilt_box[1][0], -neck_tilt_axis_z(), tilt_box[1][2] - neck_tilt_axis_z(), tilt_box[1][1] / 2],
+    // 04는 뒤쪽 볼(전체 높이)과 앞쪽 바닥·비스듬한 보강(서보 아래까지)으로 나눔
+    [tilt_box[0][0], neck_tilt_cheek_x(), -neck_tilt_axis_z(), tilt_box[1][2] - neck_tilt_axis_z(), tilt_box[1][1] / 2],
+    [neck_tilt_cheek_x(), tilt_box[0][0] + tilt_box[1][0], -neck_tilt_axis_z(), -sts_w / 2, tilt_box[1][1] / 2],
     [xb - head_o[0], xf - head_o[0], -1000, neck_z0 - tilt_ax_z, 1000],
     [mic_cx - mic_r - head_o[0], mic_cx + mic_r - head_o[0], -1000, neck_z0 + mic_case_top() - tilt_ax_z, mic_r],
     [xf + cover_top()[0] - head_o[0], xf + cover_top()[1] - head_o[0], -1000, cover_top()[2] - tilt_ax_z, cover_top()[3]]];

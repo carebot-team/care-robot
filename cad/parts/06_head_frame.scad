@@ -44,7 +44,9 @@ shelf_x0  = cam_x - d435_d - 4 - 18 - 4;              // 선반 뒤 끝 (마운�
 wing_hole_x = cam_x - d435_d - 14;                    // 02 마운트 날개 구멍 (카메라 뒷면에서 14mm 뒤)
 z_bot     = glass_z0 - 5;
 z_top     = cam_z0 + d435_h + 5;
-horn_y    = sts_horn_z1;                              // 혼 바깥면 |y|
+horn_yo   = sts_horn_z1 + horn_slack / 2;             // 출력 혼 쪽(-y) 팔 안쪽 면 |y|. 남는 틈은 22 링으로 채움
+horn_yi   = sts_idler_z1 + horn_slack / 2;            // 보조 혼 쪽(+y) 팔 안쪽 면
+horn_y    = horn_yi;                                  // 고개 움직임 확인용 (안쪽 값)
 
 // 겉면 M2 구멍. 시트(12): 양 리브에 위아래. 껍데기(19): 양 리브 아래쪽 + 위 리브 (옆 위쪽은 귀 창 자리)
 rib_holes = head_cover == "sheet" ? [[x_f - rib_d / 2 - 1.5, z_bot + 4], [x_f - rib_d / 2 - 1.5, z_top - 5]]
@@ -115,13 +117,13 @@ module head_frame() {
             // 선반 (D435 마운트)
             translate([shelf_x0, -42, shelf_z1 - shelf_t]) cube([x_f - plate_t - shelf_x0, 84, shelf_t]);
             // 혼에 붙는 팔 2개: 축 둘레 원판 + 선반까지
-            for (s = [-1, 1]) translate([0, s > 0 ? horn_y : -horn_y - arm_t, 0]) rotate([-90, 0, 0])
+            for (s = [-1, 1]) translate([0, s > 0 ? horn_yi : -horn_yo - arm_t, 0]) rotate([-90, 0, 0])
                 linear_extrude(arm_t) hull() {
                     circle(r = arm_r);
                     translate([-6, -shelf_z1, 0]) square([bar_x - bar_t - 1 - (-6), 12]);
                 }
             // 팔 앞 끝을 화면 위로 앞판까지 이음 (팔-선반-앞판이 한 덩어리로 버팀)
-            for (s = [-1, 1]) translate([bar_x - bar_t - 2, s > 0 ? horn_y : -horn_y - arm_t, glass_top + 0.8]) cube([glass_x - (bar_x - bar_t - 2), arm_t, shelf_z1 - glass_top - 0.8]);
+            for (s = [-1, 1]) translate([bar_x - bar_t - 2, s > 0 ? horn_yi : -horn_yo - arm_t, glass_top + 0.8]) cube([glass_x - (bar_x - bar_t - 2), arm_t, shelf_z1 - glass_top - 0.8]);
         }
         // 리브 홈: D435 USB-C (양쪽 다, 커넥터 방향 실측 전), 화면 USB-C 2개 (앞에서 봐서 오른쪽 = -y)
         for (s = [-1, 1]) translate([x_f - rib_d - 1, s * half_w - 3, cam_z0 + d435_h / 2 - 8]) cube([rib_d - plate_t + 1, 6, 16]);
@@ -136,8 +138,8 @@ module head_frame() {
         // 선반: 02 마운트 날개 M3 2개
         for (s = [-1, 1]) translate([wing_hole_x, s * 25, shelf_z1]) td_z(m3_hole);
         // 팔: 혼 나사 4개 + 가운데 나사 머리 자리
-        for (i = [-1, 1], j = [-1, 1]) translate([i * sts_horn_sq / 2, 0, j * sts_horn_sq / 2]) td_y(sts_horn_screw_hole, 2 * (horn_y + arm_t) + 2);
-        td_y(sts_horn_center_d, 2 * (horn_y + arm_t) + 2);
+        for (i = [-1, 1], j = [-1, 1]) translate([i * sts_horn_sq / 2, 0, j * sts_horn_sq / 2]) td_y(sts_horn_screw_hole, 2 * (horn_yo + arm_t) + 2);
+        td_y(sts_horn_center_d, 2 * (horn_yo + arm_t) + 2);
     }
 }
 

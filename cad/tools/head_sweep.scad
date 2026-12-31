@@ -14,7 +14,7 @@ pb=neck_pan_box();
 xf=pb[1][1]/2;
 // 3층 윗면 z = -dz
 if(g=="base") translate([0,0,-dz]) rotate([0,0,90]) neck_pan_base();
-if(g=="pservo") translate([0,0,-dz]) rotate([0,0,90]) translate([-sts_shaft_x,0,neck_pan_servo_z()+sts_t/2]) dummy_sts3215_full(idler=false);
+if(g=="pservo") translate([0,0,-dz]) rotate([0,0,90]) translate([-sts_shaft_x,0,neck_pan_servo_z() + sts_tk / 2]) dummy_sts3215_full(idler=false);
 if(g=="deck") translate([xf-layer_l,-layer_out/2,-dz-9]) cube([layer_l,layer_out,9]);
 if(g=="mic") translate([-pb[1][1]/2-2-mic_case_r(),0,-dz]) mic_case_simple();
 if(g=="cover") translate([xf,0,-dz - cover_top()[2]]) front_cover();

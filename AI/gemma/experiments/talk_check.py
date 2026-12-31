@@ -62,7 +62,10 @@ def main():
     parser = argparse.ArgumentParser(description="모비 대화 점검")
     parser.add_argument("--compare", action="store_true", help="공감 참고를 뺀 대답도 나란히 (두 배 시간)")
     parser.add_argument("--out", type=Path, default=RESULT, help="결과를 저장할 파일")
+    parser.add_argument("--backup", action="store_true", help="PC와 끊겼을 때처럼 (정해 둔 대답도 함께 씀)")
     args = parser.parse_args()
+    if args.backup:
+        rt.slm_route = lambda: (rt.SLM_URL, True)
     styles = STYLES if args.compare else STYLES[:1]
     try:                                 # 연결이 없으면 예비 문장만 나와 점검이 되지 않는다
         ask([{"role": "user", "content": "안녕"}], 0.0, 1.0)
@@ -107,13 +110,13 @@ def main():
                         continue
                     show(f"  {name}: {line}" + (f"   ⚠ {', '.join(found)}" if found else ""))
                     if {"일부가 걸러짐", "예비 문장이 나옴", "모르겠다고 함"} & set(found):
-                        show(f"      (Gemma가 처음 한 말: {' / '.join(raw.split(chr(10)))})")
+                        show(f"      (처음 한 말: {' / '.join(raw.split(chr(10)))})")
                     before[name].append(line)
             show("-" * 40)
     show(f"\n모두 {total}개")
     for name, _ in styles:
         spent = sorted(times[name])
-        show(f"{name}: ⚠ {marked[name]}개" + (f" · Gemma 대답 보통 {spent[len(spent) // 2]:.1f}초, 가장 느릴 때 {spent[-1]:.1f}초" if spent else ""))
+        show(f"{name}: ⚠ {marked[name]}개" + (f" · 대답 보통 {spent[len(spent) // 2]:.1f}초, 가장 느릴 때 {spent[-1]:.1f}초" if spent else ""))
     args.out.write_text("\n".join(rows) + "\n", encoding="utf-8")
     print(f"저장: {args.out}")
 

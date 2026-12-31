@@ -22,6 +22,7 @@ available() { awk '/MemAvailable/ {print int($2 / 1024)}' /proc/meminfo; }
 here="$(cd "$(dirname "$0")" && pwd)"
 log="$HOME/mobi_backup_$name.log"
 result="$HOME/mobi_talk_check_$name.txt"
+if [[ -e "$result" ]]; then mv "$result" "$result.old"; fi      # 켜지 못했는데 옛 결과를 새것으로 보지 않게
 before="$(available)"
 need=$(( $(stat -Lc %s "$model") / 1048576 + 900 ))
 if (( before < need )); then
@@ -50,6 +51,6 @@ until curl --noproxy '*' -fs -m 2 "http://127.0.0.1:$port/health" >/dev/null 2>&
     sleep 1
 done
 echo "$((SECONDS - started))초 만에 켜짐 · 남은 메모리 $(available)MB"
-MOBI_SLM_URL="http://127.0.0.1:$port/v1/chat/completions" no_proxy=127.0.0.1 python3 "$here/talk_check.py" --out "$result"
+MOBI_SLM_URL="http://127.0.0.1:$port/v1/chat/completions" no_proxy=127.0.0.1 python3 "$here/talk_check.py" --backup --out "$result"
 after="$(available)"
 echo "대화가 끝난 뒤 남은 메모리 ${after}MB (켜기 전보다 $((before - after))MB 줄어듦)" | tee -a "$result"

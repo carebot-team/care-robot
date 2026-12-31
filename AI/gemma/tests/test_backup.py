@@ -98,6 +98,18 @@ class Backup(unittest.TestCase):
         self.assertIn("병원", self.say("허리가 아파"))
         self.assertIn("로봇이라", self.say("밥은 먹었어?"))
 
+    def test_family_words_are_not_guessed(self):
+        self.use(DEAD, serve(self, "아드님이 전화를 안 받으시면 엄마 마음이 허전하시죠. 무슨 일이 있었는지 들려주실래요?")[0])
+        self.assertIn(self.say("내 아들 이름이 뭐게?"), rr.NAME_UNKNOWN)
+        self.assertIn(self.say("우리 손자 이름 알아?"), rr.NAME_UNKNOWN)
+        self.assertIsNone(rr.name_answer("내 아들 이름이 뭐게?", [{"role": "user", "content": "우리 아들 이름은 민수야"}]))
+        self.assertIsNone(rr.name_answer("너 이름이 뭐야?", []))
+        self.assertIn("기다려지시겠어요", self.say("아들이 요즘 전화를 안 해"))
+        self.assertIn("쉬세요", self.say("괜찮아 좀 쉬면 돼"))
+        self.assertEqual(self.say("딸이 바쁘대"), "무슨 일이 있었는지 들려주실래요?")
+        self.assertIn("엄마", rr.drop_wrong_calls("엄마가 보고 싶으시군요.", "우리 엄마 생각이 나", []))
+        self.assertEqual(rr.drop_wrong_calls("저는 나이가 없어요. 당신은 몇 살이에요?", "너 몇 살이야?", []), "저는 나이가 없어요.")
+
     def test_what_was_said_is_found_not_guessed(self):
         self.use(DEAD, serve(self, "네, 사과를 한 봉지 사 오셨어요.")[0])
         talk = [m for said in ("나 오늘 시장 다녀왔어", "사과를 한 봉지 샀어", "점심에 국수 먹었어요.", "바보야", "미안해", "밥은 먹었어?")

@@ -2101,6 +2101,8 @@ OFFLINE = [(re.compile(said), lines) for said, lines in (
     (r"^\W*(?:모비야?\W*)?안녕|반가", ["안녕하세요, 반가워요."]),
     (r"잘 ?자|잘게|자야겠|자러", ["안녕히 주무세요."]),
     (r"몇 ?살|나이", ["저는 로봇이라 나이가 없어요."]),
+    (r"(?:전화|연락|소식)(?:가|이|도|를|을)? ?(?:통 ?|잘 ?|요즘 ?)?(?:안 ?(?:해|하|와|오|받)|없|뜸)", ["많이 기다려지시겠어요. 먼저 전화 한번 해 보시는 건 어떠세요?", "소식이 궁금하시겠어요. 별일 없으실 거예요."]),
+    (r"쉬면 ?(?:돼|되|괜찮|나아|나을)", ["네, 편하게 쉬세요. 계속 불편하시면 꼭 말씀해 주세요."]),
     (r"외로|외롭|슬퍼|슬프|우울|속상|기분이? ?안 ?좋|힘들|보고 ?싶|그리워|그립", ["마음이 많이 쓰이시겠어요. 제가 옆에서 들을게요.", "그러셨군요. 편하게 더 말씀해 주세요."]),
     (r"피곤|졸려|못 ?잤|잠이", ["피곤하시겠어요. 오늘은 편하게 쉬세요."]),
     (r"상 ?받|1등|일등|합격|축하|생일", ["와, 정말 축하드려요!"]),
@@ -2111,7 +2113,34 @@ OFFLINE_ME = "저는 돌봄 로봇 모비예요."
 
 
 # 작은 모델에 맡기지 않고 정해 둔 말로 답할 것 (12/31 "어지러워" → "천천히 일어나세요", "바보야" → "제가 잘못 알아들었나 봐요")
-SURE = re.compile(r"어지러|어지럽|핑 돌|휘청|아프|아파|아픈|통증|쑤셔|결려|저려|바보|멍청|꺼져|닥쳐|쓸모없|미안|사랑해|몇 ?살")
+SURE = re.compile(r"어지러|어지럽|핑 돌|휘청|아프|아파|아픈|통증|쑤셔|결려|저려|바보|멍청|꺼져|닥쳐|쓸모없|미안|사랑해|몇 ?살|"
+                  r"(?:전화|연락|소식)(?:가|이|도|를|을)? ?(?:통 ?|잘 ?|요즘 ?)?(?:안 ?(?:해|하|와|오|받)|없|뜸)|쉬면 ?(?:돼|되|괜찮|나아|나을)")
+# "내 아들 이름이 뭐게?" (12/31 카나나가 "아드님이요"라고 함)
+ASK_THEIR_NAME = re.compile(PEOPLE + r"[^.?!]{0,4} ?(?:이름|성함)[^.?!]{0,4}(?:뭐|뭔|뭘|알아|기억|맞혀|맞춰)")
+NAME_UNKNOWN = ["제가 아직 성함을 못 들었어요. 뭐라고 부르면 될까요?", "성함은 아직 말씀 안 해 주셨어요. 알려 주시겠어요?"]
+
+
+def name_answer(text, history):
+    """가족 이름을 물으시는데 들은 적이 없으면 못 들었다고 한다. 앞에서 이름 이야기를 하셨으면 None (모델이 앞 대화를 보고 대답)"""
+    if not ASK_THEIR_NAME.search(text or ""):
+        return None
+    person = re.search(PEOPLE, text)[0]
+    told = any(m["role"] == "user" and person in m["content"] and not ASK_THEIR_NAME.search(m["content"])
+               and re.search(r"이름|성함|(?:이|가)?(?:야|예요|이에요|라고)\W*$", m["content"]) for m in history)
+    return None if told else in_turn(NAME_UNKNOWN)
+
+
+# 누구신지 모르는데 부르는 말 (12/31 "엄마 마음이 허전하시죠", "당신은 몇 살이에요?")
+CALLS_YOU = re.compile(r"(?<![가-힣])(엄마|아빠|어머니|어머님|아버지|아버님|할머니|할머님|할아버지|할아버님|당신|고객님|선생님|사장님)")
+
+
+def drop_wrong_calls(line, user_text, history):
+    """어르신이 꺼내지 않은 부름말이 든 문장 지우기"""
+    talked = user_text + " ".join(m["content"] for m in history[-6:] if m["role"] == "user")
+    sentences = [s.strip() for s in re.findall(r"[^.!?]+[.!?]*", line) if s.strip()]
+    return " ".join(s for s in sentences if not any(call[:2] not in talked for call in CALLS_YOU.findall(s)))
+
+
 
 
 # "내가 어디 다녀왔다고 했지?"를 작은 모델은 헷갈려서("사과를 사 오셨어요", 12/31) 하신 말을 코드가 찾아 그대로 돌려준다
@@ -2428,7 +2457,7 @@ def looking_at(user_text, st):
 
 def pc_line(st, user_text, history, user_id, fallback):
     prompts, guide, unused_topics = pc_dialogue()
-    recalled, sure = recall_answer(user_text, history), SURE.search(user_text) or ASK_ATE.fullmatch(user_text)
+    recalled, sure = recall_answer(user_text, history), SURE.search(user_text) or MISSING_SAY.search(user_text) or ASK_ATE.fullmatch(user_text)
     if (recalled or sure) and slm_route()[1]:
         return recalled or offline_answer(user_text) or fallback
     note_refusal(user_text, history)
@@ -2511,6 +2540,7 @@ def pc_line(st, user_text, history, user_id, fallback):
         said = re.sub(r"(?<![가-힣])모비는 ", "저는 ", re.sub(r"(?<![가-힣])모비가 ", "제가 ", said))
         if LEAKED.search(said):
             return ""
+        said = drop_wrong_calls(said, user_text, history)
         if choosing and (indoors and OUTSIDE.search(said) or DRINK.search(said) and not DRINK.search(user_text)):
             return ""
         if not looking:
@@ -2595,6 +2625,7 @@ def slm_line(kind, st, user_text, history, fallback):
                   or time_answer(user_text) or weather_answer(user_text)    # 응급·기억·약·시각·날씨는 코드가 바로 대답
                   or again_answer(user_text, history)
                   or wrong_answer(user_text, history)
+                  or name_answer(user_text, history)
                   or (None if pc else ability_answer(user_text) or starter_answer(user_text))   # pc는 Guide가 대답
                   or cannot_answer(user_text)                               # 못 하는 일은 못 한다고 바로 말하기
                   or refusal_answer(user_text, history)                     # 세게·연속 거절이면 더 권하지 않기

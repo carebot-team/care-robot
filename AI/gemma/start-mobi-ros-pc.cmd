@@ -115,12 +115,13 @@ exit /b 0
 
 echo Connecting to Orin "%MOBI_SSH%"...
 echo Keep this window open. Dashboard: http://127.0.0.1:18090
+rem Wi-Fi가 끊기면 Orin 쪽 죽은 연결이 몇 분씩 18081, 18083을 잡고 있어 다시 붙지 못한다 (12/31 실제로 겪음). 응답이 없을 때만 터널 연결을 치운다 (fuser는 권한이 없어 찾지 못한다. 터미널과 명령 실행은 이름에 @가 붙어 그대로 둔다)
+ssh.exe -o BatchMode=yes -o ConnectTimeout=5 "%MOBI_SSH%" "curl -fs --noproxy '*' -m 4 -o /dev/null http://127.0.0.1:18081/health || pkill -u $(id -un) -xf 'sshd: [a-z0-9_-]+'" >nul 2>&1
 rem Wi-Fi가 끊기면 약 15초(5초 x 3회) 뒤 ssh가 끝나게 한다. 없으면 창이 멈춘 채 남는다
 ssh.exe -NT -o ExitOnForwardFailure=yes -o ConnectTimeout=5 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 -R 127.0.0.1:18081:127.0.0.1:8081 -R 127.0.0.1:18083:127.0.0.1:8082 -L 127.0.0.1:18090:127.0.0.1:8090 "%MOBI_SSH%"
 rem 랜선을 뽑거나 Wi-Fi가 끊겨도 저절로 다시 붙는다 (12/31 자리를 옮기자 터널이 끊겨 모비가 예비 문장만 말함). 끝내려면 창을 닫는다
 echo.
 echo [%time:~0,8%] Orin connection lost. Reconnecting in 5 seconds... Close this window to stop.
-echo If it keeps failing because port 18081 or 18083 is in use, run this on the Orin: fuser -k 18081/tcp 18083/tcp
 ping -n 6 127.0.0.1 >nul
 goto :tunnel_start
 

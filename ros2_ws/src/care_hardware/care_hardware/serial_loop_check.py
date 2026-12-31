@@ -1,7 +1,7 @@
 """실제 보드 없이 시리얼 브리지를 한 바퀴 시험한다 (Linux 전용).
 
 가짜 ESP32·Nucleo(가상 시리얼 포트)와 serial_bridge 노드를 띄우고, 이 스크립트가 감정 노드 대신
-"쓰다듬기 → happy, 들어 올림 → surprised"로 답하면서 아래를 확인한다.
+"쓰다듬기 → love, 들어 올림 → surprised"로 답하면서 아래를 확인한다.
 
   가짜 쓰다듬기 → /hardware/touch → (대신 답하는 감정) → /robot/expression → 가짜 ESP32 표정
   톡·손 대기·머리 쓰다듬기, 들어 올림, ACK 유실 뒤 재전송, 깨진 바이트, MCU 재부팅,
@@ -127,7 +127,7 @@ def main(argv=None):
     def on_touch(msg):
         touches.append((msg.part, msg.gesture, round(msg.duration, 2)))
         if msg.gesture == "stroke":
-            publish_face("happy")  # 감정 노드 대신: 쓰다듬으면 기쁨
+            publish_face("love")  # 감정 노드 대신: 쓰다듬으면 하트
 
     def on_body(msg):
         bodies.append(msg.kind)
@@ -179,8 +179,8 @@ def main(argv=None):
         touches.clear()
         body.send("stroke")
         ok_touch = wait_until(lambda: ("body", "stroke") in [t[:2] for t in touches])
-        ok_face = face.wait("표정 happy", m, 5)
-        check("3. 가짜 몸통 쓰다듬기 → /hardware/touch stroke → happy → 가짜 ESP32",
+        ok_face = face.wait("표정 love", m, 5)
+        check("3. 가짜 몸통 쓰다듬기 → /hardware/touch stroke → love → 가짜 ESP32",
               ok_touch and ok_face, f"touch={touches}")
 
         touches.clear()

@@ -18,19 +18,20 @@ class Reaction:
 
 
 # (종류, 부위 또는 사건) → 반응
+# 만지면(톡, 손 대기) 웃고, 쓰다듬으면 하트
 RULES = {
-    ("touch", "body", "stroke"): Reaction("happy", "flap", 6.0),
-    ("touch", "head", "stroke"): Reaction("happy", "nod", 6.0),
-    ("touch", "body", "tap"): Reaction("surprised", "none", 3.0),
-    ("touch", "head", "tap"): Reaction("surprised", "nod", 3.0),
-    ("touch", "body", "hold"): Reaction("love", "none", 6.0),
-    ("touch", "head", "hold"): Reaction("love", "none", 6.0),
+    ("touch", "body", "stroke"): Reaction("love", "flap", 6.0),
+    ("touch", "head", "stroke"): Reaction("love", "nod", 6.0),
+    ("touch", "body", "tap"): Reaction("happy", "none", 3.0),
+    ("touch", "head", "tap"): Reaction("happy", "nod", 3.0),
+    ("touch", "body", "hold"): Reaction("happy", "none", 6.0),
+    ("touch", "head", "hold"): Reaction("happy", "none", 6.0),
     ("body", "lifted"): Reaction("surprised", "flap", 5.0),
     ("body", "put_down"): Reaction("neutral", "none", 0.0),
     ("body", "tilted"): Reaction("worried", "droop", 5.0),
 }
 
-# 짧은 시간에 쓰다듬기가 이어지면 더 좋아한다
+# 짧은 시간에 쓰다듬기가 이어지면 팔을 파닥이고 하트를 더 오래 보여 준다
 STROKE_STREAK_WINDOW_S = 15.0
 STROKE_STREAK_COUNT = 3
 STREAK_REACTION = Reaction("love", "flap", 8.0)

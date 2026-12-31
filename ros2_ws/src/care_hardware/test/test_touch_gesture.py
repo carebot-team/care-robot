@@ -38,8 +38,13 @@ def test_body_release_by_timeout_when_release_frame_lost():
     assert not c.active
 
 
-def test_middle_length_touch_gives_nothing():
-    assert run_body(TouchClassifier("body"), [(0.0, 0b1), (0.2, 0b1), (0.7, 0)]) == []
+def test_middle_length_touch_is_tap_by_default():
+    out = run_body(TouchClassifier("body"), [(0.0, 0b1), (0.2, 0b1), (0.7, 0)])
+    assert [g.gesture for g in out] == ["tap"]
+
+
+def test_middle_length_touch_gives_nothing_when_tap_max_is_shorter():
+    assert run_body(TouchClassifier("body", tap_max_s=0.4), [(0.0, 0b1), (0.2, 0b1), (0.7, 0)]) == []
 
 
 def test_head_stroke_by_distance_and_tap():

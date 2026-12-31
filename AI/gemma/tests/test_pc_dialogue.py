@@ -315,9 +315,12 @@ class PcDialogue(unittest.TestCase):
         with patch.object(rr, "OWN_WORDS", True), patch.object(rr, "slm_route", lambda: (rr.SLM_URL, False)), patch.object(rr, "next_idea", lambda outside=False: "종이접기"):
             good = "종이접기를 해보시는 건 어떠세요? 손을 움직이면 기분 전환이 돼요."
             self.assertEqual(self.reply("심심해", good), good)
-            self.assertIn(fixed, self.asked[0][0]["content"])
+            self.assertIn("'종이접기' 권하기", self.asked[0][0]["content"])
+            self.assertNotIn(fixed, self.asked[0][0]["content"])          # 문장을 보여 주면 베낀다
+            rr._suggested.clear()
+            self.assertEqual(self.reply("심심해", "마음이 한가하세요. " + good), good)
             self.assertEqual(self.reply("싫어", "심심하시죠. " + good), "에이, 그럼 " + good)
-            for bad in ("창가에 앉아 보시는 건 어떠세요?", "저랑 같이 종이접기를 해 볼까요?", "종이접기를 권한다.", "종이접기를 권해요.", "어르신, 종이접기 어떠세요?", OSError("끊김")):
+            for bad in ("창가에 앉아 보시는 건 어떠세요?", "저랑 같이 종이접기를 해 볼까요?", "저랑 같이 종이접기 하시는 건 어떠세요?", "종이접기를 권한다.", "종이접기를 권해요.", "어르신, 종이접기 어떠세요?", OSError("끊김")):
                 rr._suggested.clear()
                 self.assertEqual(self.reply("심심해", bad), fixed)
             self.assertEqual(self.reply("나 추워", "외투 걸치고 이불 덮으세요. 보일러가 켜져 있는지 한번 보시겠어요?"), "외투 걸치고 이불 덮으세요. 보일러가 켜져 있는지 한번 보시겠어요?")

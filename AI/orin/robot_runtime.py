@@ -2744,10 +2744,22 @@ MY_NAME = ["저는 모비예요. 말동무 로봇이에요. 편하게 모비라�
 # 정해 둔 말은 뜻만 규칙으로 주고 말은 Gemma가 새로 짓게 한다 (12/31 가빈). 약과 사고처럼 틀리면 안 되는 말은 정해 둔 그대로 한다:
 # 규칙을 주어도 "약 두 번 먹은 것 같아"에 "한 번만 더 드시고", 데었다는 말에 "따뜻한 물에 15분"이라고 했다 (25개를 세 번씩, 12/31)
 OWN_WORDS = True
-SAME_MEANING = ("\n[규칙] 이번에는 다음과 같은 뜻으로 대답하세요: \"{line}\"\n"
+SAME_MEANING = ("\n[규칙] 이번 대답에 담을 뜻: {rule}\n"
                 "뜻은 꼭 지키고 말은 새로 지어서 한두 문장으로 하세요. 없는 내용을 더하지 마세요. 같이 하자거나 해 드리겠다고 하지 마세요.")
+# 완성된 문장을 보여 주면 그대로 베낀다 (43개 중 30개쯤, 12/31). 그래서 뜻만 메모처럼 적는다. (정해 둔 말에 든 낱말, 뜻, 꼭 들어갈 말)
+MEANINGS = [
+    ("말씀 기다리고|여기 있었어요", "어르신 말씀을 기다리고 있었다는 것, 지금 뭐 하고 계셨는지 여쭤보기", "기다|있었"),
+    ("어디 안 가요|저 여기 있어요", "아무 데도 가지 않는다는 것, 안심시켜 드리기", "있을게|안 가|안 떠나|걱정"),
+    ("이야기 나눌 때가", "모비는 어르신과 이야기 나눌 때가 제일 좋다는 것, 언제든 불러 달라는 것", "이야기"),
+    ("생신", "생신을 축하드리기, 오늘 맛있는 것을 드셨는지 여쭤보기", "축하"),
+    ("아니에요", "그렇지 않다고 다독여 드리기, 무슨 일이 있으셨는지 가볍게 여쭤보기", "아니|그렇지 않|그런 말씀"),
+    ("혼자 계시면|이야기 많이 해요", "혼자 계시면 적적하실 때도 있겠다는 것, 언제든 모비를 불러 달라는 것", "불러|이야기|말씀"),
+    ("정신없이", "정신없이 지나가는 날도 있다는 것, 밥은 챙겨 드셨는지 여쭤보기", "드셨|식사"),
+    ("보일러|이불 덮고", "겉옷이나 이불로 몸을 따뜻하게 하시라는 것, 보일러가 켜져 있는지 보시라는 것", "보일러"),
+    ("시원한 물|물도 자주", "겉옷을 벗고 시원한 데서 쉬시라는 것, 물을 드시라는 것, 어지러우면 말씀해 달라는 것", "물"),
+    ("보고 싶|그리우", "많이 보고 싶으시겠다는 것, 함께한 이야기를 모비에게 들려 달라는 것", "보고 싶|그리"),
+]
 FIXED_ONLY = re.compile(r"119|112|109|병원|가족분")          # 도움받을 곳을 알려 드리는 말은 그대로
-KEEP_WORDS = ("보일러", "이불", "축하", "시원한", "이름", "모비")
 ACT_COMMON = re.compile(r"앉아|천천히|좋아하|젊었|하나씩|저한테|옛날|들려|한$|몇|장$|칸$|줄$|주에|이번|있었|보기|쓰기|하기|듣기|적기|적어|그려|그리|읽기|마시기|따뜻|짧은|같은|것$|다시|때$|일$|할$|살던|나오는|가까운|좋은")
 
 
@@ -2763,23 +2775,27 @@ def in_my_words(line, user_text):
 
 def own_words(line, user_text, act=None):
     """정해 둔 말과 같은 뜻으로 Gemma가 새로 지은 말. 끊겼거나 뜻이 달라졌으면 정해 둔 말"""
-    if not OWN_WORDS or PROMPT_STYLE != "pc" or slm_route()[1] or FIXED_ONLY.search(line):
+    meaning = (None, f"'{act}' 권하기 ('어떠세요?'처럼 가볍게), 왜 좋은지 짧은 한마디", "") if act else next((m for m in MEANINGS if re.search(m[0], line)), None)
+    if not OWN_WORDS or PROMPT_STYLE != "pc" or slm_route()[1] or not meaning or not act and FIXED_ONLY.search(line) and "보일러" not in meaning[1]:
         return line
     try:
-        said = slm_chat_fit([{"role": "system", "content": COMPANION + SAME_MEANING.format(line=line)}, *COMPANION_TALK[:6],
+        said = slm_chat_fit([{"role": "system", "content": COMPANION + SAME_MEANING.format(rule=meaning[1])}, *COMPANION_TALK[:6],
                              {"role": "user", "content": "심심해" if act else user_text}], 0.7).strip()
     except Exception as error:                                 # 서버 오류여도 대화는 계속
         print(f"  [sLM 오류] {error}")
         return line
-    said = re.sub(r"\s+", " ", said).strip('"“” ')
-    sentences = [s.strip() for s in re.findall(r"[^.!?]+[.!?]*", said) if s.strip()]
-    wrong = (slm_route()[1] or not sentences or len(sentences) > 3 or len(said) > max(60, len(line) * 1.6)
+    sentences = [s.strip() for s in re.findall(r"[^.!?]+[.!?]*", re.sub(r"\s+", " ", said).strip('"“” ')) if s.strip()]
+    if act:                                                    # "마음이 한가하세요." 같은 앞말은 빼고 권하는 문장부터
+        first = next((i for i, s in enumerate(sentences) if about(act, s) and OFFER.search(s)), None)
+        sentences = sentences[first:first + 2] if first is not None else []
+    said = " ".join(sentences)
+    wrong = (slm_route()[1] or not sentences or len(sentences) > 3 or len(said) > 90
              or not all(POLITE_END.search(s) for s in sentences)
              or HANJA.search(said) or LEAKED.search(said) or STIFF_TALK.search(said) or ODD_OFFER.search(said) or cannot_do(said)
-             or re.search(r"규칙|시라|어르신|할머니|할아버지|돌아가|단정|(?:같이|함께|저랑) [^.?!]*(?:볼까|할까|해요|하실)|권해|권하|드릴게요|드릴까요", said)
-             or any(word in line and word not in said for word in KEEP_WORDS)
-             or drop_made_up(said, user_text, [], False) != " ".join(sentences)
-             or act and not (about(act, said) and OFFER.search(said)))
+             or re.search(r"규칙|시라|메모|어르신|할머니|할아버지|돌아가|단정|저희|권해|권하|드릴게요|드릴까요|앉아 있을게|지켜보|소중한|되살", said)
+             or re.search(r"(?:같이|함께|저랑) ?[^.?!]*(?:볼까|할까|해요|하실|보시|어떠)", said)
+             or meaning[2] and not re.search(meaning[2], said)
+             or drop_made_up(said, user_text, [], False) != said)
     if wrong:
         print(f"  [대답 버림] {said}")
     return line if wrong else said

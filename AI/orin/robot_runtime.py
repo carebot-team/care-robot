@@ -2401,6 +2401,19 @@ STIFF_TALK = re.compile(r"(?:그리워하|느끼|생각하|말씀하|원하)시�
                         r"보고 ?싶으(?:시군요|신가 ?봐요|시네요)|(?:마음|그리움|정)이 (?:많이 )?느껴|걱정되|뜸하신가요|곁에 있었으면|무슨 일 있으신 건|바랍니다|(?:기를|길) 바라요|겠습니다|이유에 대해서는|^봉지|^[가-힣 ]{1,6} (?:하나|한 개)요[.?]")
 MISSING_SAY = re.compile("(?:" + PEOPLE + r")[^.?!]{0,6}(?:보고 ?싶|그립|그리워|그리운|생각나|생각이 나)")
 # PC 버전은 이유와 대안까지 말하게 해서 소리로 들으면 15초가 넘는다 (12/31 talk_check). 로봇은 하나만 짧게 권한다
+# 무엇을 할지는 모델이 생각하고 방향만 돌아가며 바꾼다. 방향이 없으면 24번 중 첫마디가 거의 다 차 아니면 책이었다 (12/31)
+WAYS = ["손을 움직여서 하는", "소리나 음악을 즐기는", "앉아서 몸을 가볍게 움직이는", "옛 추억을 떠올리는", "집을 기분 좋게 가꾸는",
+        "눈으로 보며 즐기는", "가족이나 친구와 마음을 나누는", "머리를 재미있게 쓰는", "직접 쓰거나 그리거나 만드는", "편안하게 쉬는"]
+_ways_left = []
+
+
+def next_way():
+    """한 바퀴 돌 때까지 같은 방향이 나오지 않는다"""
+    if not _ways_left:
+        _ways_left.extend(random.sample(WAYS, len(WAYS)))
+    return _ways_left.pop()
+
+
 CHOOSE = ("친근한 한국어 존댓말로 대화하세요. 상대는 집에 계신 어르신입니다. 되묻지 말고 {what} 하나만 골라 '어떠세요?'처럼 구체적으로 권하고, "
           "왜 좋은지 짧은 한 문장만 덧붙이세요. 광고처럼 꾸미지 말고 옆에서 말하듯 쉽게 말하세요. 다른 대안은 말하지 마세요. 모비는 말로만 함께할 수 있으니 무엇을 해 주겠다고 하지 마세요.")
 PLAY = re.compile(r"놀아|놀자|놀래|같이 ?(?:하자|놀)|게임|놀이")
@@ -2609,7 +2622,7 @@ def pc_line(st, user_text, history, user_id, fallback):
     indoors = choosing and not food and bad_outside()
     if choosing and not looking:
         # "심심해", "싫어", "배고파"도 PC 버전의 "오늘 뭐 할까?"처럼 되묻지 않고 권한다 (12/31 "싫어" → "다른 것을 해드릴까요?")
-        ask = CHOOSE.format(what="요리 이름이 분명한 메뉴를" if food else "할 거리를")
+        ask = CHOOSE.format(what="요리 이름이 분명한 메뉴를" if food else "할 거리를" if PLAY.search(user_text) else f"{next_way()} 할 거리를")
         if food:
             ask += " 술은 권하지 마세요."
         elif PLAY.search(user_text):

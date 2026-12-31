@@ -2800,7 +2800,7 @@ def own_words(line, user_text, act=None):
              or act and re.search(r"저랑|같이|함께|어르신|옆에|무슨", said)
              or act not in OUT_IDEAS and re.search(r"창밖으로|창문 ?밖으로|나가 ?보|나가서|나가시|나갔다", said)      # "창밖 구경하기" → "창밖으로 잠시 나가 보시는 건" (12/31)
              or not act and any(part not in user_text for part in re.findall(r"무릎|허리|어깨|머리|다리|가슴|아프|불편", said))      # "어디 가지 마" → "무릎이 좀 불편하신가요?" (12/31)
-             or re.search(r"[춰해] 어떠|에 어떠|(?:지|되|펴)면 좋을|저는 언제든[^.?!]*불러 ?주세요|예전에 드라마|앨범 좀 어떠", said)
+             or re.search(r"바보(?:이신|는|가)|말랑한 (?!것|거)|요즘 노래|지는 게 좋아|[춰해] 어떠|에 어떠|(?:지|되|펴)면 좋을|저는 언제든[^.?!]*불러 ?주세요|예전에 드라마|앨범 좀 어떠", said)
              or drop_made_up(said, user_text, [], False) != said)
     if wrong:
         print(f"  [대답 버림] {said}")
@@ -3081,7 +3081,7 @@ def pc_line(st, user_text, history, user_id, fallback):
         if choosing:
             text = re.sub(r"^\s*아니(?:(?:요|에요)?[,.] *(?:그럼 )?|면 )", "에이, 그럼 ", text)
             text = re.sub(r"(?<![가-힣])저희 ", "", text)
-            text = re.sub(r"(?<=[가-힣])가 어떠세요|(?<=[국탕밥면찜])이 어떠세요", " 어떠세요", text).replace("  ", " ")
+            text = re.sub(r"(?<=[가-힣])[가를] 어떠세요|(?<=[국탕밥면찜])이 어떠세요", " 어떠세요", text).replace("  ", " ")
             text = re.sub(r"차를 (한 ?잔) 어떠세요", r"차 \1 어떠세요", text)
             text = re.sub(r"시는 어떠세요", "시는 건 어떠세요", text)
         text = text.replace("움직여면", "움직이면").replace("설쳤군요", "설치셨군요").replace("보실게요", "보세요")                                   # 어르신이 하실 일을 모비가 할 일처럼 말함

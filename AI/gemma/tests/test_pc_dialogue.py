@@ -17,6 +17,7 @@ PC = [m for q, a in TALK for m in ({"role": "user", "content": q}, {"role": "ass
 
 class PcDialogue(unittest.TestCase):
     def setUp(self):
+        rr._offered.update(act=None, line="", step=0)
         rr._refused.clear()
         rr._suggested.clear()
         rr._reply_count.clear()
@@ -111,7 +112,7 @@ class PcDialogue(unittest.TestCase):
     def test_yes_continues_with_the_same_idea(self):
         for ask, idea, yes, word in (("심심해", "종이접기 어떠세요?", "좋아 그거 하자", "무엇부터"),):
             rr._suggested.clear()
-            self.idea("종이접기", idea, said=ask)
+            rr._suggested.append(idea)                  # 표에 없는 것을 권했을 때
             history = [{"role": "user", "content": ask}, {"role": "assistant", "content": idea}]
             self.assertEqual(self.reply(yes, "좋아요! 같이 해 봐요.", history=history), "좋아요! 같이 해 봐요.")
             self.assertIn(word, self.asked[0][-1]["content"])
@@ -164,9 +165,7 @@ class PcDialogue(unittest.TestCase):
         history = [{"role": "user", "content": "다른 놀이 하자"}, {"role": "assistant", "content": idea},
                    {"role": "user", "content": "그거 어떻게 하는 건데?"}, {"role": "assistant", "content": "어깨를 으쓱 올렸다가 내리시면 돼요."}]
         self.assertTrue(rr.accepts_idea("좋아 하자", history))
-        self.assertNotIn("사과", self.reply("좋아 하자", *["좋아요."] * 3, history=history))
-        rr._refused["퍼즐"] = rr.time.time()
-        self.assertEqual(self.reply("그다음엔?", "가장자리부터 퍼즐을 맞춰 보세요."), "가장자리부터 퍼즐을 맞춰 보세요.")
+        self.assertEqual(self.reply("좋아 하자", history=history), rr.IDEA_STEPS["앉아서 어깨 천천히 돌리기"][1])
 
     def test_walks_only_when_the_weather_is_good(self):
         cold = dict(sky="구름 조금", temp=-2, feels=-5, humid=87, rain=0, pop=100, tmin=-4, tmax=3, wind="약함")
@@ -201,14 +200,23 @@ class PcDialogue(unittest.TestCase):
         self.assertEqual(self.reply("좋아 하자", "좋아요! 트로트 곡을 말씀해 주세요.", "좋아요! 라디오부터 켜 보세요.", history=talk), "좋아요! 라디오부터 켜 보세요.")
         self.assertIn(rr.BY_YOURSELF.strip(), self.asked[0][-1]["content"])
 
-    def test_telling_mobi_a_story(self):
-        idea = rr.IDEA_LINES["고향 이야기 저한테 들려주기"]
-        rr._suggested.append(idea)
-        talk = [{"role": "user", "content": "심심해"}, {"role": "assistant", "content": idea}]
-        self.assertEqual(self.reply("그거 어떻게 하는 건데?", history=talk), rr.TELL_HOW)
-        line = self.reply("좋아", history=talk)
-        self.assertIn(line, rr.TELL_START)
-        self.assertIn(self.reply("그다음엔?", history=[*talk, {"role": "user", "content": "좋아"}, {"role": "assistant", "content": line}]), rr.TELL_MORE)
+    def test_steps_come_from_the_table_even_when_cut(self):
+        self.assertEqual(set(rr.IDEA_STEPS), set(rr.IDEAS) | set(rr.OUT_IDEAS))
+        for act, steps in rr.IDEA_STEPS.items():
+            talk = []
+            for said, want in (("심심해", rr.idea_line(act)), ("그거 어떻게 하는 건데?", steps[0]), ("좋아 하자", steps[1]), ("그다음엔?", steps[2])):
+                line = self.idea(act, OSError("끊김")) if said == "심심해" else self.reply(said, history=talk)
+                self.assertEqual(line, want)
+                talk += [{"role": "user", "content": said}, {"role": "assistant", "content": line}]
+            self.assertIn(self.reply("그다음엔?", history=talk), rr.GO_ON)
+            for line in steps:
+                self.assertFalse(rr.re.search(r"일어나|바닥에|(?<!발)목을|허리를|올라|앱|스마트폰", line) or rr.cannot_do(line) or rr.PLAYS_FOR_YOU.search(line), line)
+        story = "젊었을 때 시장에서 장사했어"
+        self.assertEqual(self.reply(story, "시장에서 장사하셨군요. 뭐 파셨어요?", history=talk), "시장에서 장사하셨군요. 뭐 파셨어요?")
+        self.assertIn(self.reply("다 했어", history=talk), rr.HOW_WAS_IT)
+        for said in ("그다음엔?", "이제 뭐 해?", "다음은?", "그다음에 어떻게 해?", "또 뭐 해?", "그럼 그다음은 뭐 하지"):
+            self.assertTrue(rr.ASK_NEXT.fullmatch(said), said)
+        self.assertIn("앉", self.reply("좀 어지러워", *["먼저 앉으세요."] * 2, history=talk))          # 하던 중에도 아프다는 말이 먼저
         self.assertEqual(self.reply("나는 부산에서 살았어", "부산이면 바다가 가까웠겠어요.", history=talk), "부산이면 바다가 가까웠겠어요.")
 
     def test_tea_is_not_dinner(self):

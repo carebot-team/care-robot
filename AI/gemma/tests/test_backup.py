@@ -83,9 +83,9 @@ class Backup(unittest.TestCase):
         self.use(DEAD, serve(self, "저는 오린이에요.")[0])
         self.assertEqual(self.say("오늘 시장 다녀왔어"), "저는 오린이에요.")
         with patch.object(rr, "SLM_URL", pc + "/v1/chat/completions"):
-            self.assertEqual(self.say("사과를 샀어"), "저는 오린이에요.")      # 10초 동안은 다시 묻지 않음
+            self.assertEqual(self.say("오늘 동네 한 바퀴 돌았어"), "저는 오린이에요.")      # 10초 동안은 다시 묻지 않음
             rr._slm_down_until = rr.time.time() - 1
-            self.assertEqual(self.say("사과를 샀어"), "저는 PC예요.")
+            self.assertEqual(self.say("오늘 동네 한 바퀴 돌았어"), "저는 PC예요.")
 
     def test_cut_in_the_middle_of_an_answer(self):
         self.use(DEAD, serve(self, "저는 오린이에요.")[0])
@@ -152,12 +152,22 @@ class Backup(unittest.TestCase):
         self.assertIn(rr.slm_line("reply", None, "그다음엔?", talk, "네."), rr.GO_ON)
 
     def test_nonsense_after_the_first_sentence_is_cut(self):
-        self.use(DEAD, serve(self, "의자가 편하시군요. 내일 아침까지 잘 보관하세요.")[0])
-        self.assertEqual(self.say("의자가 편하네"), "의자가 편하시군요.")
+        self.use(DEAD, serve(self, "오늘은 한가하시군요. 내일 아침까지 잘 보관하세요.")[0])
+        self.assertEqual(self.say("오늘은 한가하네"), "오늘은 한가하시군요.")
         self.assertRegex(self.say("창문 닫았어"), "아늑|바람")
         self.assertRegex(self.say("물 한 잔 마셨어"), "목이|개운")
         with patch.object(rr, "BACKUP_URL", serve(self, "시장 다녀오셨군요! 뭐 사 오셨어요?")[0] + "/v1/chat/completions"):
             self.assertEqual(self.say("나 오늘 시장 다녀왔어"), "시장 다녀오셨군요! 뭐 사 오셨어요?")
+
+    def test_kind_words_after_the_first_sentence_stay(self):
+        for said, raw, want in (("오늘 좀 피곤해", "피곤하시군요. 오늘은 푹 쉬세요.", "피곤하시군요. 오늘은 푹 쉬세요."),
+                                ("안녕", "안녕하세요, 사용자님! 오늘 기분은 어떠세요?", "안녕하세요! 오늘 기분은 어떠세요?"),
+                                ("이걸로는...", "죄송해요, 잘 모르겠어요. 자세히 알려주시면 도와드릴게요.", "제가 잘못 알아들었나 봐요. 다시 한번 말씀해 주실래요?")):
+            self.use(DEAD, serve(self, raw)[0])
+            self.assertEqual(self.say(said), want)
+        self.use(DEAD, serve(self, "창문에 붙인 스티커 구경하실래요?")[0])
+        self.assertTrue(any(idea in self.say("심심해") for idea in rr.IDEAS))
+        self.assertTrue(any(food in self.say("입맛이 없어") for food in rr.SOFT_FOODS))
 
     def test_what_was_said_is_found_not_guessed(self):
         self.use(DEAD, serve(self, "네, 사과를 한 봉지 사 오셨어요.")[0])

@@ -237,6 +237,12 @@ class PcDialogue(unittest.TestCase):
         self.assertRegex(self.reply("영감이 보고 싶네", stiff, stiff), "보고 싶으시죠|그리우시겠어요")
         self.assertRegex(self.reply("오늘 좀 외롭네", *["외로움을 느끼시는군요. 제가 들어 드릴게요."] * 2), "적적하시죠|옆에 있을게요")
 
+    def test_other_stiff_lines_are_asked_again(self):
+        for said, stiff in (("영감이 보고 싶네", "영감이 보고 싶으시군요. 따뜻한 마음이 느껴져요."),
+                            ("아들이 요즘 전화를 안 해", "요즘 아드님과 연락이 뜸하신가요. 혹시 무슨 일 있으신 건 아닌지 걱정되네요."),
+                            ("괜찮아 좀 쉬면 돼", "네, 쉬면서 통증이 나아지기를 바랍니다.")):
+            self.assertIsNone(rr.STIFF_TALK.search(self.reply(said, stiff, stiff)), said)
+
     def test_good_answers_are_not_dropped(self):
         rr._suggested.append("사진첩 어떠세요?")
         talk = [{"role": "user", "content": "심심해"}, {"role": "assistant", "content": "사진첩 어떠세요?"}]

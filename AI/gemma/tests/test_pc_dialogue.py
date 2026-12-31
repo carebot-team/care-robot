@@ -338,6 +338,17 @@ class PcDialogue(unittest.TestCase):
             self.assertNotIn("바보", self.reply("나 바보 같지", "바보이신 건 아니에요. 무슨 일 있으셨어요?"))
             rr._suggested.clear()
             self.assertEqual(self.reply("배고파", "닭갈비를 어떠세요?"), "닭갈비 어떠세요?")
+            rr._suggested.clear()
+            menu = self.reply("저녁 메뉴", "콩나물국 어떠세요?")
+            told = [{"role": "user", "content": "저녁 메뉴"}, {"role": "assistant", "content": menu}]
+            for yes in ("웅", "웅웅", "넹", "엉", "ㅇㅇ", "네네"):
+                rr._talking_food = True
+                self.assertIn(rr.slm_line("reply", None, yes, told, "네."), rr.EAT_WELL)
+            rr._talking_food = False
+            later = told + [{"role": "user", "content": "저기"}, {"role": "assistant", "content": "무슨 말씀이신가요?"}]
+            self.assertIn(rr.slm_line("reply", None, "응", later, "네."), rr.EAT_WELL)
+            self.assertEqual([rr.plain_words(t) for t in ("웅?", "시러", "ㄴㄴ", "웅성거려", "엉덩이가 아파", "네네 알겠어")], ["응?", "싫어", "싫어", "웅성거려", "엉덩이가 아파", "네 알겠어"])
+            rr._suggested.clear()
             self.assertFalse(rr.about("종이접기", "접기 종이 한번 만져보실래요?"))
             self.assertNotIn("무릎", self.reply("어디 가지 마", "제가 곁에 있을게요. 무릎이 좀 불편하신가요?"))
             rr._suggested.clear()

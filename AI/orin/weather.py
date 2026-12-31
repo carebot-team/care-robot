@@ -249,7 +249,7 @@ def weather_sentence(ask_rain=False):
         extra += " 물도 자주 드세요."
     sky = SKY_PHRASE.get(w["sky"], f"{w['sky']}이고")
     return (f"지금 {PLACE}는 {sky} {w['temp']}도예요. 체감 {f}도에 습도 {w['humid']}%라, "
-            f"{clothes} 입으시면 좋겠어요.{extra}")
+            f"{clothes.replace('외투랑 장갑', '외투 입고 장갑도 끼') + '시면' if '장갑' in clothes else clothes + ' 입으시면'} 좋겠어요.{extra}")
 
 
 if __name__ == "__main__":

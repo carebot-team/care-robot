@@ -2203,7 +2203,7 @@ IDEA_STEPS = {
     "가까운 공원 벤치에 앉아 쉬기": ("가까운 공원까지 천천히 걸어가서 벤치에 앉아 쉬시면 돼요. 전화기도 챙기세요.",
         "좋아요! 편한 신발부터 신으세요. 전화기도 챙기시고요.", "벤치에 앉아서 푹 쉬다 오세요."),
 }
-_offered = {"act": None, "line": "", "step": 0}      # 방금 권한 할 거리와 "그다음엔?"을 몇 번 물으셨는지
+_offered = {"act": None, "line": "", "step": 0, "menu": ""}      # 방금 권한 할 거리와 "그다음엔?"을 몇 번 물으셨는지
 _ideas_left = []
 # 권할 것의 목록은 주지 않는다. 주면 그 안에서만 고른다 (12/30 가빈). 대신 온도를 높이고 최근에 권한 말을 알려 주며 다른 것을 고르게 한다
 IDEA_TEMPERATURE = 0.8
@@ -2974,7 +2974,9 @@ def pc_line(st, user_text, history, user_id, fallback):
     if MISSING_SAY.search(user_text) and is_story(user_text) and not DANGER_TALK.search(user_text):
         return offline_answer("보고 싶네")      # "보고 싶은 분이 계시군요", "영감님이 곁에 있었으면 좋겠어요"처럼 자꾸 어긋난다 (12/31)
     note_refusal(user_text, history)
-    accepted, was_food = accepts_idea(user_text, history), _talking_food
+    accepted = accepts_idea(user_text, history)
+    # 중간에 다른 말이 끼면 _talking_food가 꺼지므로 마지막에 권한 말도 본다 (12/31 "콩나물국부터 끓여요")
+    was_food = _talking_food or bool(accepted and _suggested[-1] == _offered["menu"])
     if accepted and was_food:                 # 작은 모델은 "좋아"에도 메뉴를 또 권한다 (12/31)
         idea_topic(user_text)
         _doing["until"] = 0.0
@@ -3067,6 +3069,7 @@ def pc_line(st, user_text, history, user_id, fallback):
         line = f"{'에이, 그럼 ' if refusing or other else ''}{menu} 어떠세요?"
         _suggested.load()
         _suggested.remember(line)
+        _offered["menu"] = line
         return line
     if backup and doing and not _doing["play"]:                                   # "좋아"에 다른 것을 하자고 함
         return in_turn(START_WELL if accepted else GO_ON)
@@ -3082,6 +3085,7 @@ def pc_line(st, user_text, history, user_id, fallback):
             text = re.sub(r"^\s*아니(?:(?:요|에요)?[,.] *(?:그럼 )?|면 )", "에이, 그럼 ", text)
             text = re.sub(r"(?<![가-힣])저희 ", "", text)
             text = re.sub(r"(?<=[가-힣])[가를] 어떠세요|(?<=[국탕밥면찜])이 어떠세요", " 어떠세요", text).replace("  ", " ")
+            text = re.sub(r"(?<=[가-힣])( ?)무국", r"\1뭇국", text)
             text = re.sub(r"차를 (한 ?잔) 어떠세요", r"차 \1 어떠세요", text)
             text = re.sub(r"시는 어떠세요", "시는 건 어떠세요", text)
         text = text.replace("움직여면", "움직이면").replace("설쳤군요", "설치셨군요").replace("보실게요", "보세요")                                   # 어르신이 하실 일을 모비가 할 일처럼 말함
@@ -3193,13 +3197,24 @@ def pc_line(st, user_text, history, user_id, fallback):
     if choosing:
         line = line or f"{'에이, 그럼 ' if refusing else ''}{next_food()} 어떠세요?"
         _suggested.remember(line)
+        if food:
+            _offered["menu"] = line
     if feeling and line:
         _felt.remember(line)
     return line or fallback_for("reply", user_text, fallback)
 
 
+def plain_words(text):
+    """편한 대답을 보통 말로. "웅"에 "무슨 말씀이신가요?"라고 되물었다 (12/31)"""
+    text = re.sub(r"^(\W*)(?:웅+|엉+|옹|응응+|ㅇㅇ+)(?=\W|$)", r"\1응", text or "")
+    text = re.sub(r"^(\W*)(?:넹|넵|넴|녜|네네+)(?=\W|$)", r"\1네", text)
+    return re.sub(r"^(\W*)(?:시러|시로|싫엉|ㄴㄴ+|노노)(?=\W|$)", r"\1싫어", text)
+
+
 def slm_line(kind, st, user_text, history, fallback):
     """sLM으로 한국어 대사 만들기 (사진 없이 VLM의 판단 결과만 사용)"""
+    if kind == "reply":
+        user_text = plain_words(user_text)
     user_id = current_user_id(st)
     if USE_WEATHER:
         weather.known_weather()               # 인사할 때 미리 받아 둔다

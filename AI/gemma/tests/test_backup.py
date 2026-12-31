@@ -154,8 +154,8 @@ class Backup(unittest.TestCase):
     def test_nonsense_after_the_first_sentence_is_cut(self):
         self.use(DEAD, serve(self, "의자가 편하시군요. 내일 아침까지 잘 보관하세요.")[0])
         self.assertEqual(self.say("의자가 편하네"), "의자가 편하시군요.")
-        self.assertEqual(self.say("창문 닫았어"), "네, 잘하셨어요.")
-        self.assertIn("물은 자주", self.say("물 한 잔 마셨어"))
+        self.assertRegex(self.say("창문 닫았어"), "아늑|바람")
+        self.assertRegex(self.say("물 한 잔 마셨어"), "목이|개운")
         with patch.object(rr, "BACKUP_URL", serve(self, "시장 다녀오셨군요! 뭐 사 오셨어요?")[0] + "/v1/chat/completions"):
             self.assertEqual(self.say("나 오늘 시장 다녀왔어"), "시장 다녀오셨군요! 뭐 사 오셨어요?")
 

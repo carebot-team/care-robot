@@ -52,7 +52,7 @@ horn_y    = horn_yi;                                  // 고개 움직임 확인
 rib_holes = head_cover == "sheet" ? [[x_f - rib_d / 2 - 1.5, z_bot + 4], [x_f - rib_d / 2 - 1.5, z_top - 5]]
                                   : [[x_f - rib_d / 2 - 1.5, hole_rows[0] + 8]];   // [x, z]
 top_holes = head_cover == "sheet" ? [] : [[x_f - rib_d / 2 - 1.5, 38]];            // [x, |y|]
-usb_hi = 12.93 - 6;  usb_lo = 32.90 + 7;                // 화면 USB-C 홈: 유리 위 끝에서 아래로 (포트 12.93, 32.90)
+usb_hi = 12.93 - 23;  usb_lo = 32.90 + 7;               // 화면 USB-C 홈: 유리 위 끝에서 아래로 (포트 12.93 = UART, 32.90 = USB)
 
 // 앞에서 봐서 오른쪽 = 로봇 왼쪽 = +y (12/31 고침. 전에는 반대로 봄). 표시 영역 창
 win_y0 = glass_w / 2 - screen_act_off[0] - screen_active[0];
@@ -125,9 +125,11 @@ module head_frame() {
             // 팔 앞 끝을 화면 위로 앞판까지 이음 (팔-선반-앞판이 한 덩어리로 버팀)
             for (s = [-1, 1]) translate([bar_x - bar_t - 2, s > 0 ? horn_yi : -horn_yo - arm_t, glass_top + 0.8]) cube([glass_x - (bar_x - bar_t - 2), arm_t, shelf_z1 - glass_top - 0.8]);
         }
-        // 리브 홈: D435 USB-C는 -y, 화면 USB-C 2개는 +y로 나온다. 좌우를 같게 두려고 양쪽 다 판다
-        for (s = [-1, 1]) translate([x_f - rib_d - 1, s * half_w - 3, cam_z0 + d435_h / 2 - 8]) cube([rib_d - plate_t + 1, 6, 16]);
-        for (s = [-1, 1]) translate([x_f - rib_d - 1, s * half_w - 3, glass_top - usb_lo]) cube([rib_d - plate_t + 1, 6, usb_lo - usb_hi]);
+        // 리브 홈: 화면 USB-C 2개는 +y(로봇 왼쪽)로 나온다. 꺾인 플러그의 다리(위나 아래로 약 21)까지 지나게 위로 늘림.
+        // -y의 D435 플러그는 리브보다 뒤(x 24까지)라 홈이 필요 없다
+        translate([x_f - rib_d - 1, half_w - 3, glass_top - usb_lo]) cube([rib_d - plate_t + 1, 6, usb_lo - usb_hi]);
+        // 위 왼쪽(+y) 나사 기둥의 바깥을 0.7 깎음: 꺾인 플러그의 다리가 바로 옆을 지난다
+        translate([bar_x - 1, post_y + 2.3, hole_rows[1] - 4]) cube([7.6, 3, 8]);
         // 머리 뒤 시트(12) M2 구멍 (리브 관통, 안쪽에 너트)
         for (h = rib_holes, s = [-1, 1]) translate([h[0], s * (half_w - 1), h[1]]) td_y(m2_hole, 6);   // 리브만 (안쪽 누름 막대 기둥은 피함)
         for (h = top_holes, s = [-1, 1]) translate([h[0], s * h[1], z_top - 1]) td_z(m2_hole, 6);
@@ -146,7 +148,7 @@ module head_frame() {
 // 06b 화면 누름 막대: 앞면이 화면 고정 기둥 끝을 누름. 안쪽 M2.5 2개 → 화면 기둥, 양 끝 M3 → 06 나사 기둥
 module clamp_bar() {
     difference() {
-        translate([-bar_t, -post_y - 3, -bar_h / 2]) cube([bar_t, 2 * post_y + 6, bar_h]);   // 더 길면 19 껍데기 아래 모서리에 닿음
+        translate([-bar_t, -post_y - 2.3, -bar_h / 2]) cube([bar_t, 2 * post_y + 4.6, bar_h]);   // 12/31에 양 끝 0.7씩 줄임 (화면 케이블의 꺾인 플러그). 더 길면 19 껍데기 아래 모서리에 닿음
         translate([-bar_relief, -44, -bar_h]) cube([bar_relief + 1, 88, 2 * bar_h]);   // 기둥 사이는 앞면을 파서 가장자리 점퍼(CAN, RS-485)와 버튼을 피함 (12/31 사진)
         for (s = [-1, 1]) translate([0, s * screen_holes[0] / 2, 0]) rotate([0, 90, 0]) hole(m25_hole, 20);
         for (s = [-1, 1]) translate([0, s * post_y, 0]) rotate([0, 90, 0]) hole(m3_hole, 20);

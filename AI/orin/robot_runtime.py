@@ -1362,9 +1362,19 @@ def weather_answer(text):
             and WEATHER_FOLLOW.match(text.strip())):
         text = text.strip() + " 날씨"
     ans = _weather_answer(text)
+    if ans is None and text and USE_WEATHER and asks_weather_only(text):
+        return NO_WEATHER
     if ans:
         _last_weather_t = time.time()
     return ans
+
+
+NO_WEATHER = "지금 날씨를 받아 오지 못했어요. 조금 이따 다시 물어봐 주세요."
+
+
+def asks_weather_only(text):
+    return (any(w in text for w in WEATHER_ONLY) and not any(w in text for w in ACTIVITY) and len(re.sub(r"[\s?!.~]", "", text)) <= 12
+            and bool(re.search(r"\?|어때|어떠|몇 ?도|가져|와\W*$|오나|올까|알려", text)))
 
 
 def _weather_answer(text):
@@ -2051,7 +2061,7 @@ def starter_answer(user_text):
         made = slm_chat_fit([{"role": "user", "content": (
             f"대화 상대가 무슨 말을 할지 고민하고 있어요. 상대에게 {theme}에 관해 직접 건넬 부담 없는 질문 하나만 짧은 존댓말로 쓰세요. "
             "따옴표, 설명, 인사 없이 물음표로 끝내세요.")}], 0.5).strip(" \n“”\"")
-        if re.fullmatch(r"[^.!?“”\"\n]{6,60}(?:요|까요)\?", made) and not cannot_do(made) and not HANJA.search(made) and not re.search(r"만한 거|(?:게|것이|거) 있을까요|(?:으|우|이|하)셨나요", made):
+        if re.fullmatch(r"[^.!?“”\"\n]{6,60}(?:요|까요)\?", made) and not cannot_do(made) and not HANJA.search(made) and not re.search(r"어떠세요|만한 거|(?:게|것이|거) 있을까요|(?:으|우|이|하)셨나요", made):
             question = made
     except Exception as error:                # 서버 오류면 준비한 질문
         print(f"  [sLM 오류] {error}")
@@ -2091,7 +2101,7 @@ REFUSE_HINT = ("[참고] 방금 네가 한 말을 거절하신 거야. '에이, 
 # 음식을 권하던 중이면 "싫어", "다른 거"에 활동 말고 다른 음식을 권한다
 FOOD_HINT = ("[참고] 방금 권한 음식이 싫으신 거야. '에이, 그럼 ○○ 어떠세요?'처럼 살갑게 받아주고 "
              "국물, 면, 밥, 고기, 생선처럼 종류가 전혀 다른 메뉴를 하나만 권해. 음식을 만들어 주겠다고 하지 마.")
-FOODS = ["비빔밥", "잔치국수", "생선구이", "계란말이", "김밥"]
+FOODS = ["비빔밥", "잔치국수", "생선구이", "계란말이", "김밥", "콩나물국밥", "미역국", "순두부찌개", "두부조림", "칼국수", "소고기 무국", "떡국"]
 _talking_food = False
 
 
@@ -2112,6 +2122,10 @@ OFFLINE = [(re.compile(said), lines) for said, lines in (
     (r"몇 ?살|나이", ["저는 로봇이라 나이가 없어요."]),
     (r"(?:전화|연락|소식)(?:가|이|도|를|을)? ?(?:통 ?|잘 ?|요즘 ?)?(?:안 ?(?:해|하|와|오|받)|없|뜸)", ["많이 기다려지시겠어요. 먼저 전화 한번 해 보시는 건 어떠세요?", "소식이 궁금하시겠어요. 별일 없으실 거예요."]),
     (r"쉬면 ?(?:돼|되|괜찮|나아|나을)", ["네, 편하게 쉬세요. 계속 불편하시면 꼭 말씀해 주세요."]),
+    (r"물[^.?!]{0,8}마셨", ["잘하셨어요. 물은 자주 드시는 게 좋아요."]),
+    (r"문(?:을|도)? ?(?:다 |꼭 )?(?:닫|잠)", ["네, 잘하셨어요."]),
+    (r"보고 ?싶|그리워|그립", ["많이 보고 싶으시죠. 어떤 분인지 저한테도 들려주세요.", "그리우시겠어요. 같이 지내신 이야기 들려주실래요?"]),
+    (r"외로|외롭", ["적적하시죠. 저랑 이야기해요, 오늘은 뭐 하셨어요?", "제가 옆에 있을게요. 무슨 이야기든 편하게 해 주세요."]),
     (r"외로|외롭|슬퍼|슬프|우울|속상|기분이? ?안 ?좋|힘들|보고 ?싶|그리워|그립", ["마음이 많이 쓰이시겠어요. 제가 옆에서 들을게요.", "그러셨군요. 편하게 더 말씀해 주세요."]),
     (r"피곤|졸려|못 ?잤|잠이", ["피곤하시겠어요. 오늘은 편하게 쉬세요."]),
     (r"상 ?받|1등|일등|합격|축하|생일", ["와, 정말 축하드려요!"]),
@@ -2119,11 +2133,13 @@ OFFLINE = [(re.compile(said), lines) for said, lines in (
 OFFLINE_STORY = ["그러셨군요.", "그랬군요. 더 들려주세요.", "네, 듣고 있어요."]
 OFFLINE_YES = ["좋아요! 천천히 시작해 보세요."]
 OFFLINE_ME = "저는 돌봄 로봇 모비예요."
+START_WELL = ["좋아요! 천천히 시작해 보세요.", "네, 좋아요! 무리하지 말고 편하게 해 보세요."]
+GO_ON = ["하고 싶으신 만큼만 하시고, 다 하시면 저한테 이야기해 주세요.", "천천히 하셔도 돼요. 힘드시면 쉬었다 하세요."]
 EAT_WELL = ["네, 맛있게 드세요!", "좋아요, 천천히 맛있게 드세요!", "잘 고르셨어요. 맛있게 드세요!"]
 
 
 # 작은 모델에 맡기지 않고 정해 둔 말로 답할 것 (12/31 "어지러워" → "천천히 일어나세요", "바보야" → "제가 잘못 알아들었나 봐요")
-SURE = re.compile(r"어지러|어지럽|핑 돌|휘청|아프|아파|아픈|통증|쑤셔|결려|저려|바보|멍청|꺼져|닥쳐|쓸모없|미안|사랑해|몇 ?살|외로|외롭|"
+SURE = re.compile(r"어지러|어지럽|핑 돌|휘청|아프|아파|아픈|통증|쑤셔|결려|저려|바보|멍청|꺼져|닥쳐|쓸모없|미안|사랑해|몇 ?살|외로|외롭|물[^.?!]{0,8}마셨|문(?:을|도)? ?(?:다 |꼭 )?(?:닫았|잠갔|잠궜)|"
                   r"(?:전화|연락|소식)(?:가|이|도|를|을)? ?(?:통 ?|잘 ?|요즘 ?)?(?:안 ?(?:해|하|와|오|받)|없|뜸)|쉬면 ?(?:돼|되|괜찮|나아|나을)")
 # "내 아들 이름이 뭐게?" (12/31 카나나가 "아드님이요"라고 함)
 ASK_THEIR_NAME = re.compile(PEOPLE + r"[^.?!]{0,4} ?(?:이름|성함)[^.?!]{0,4}(?:뭐|뭔|뭘|알아|기억|맞혀|맞춰)")
@@ -2363,8 +2379,10 @@ PC_PAIRS, PC_HISTORY_CHARS = 3, 550      # gemma/dialogue/dialogue.py와 같음
 DANGER_TALK = re.compile(r"아프|아파|아픈|통증|숨|호흡|어지|쓰러|넘어|다쳤|다친|피가|피를|토할|토했|열이|가슴|의식|마비|저리|저려|떨려|못 일어|약|병원|119|응급|연기|가스|불이|타는|살려|도와|죽")
 # 아래 문장들은 로봇에서 시험하다 PC 버전 지시만으로 어긋난 말에만 붙인다 (12/31 talk_check)
 LISTEN_NOTE = True           # 들려주신 이야기를 따라 말하기만 하지 않게 함. talk_check가 켠 것과 끈 것을 비교한다
-LISTEN = "[참고] 이야기를 들려준 것입니다. 들은 말을 그대로 되풀이하지 말고, 마음을 알아주거나 그 이야기를 자연스럽게 이어 가세요. 두 문장 이내로 말하세요."
-MISSING = "[참고] 그리운 마음을 말한 것입니다. 세상을 떠난 분일 수도 있으니 어디 있는지 묻지 마세요."
+LISTEN = "[참고] 이야기를 들려준 것입니다. 들은 말을 그대로 되풀이하거나 '~을 느끼시는군요'처럼 설명하지 말고, 옆에 앉은 사람처럼 마음을 알아주거나 그 이야기를 자연스럽게 이어 가세요. 두 문장 이내로 말하세요."
+MISSING = "[참고] 그리운 마음을 말한 것입니다. 세상을 떠난 분일 수도 있으니 어디 있는지 묻지 마세요. 옆에 앉은 사람처럼 따뜻하게 말하세요."
+# 기록을 읽는 것처럼 들리는 말 (12/31 "영감님을 그리워하시는군요", "외로움을 느끼시는군요")
+STIFF_TALK = re.compile(r"(?:그리워하|느끼|생각하|말씀하|원하)시는군요|(?:외로움|슬픔|그리움|피로|통증)을 느끼|느끼신다니|하고 계시는군요")
 MISSING_SAY = re.compile("(?:" + PEOPLE + r")[^.?!]{0,6}(?:보고 ?싶|그립|그리워|그리운|생각나|생각이 나)")
 # PC 버전은 이유와 대안까지 말하게 해서 소리로 들으면 15초가 넘는다 (12/31 talk_check). 로봇은 하나만 짧게 권한다
 CHOOSE = ("친근한 한국어 존댓말로 대화하세요. 상대는 집에 계신 어르신입니다. 되묻지 말고 {what} 하나만 골라 '어떠세요?'처럼 구체적으로 권하고, "
@@ -2609,9 +2627,17 @@ def pc_line(st, user_text, history, user_id, fallback):
         prompt = "\n".join(notes) + "\n" + prompt
 
     backup = slm_route()[1]
+    if backup and food and choosing and not DANGER_TALK.search(user_text):       # 12/31 카나나 "생선구수는 어떠세요?", "배고파"에 늘 죽
+        line = f"{'에이, 그럼 ' if refusing or other else ''}{next_food()} 어떠세요?"
+        _suggested.load()
+        _suggested.remember(line)
+        return line
+    if backup and doing and not _doing["play"]:                                   # "좋아"에 다른 것을 하자고 함
+        return in_turn(START_WELL if accepted else GO_ON)
 
     def passed(text):
         """PC 버전처럼 길이는 자르지 않고, 못 하는 약속과 지어낸 말만 지운 대답"""
+        text = re.sub(r"사용자님(?:께서는?|이|은|께|의)? ?", "", text).replace("꺼내 볼까요?", "꺼내 보세요.")       # 함께 하자는 말이라 약속이 아니다
         said = clean_reply(text, (1 if backup else 2) if choosing else 20, 1000)      # 작은 모델이 붙이는 이유는 엉뚱할 때가 많다
         if said and not re.search(r"[.!?。]$", said):         # 토큰 한도에서 끊긴 마지막 문장
             said = said[:max(said.rfind(mark) for mark in ".!?") + 1] or said
@@ -2619,7 +2645,12 @@ def pc_line(st, user_text, history, user_id, fallback):
         said = re.sub(r"(?<![가-힣])모비는 ", "저는 ", re.sub(r"(?<![가-힣])모비가 ", "제가 ", said))
         if LEAKED.search(said):
             return ""
+        if feeling:
+            said = re.sub(r"^(?:으?응|그래)[,.! ]+", "", said)
         said = drop_wrong_calls(said, user_text, history)
+        if backup and not choosing:           # 작은 모델의 뒷말은 묻는 말만 남긴다 (12/31 "창문 닫으셨군요. 내일 아침까지 잘 보관하세요.")
+            parts = [s.strip() for s in re.findall(r"[^.!?]+[.!?]*", said) if s.strip()]
+            said = " ".join(parts[:1] + [s for s in parts[1:2] if s.endswith("?")])
         if food:                              # 저녁을 물으셨는데 "그럼 점심은 생선구이 어떠세요?" (12/31)
             asked = user_text + " ".join(m["content"] for m in history[-6:] if m["role"] == "user")
             said = re.sub(r"(아침|점심|저녁)(?:은|엔|에는|에|으로|으로는|메뉴로|밥으로)? ", lambda m: m[0] if m[1] in asked else "", said)
@@ -2651,6 +2682,8 @@ def pc_line(st, user_text, history, user_id, fallback):
         """말은 되지만 지금 하기에는 어긋난 대답인지"""
         if choosing:                       # 권하는 문장이 걸러지고 이유만 남은 것도 버린다 (12/31 "몸을 녹이면서 이야기 나누기 좋아요.")
             return suggested_before(said) or not offers(said) or bool(food and PLAIN_FOOD.search(said) or CANNOT_PLAY.search(said))
+        if story and STIFF_TALK.search(said):
+            return True
         if doing:
             # "제가 먼저 시작할게요."라고만 하고 시작하지 않는 것도 (12/31)
             return bool(RESUGGEST.search(said) or backup and accepted and re.search(r"(?:볼까요|할까요|볼래요)", said) or accepted and _doing["play"] and re.search(r"(?:시작할게요|할게요|시작해 ?볼까요|해 ?볼까요|해요|좋아요)[.!?~]*$", said))
@@ -2672,6 +2705,8 @@ def pc_line(st, user_text, history, user_id, fallback):
         if time.time() - started > RETRY_LIMIT_SEC:
             break
         print(f"  [대답 버림] {raw}")
+    if story and not line and spare and STIFF_TALK.search(spare):
+        line = offline_answer(user_text) or spare
     if feeling and not line:
         line = offline_answer(user_text) or spare
     if doing and not line:

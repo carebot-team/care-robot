@@ -136,6 +136,29 @@ class Backup(unittest.TestCase):
             self.assertIn(word, line, said)
             talk += [{"role": "user", "content": said}, {"role": "assistant", "content": line}]
 
+    def test_small_model_does_not_pick_menus_or_next_steps(self):
+        self.use(DEAD, serve(self, "그럼 생선구수는 어떠세요?")[0])
+        talk = []
+        for said in ("저녁 뭐 먹을까?", "싫어", "배고파"):
+            line = rr.slm_line("reply", None, said, talk, "네.")
+            self.assertTrue(any(f"{food} 어떠세요?" in line for food in rr.FOODS), line)
+            talk += [{"role": "user", "content": said}, {"role": "assistant", "content": line}]
+        rr._suggested.append("어깨를 돌려 보시는 건 어떠세요?")
+        rr._talking_food = False
+        talk = [{"role": "user", "content": "심심해"}, {"role": "assistant", "content": "어깨를 돌려 보시는 건 어떠세요?"}]
+        line = rr.slm_line("reply", None, "좋아 그거 하자", talk, "네.")
+        self.assertIn(line, rr.START_WELL)
+        talk += [{"role": "user", "content": "좋아 그거 하자"}, {"role": "assistant", "content": line}]
+        self.assertIn(rr.slm_line("reply", None, "그다음엔?", talk, "네."), rr.GO_ON)
+
+    def test_nonsense_after_the_first_sentence_is_cut(self):
+        self.use(DEAD, serve(self, "의자가 편하시군요. 내일 아침까지 잘 보관하세요.")[0])
+        self.assertEqual(self.say("의자가 편하네"), "의자가 편하시군요.")
+        self.assertEqual(self.say("창문 닫았어"), "네, 잘하셨어요.")
+        self.assertIn("물은 자주", self.say("물 한 잔 마셨어"))
+        with patch.object(rr, "BACKUP_URL", serve(self, "시장 다녀오셨군요! 뭐 사 오셨어요?")[0] + "/v1/chat/completions"):
+            self.assertEqual(self.say("나 오늘 시장 다녀왔어"), "시장 다녀오셨군요! 뭐 사 오셨어요?")
+
     def test_what_was_said_is_found_not_guessed(self):
         self.use(DEAD, serve(self, "네, 사과를 한 봉지 사 오셨어요.")[0])
         talk = [m for said in ("나 오늘 시장 다녀왔어", "사과를 한 봉지 샀어", "점심에 국수 먹었어요.", "바보야", "미안해", "밥은 먹었어?")

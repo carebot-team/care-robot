@@ -231,6 +231,22 @@ class PcDialogue(unittest.TestCase):
         rr._suggested.append("옛날 사진 꺼내서 이야기 나눠 보시는 건 어떠세요?")
         self.assertNotIn("사진", self.reply("심심하다고", *["옛날 앨범 꺼내서 사진 구경 어떠세요?"] * 3))
 
+    def test_sorrow_is_not_read_like_a_record(self):
+        stiff = "영감님을 그리워하시는군요. 마음이 많이 쓸쓸하실 것 같아요."
+        self.assertEqual(self.reply("영감이 보고 싶네", stiff, "많이 보고 싶으시죠. 두 분은 어떻게 만나셨어요?"), "많이 보고 싶으시죠. 두 분은 어떻게 만나셨어요?")
+        self.assertRegex(self.reply("영감이 보고 싶네", stiff, stiff), "보고 싶으시죠|그리우시겠어요")
+        self.assertRegex(self.reply("오늘 좀 외롭네", *["외로움을 느끼시는군요. 제가 들어 드릴게요."] * 2), "적적하시죠|옆에 있을게요")
+
+    def test_good_answers_are_not_dropped(self):
+        rr._suggested.append("사진첩 어떠세요?")
+        talk = [{"role": "user", "content": "심심해"}, {"role": "assistant", "content": "사진첩 어떠세요?"}]
+        self.assertEqual(self.reply("좋아 그거 하자", "네, 좋아요! 앨범에서 사진부터 한번 꺼내 볼까요?", history=talk), "네, 좋아요! 앨범에서 사진부터 한번 꺼내 보세요.")
+        self.assertEqual(self.reply("그거 어떻게 하는 건데?", "제가 낱말을 말하면 사용자님께서 짝을 말씀해 주시면 돼요.", history=talk), "제가 낱말을 말하면 짝을 말씀해 주시면 돼요.")
+        self.assertEqual(self.reply("미안해", "응, 괜찮아요."), "괜찮아요.")
+        with patch.object(rr, "USE_WEATHER", True), patch.object(rr.weather, "get_weather", lambda: None):
+            self.assertEqual(self.reply("오늘 날씨 어때?"), rr.NO_WEATHER)
+            self.assertEqual(self.reply("우산 가져가야 돼?"), rr.NO_WEATHER)
+
     def test_menu_has_a_name(self):
         self.assertEqual(self.reply("배고파", "간단한 밥 어떠세요? 소화가 잘 되는 밥이에요.", "잔치국수 어떠세요?"), "잔치국수 어떠세요?")
         for vague in ("소고기가 어떠세요?", "에이, 그럼 따뜻한 국물 요리 어떠세요?", "된장찌개 말고 고기 어떠세요?", "따뜻한 식사 한 끼 어떠세요?"):

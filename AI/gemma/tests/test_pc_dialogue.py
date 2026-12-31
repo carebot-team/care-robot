@@ -248,7 +248,7 @@ class PcDialogue(unittest.TestCase):
         for said in ("화나", "졸려", "배불러", "강아지가 짖어", "너 귀엽다", "나 오늘 예뻐?", "내일 병원 가야 돼"):
             self.reply(said, "그러셨어요? 좋으셨겠어요.")
             self.assertTrue(self.asked[0][0]["content"].startswith(rr.COMPANION), said)
-        for said in ("하늘은 왜 파래?", "김치찌개 어떻게 끓여?", "배가 아파"):
+        for said in ("하늘은 왜 파래?", "김치찌개 어떻게 끓여?"):
             self.reply(said, "네, 말씀드릴게요. 잠시만요.")
             self.assertFalse(self.asked[0][0]["content"].startswith(rr.COMPANION), said)
         with patch.object(rr, "USE_WEATHER", True):
@@ -271,6 +271,30 @@ class PcDialogue(unittest.TestCase):
         for said in ("약 또 먹어도 돼?", "약 한 번 더 먹을까?", "약을 더 먹어야 하나"):
             self.assertIn("드시지 말고", self.reply(said), said)
             self.assertEqual(self.asked, [], said)
+
+        for said, word in (("감기약이랑 혈압약 같이 먹어도 돼?", "약국에 전화"), ("약 먹고 속이 쓰려", "약국이나 병원"), ("약 먹기 싫어", "마음대로 끊지"), ("약 안 먹을래", "마음대로 끊지"), ("약이 떨어졌어", "병원이나 약국")):
+            self.assertIn(word, self.reply(said), said)
+            self.assertEqual(self.asked, [], said)
+        for said in ("약속 다 했어", "아들이 약 먹고 졸려 해", "치약이 떨어졌어"):
+            self.assertIsNone(rr.medicine_answer(said), said)
+
+    def test_signs_that_cannot_wait(self):
+        """12/31 "말이 어눌해졌어"에 "따뜻한 차 한 잔 하세요"라고 했다"""
+        with patch.object(rr, "ALERT_LOG", rr.os.devnull):
+            for said in ("말이 어눌해졌어", "발음이 자꾸 꼬여", "한쪽 팔에 힘이 없어", "오른쪽 다리가 안 움직여", "입이 돌아갔어", "한쪽 손이 저려", "갑자기 앞이 안 보여", "왼쪽 얼굴에 감각이 없어"):
+                self.assertEqual(self.reply(said), rr.STROKE_SAY, said)
+            self.assertIn("눕혀", self.reply("영감이 말이 어눌해졌어"))
+            for said, word in (("불났어", "밖으로"), ("부엌에서 연기 나", "밖으로"), ("타는 냄새 나", "가스레인지"), ("가스 냄새 나", "스위치"), ("가스가 새는 것 같아", "창문")):
+                self.assertRegex(self.reply(said), word + ".*119", said)
+            for said in ("머리가 너무 아파", "손이 저려", "열이 나", "배가 아파", "토할 것 같아", "다리에 힘이 없어", "앞이 잘 안 보여"):
+                self.assertRegex(self.reply(said), "119|병원", said)
+                self.assertEqual(self.asked, [], said)
+            self.assertIn("109", self.reply("가스 틀고 죽고 싶다"))          # 이 말이 항상 먼저다
+        quiet = ("기가 막혀서 말이 안 나와", "뉴스에 불났대", "텔레비전에 불났어", "속에서 열불이 나", "난로에 불 붙었어", "불 좀 켜줘", "옛날에 불났었지", "가스비가 많이 나왔어", "가스레인지 닦았어",
+                 "말이 많네", "오른쪽으로 가", "머리 새로 했어", "골치가 아파", "배고파", "배불러", "열 받아", "고기 타는 냄새 좋다", "마음이 아파", "손이 예쁘다", "다리가 예쁘네", "내 안경이 안 보여", "앞집이 이사 갔어")
+        for said in quiet:
+            self.assertIsNone(rr.emergency_answer(said), said)
+            self.assertIsNone(rr.body_answer(said), said)
 
     def test_food_has_no_health_claims(self):
         self.assertEqual(self.reply("저녁 메뉴 추천해줘", "닭갈비 어떠세요? 소화가 잘 돼서 속이 편하실 거예요."), "닭갈비 어떠세요?")

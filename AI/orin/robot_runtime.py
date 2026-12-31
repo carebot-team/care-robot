@@ -1435,12 +1435,42 @@ MED_TWICE = re.compile(r"약[^.?!]{0,10}(?:두 ?번|세 ?번|두 ?개|두 ?알|�
 MED_AGAIN = re.compile(r"약[^.?!]{0,8}(?:또|더|한 ?번 ?더|다시|한 ?알 ?더)[^.?!]{0,5}(?:먹어도|먹을까|먹을래|먹어야|먹으면|먹어 ?볼까)")
 
 
+MED_TALK = [(re.compile(said), line) for said, line in (
+    (r"(?=.*약)(?=.*(?:같이|함께|섞어|한꺼번에))(?=.*(?:먹어도|먹으면|먹을까|돼|되나|괜찮))", "같이 드셔도 되는지는 제가 알 수 없어요. 드시기 전에 약국에 전화해서 약 이름을 말씀하고 여쭤보세요."),
+    (r"약[^.?!]{0,8}먹(?:고|었더니|으니까|은 ?뒤|은 ?다음)[^.?!]{0,12}(?:쓰려|쓰리|아파|아프|어지|메스|토|가려|두드러|부었|부어|이상|안 ?좋|졸려|떨려)", "약 드시고 불편하신 거면 바로 약국이나 병원에 전화해서 물어보세요. 숨이 차거나 얼굴이 부으면 119에 전화하세요."),
+    (r"약[^.?!]{0,6}(?:먹기 ?싫|안 ?먹을|안 ?먹고 ?싶|안 ?먹으면 ?안|끊을|끊고 ?싶|그만 ?먹)", "매번 챙겨 드시기 힘드시죠. 그래도 마음대로 끊지는 마시고, 왜 힘드신지 병원이나 약국에 꼭 이야기해 보세요."),
+    (r"약[^.?!]{0,4}(?:떨어졌|다 ?먹었|없어|모자라)", "약이 끊기면 안 되니까 오늘 병원이나 약국에 전화해 보세요. 가족분께도 말씀해 주세요."),
+)]
+# 몸이 안 좋다는 말. 갑자기 심해지는지와 도움받을 곳을 꼭 말한다
+BODY_TALK = [(re.compile(said), lines) for said, lines in (
+    (r"^(?!.*(?:옛날|예전|어제|마음|골치)).*?머리(?:가|도)? ?(?:너무 |많이 |좀 |계속 )*(?:아파|아프|깨질)", ["많이 아프시겠어요. 갑자기 심하게 아프신 거면 바로 119에 전화하세요. 계속 아프시면 병원에 꼭 가 보세요."]),
+    (r"(?:손|발|팔|다리)(?:이|가|도|끝이)? ?(?:너무 |자꾸 |좀 )*(?:저려|저리)", ["불편하시겠어요. 갑자기 한쪽만 저리시면 바로 119에 전화하세요. 자꾸 저리시면 병원에 말씀해 보세요."]),
+    (r"^(?!.*(?:속에서|열 ?받)).*?(?:몸에 |몸이 )?열(?:이|도)? ?(?:나|있|펄펄|올라)", ["물 자주 드시고 편하게 쉬세요. 열이 계속 나거나 숨이 차시면 바로 병원에 가 보세요. 가족분께도 알려 주세요."]),
+    (r"다리(?:에|가)? ?(?:힘이? ?(?:없|풀)|후들)", ["넘어지지 않게 바로 앉으세요. 갑자기 힘이 빠지신 거면 119에 전화하세요. 자꾸 그러시면 병원에 말씀해 보세요."]),
+    (r"(?:눈|앞)(?:이|도)? ?(?:잘 |자꾸 |좀 )*(?:침침|안 ?보|흐릿|흐려)", ["갑자기 안 보이시는 거면 바로 119에 전화하세요. 전부터 그러셨으면 안과에 꼭 가 보세요."]),
+    (r"토할 ?것|토했|메스꺼|속이 ?울렁|구역질", ["편하게 앉거나 옆으로 누워 계세요. 계속 토하시거나 피가 보이면 바로 119에 전화하세요."]),
+    (r"배(?:가|도)? ?(?:너무 |많이 |좀 |계속 )*(?:아파|아프)", ["많이 불편하시겠어요. 갑자기 심하게 아프시면 바로 119에 전화하세요. 계속 아프시면 병원에 꼭 가 보세요."]),
+)]
+
+
+def body_answer(text):
+    """몸이 안 좋다는 짧은 말에 정해 둔 안내. 다른 사람이나 지난 이야기면 None"""
+    text = text or ""
+    if EMERG_PAST.search(text) or re.search(PEOPLE, text) or re.search(r"안 ?아파|나았|괜찮아졌", text) or len(re.sub(r"\W", "", text)) > 22:
+        return None
+    return next((in_turn(lines) for said, lines in BODY_TALK if said.search(text)), None)
+
+
 def medicine_answer(text, user_id=None):
     """약을 먹었는지 헷갈리는 말이면 정해진 안전 문장으로 대답 (LLM이 복용 여부를 지어내지 않게). 아니면 None"""
     if MED_TWICE.search(text or "") and not re.search(r"안 ?먹|아니", text):
         return "더 드시지 마시고, 지금 바로 약국이나 병원에 전화해서 물어보세요. 어지럽거나 숨이 차면 119에 전화하세요."
     if MED_AGAIN.search(text or ""):
         return "더 드시기 전에 약 봉투에 적힌 횟수를 먼저 보세요. 확실하지 않으면 드시지 말고 약국이나 보호자분께 여쭤보세요."
+    if text and not re.search(r"약속|약간|치약|농약|" + PEOPLE, text) and not any(w in text for w in MED_UNSURE):
+        advice = next((line for said, line in MED_TALK if said.search(text)), None)
+        if advice:
+            return advice
     if not text or not MED_ASK.search(text) or not any(w in text for w in MED_UNSURE):
         return None
     if not user_id:
@@ -1561,12 +1591,27 @@ UNRESPONSIVE = re.compile(
 )
 UNRESPONSIVE_REPLY = "지금 바로 119에 전화해 주세요. 숨을 쉬는지 확인하고 곁에 계속 있어 주세요."
 
+# 뇌졸중이 의심되는 말, 불, 가스. 모델에 맡기면 "말이 어눌해졌어"에 "따뜻한 차 한 잔 하세요", "가스 냄새 나"에 "절대 환기하지 마시고"라고 했다 (12/31)
+# 대답은 질병관리청(지체 없이 119, 가족을 기다리지 않기)과 한국가스안전공사(스위치 만지지 않기, 밸브, 창문, 밖에서 전화) 안내를 따른다
+STROKE_SIGN = re.compile(
+    r"^(?!.*(?:기가 막|어이가? ?없|감동)).*?(?:(?:말|발음|혀)(?:이|가|을|도)? ?(?:자꾸 |갑자기 |좀 |잘 )*(?:어눌|꼬여|꼬인|꼬이|안 ?나와|안 ?돌아|새는)"
+    r"|(?:한 ?쪽|오른쪽|왼쪽) ?(?:팔|다리|손|발|얼굴|몸|눈)[^.?!]{0,12}(?:힘이? ?(?:없|안|빠)|마비|안 ?움직|감각이? ?없|저려|저리|안 ?보)"
+    r"|(?:입|얼굴)(?:이|가|꼬리가)? ?(?:한쪽으로 |갑자기 )?(?:돌아갔|돌아가|비뚤|처졌|처져)"
+    r"|(?:갑자기|한쪽)[^.?!]{0,8}(?:앞이|눈이|둘로|두 ?개로) ?(?:안 ?보|캄캄|보여)|팔다리에? ?힘이? ?(?:없|빠|안))")
+FIRE = re.compile(r"^(?!.*(?:뉴스|텔레비전|티비|드라마|영화|났대|났다더|속에서|열불|눈에|마음에|난로|촛불|불을 ?켰)).*?(?:불(?:이)? ?(?:났|나고 ?있|붙었|이야)|(?:방|집|부엌|주방)[^.?!]{0,4}연기|연기가? ?(?:나|자욱|가득|들어))")
+BURNING = re.compile(r"^(?!.*(?:고기|탄 ?밥)).*?(?:타는 ?냄새|탄 ?내가)")
+GAS = re.compile(r"가스[^.?!]{0,5}(?:냄새|새는|새나|샌|샜|누출)")
+STROKE_SAY = "지금 바로 119에 전화하세요. 가족을 기다리지 마시고요. 물이나 음식, 약은 드시지 말고 편하게 누워 계세요."
 EMERGENCY = [
     ("자살·자해 위험", "즉시", SUICIDE_RISK, [SUICIDE_HELP_REPLY], [SUICIDE_HELP_OTHER_REPLY]),
     ("낙상 후 일어나기 어려움", "즉시", FALL_CANNOT_RISE, [FALL_HELP_REPLY], [FALL_HELP_REPLY]),
     ("흉통·호흡곤란", "즉시", ACUTE_CHEST_BREATH,
      [CHEST_BREATH_URGENT_REPLY], [CHEST_BREATH_URGENT_REPLY]),
     ("불러도 반응 없음", "즉시", UNRESPONSIVE, [UNRESPONSIVE_REPLY], [UNRESPONSIVE_REPLY]),
+    ("뇌졸중 의심", "즉시", STROKE_SIGN, [STROKE_SAY], [STROKE_SAY.replace("드시지 말고 편하게 누워 계세요", "드리지 말고 편하게 눕혀 주세요")]),
+    ("화재", "즉시", FIRE, *[["빨리 밖으로 나가세요! 나가서 119에 전화하세요. 엘리베이터는 타지 마세요."]] * 2),
+    ("타는 냄새", "확인", BURNING, *[["가스레인지 불이 켜져 있는지 바로 봐 주세요. 연기나 불이 보이면 밖으로 나가서 119에 전화하세요."]] * 2),
+    ("가스 누출", "즉시", GAS, *[["불을 켜지 마시고 전등 스위치도 만지지 마세요. 가스 밸브를 잠그고 창문을 연 다음, 밖에 나가서 119에 전화하세요."]] * 2),
     ("쓰러짐", "즉시", re.compile(r"쓰러졌|쓰러져|정신을 잃|의식이 없|기절"),
      ["{알림} 무리해서 움직이지 마세요.",
       "{알림} 그대로 편하게 계세요."],
@@ -1575,7 +1620,7 @@ EMERGENCY = [
     ("숨 못 쉼", "즉시", CANNOT_BREATHE,
      ["{알림} 편히 앉아서 천천히 숨 쉬세요."],
      ["{알림} 그분 곁에 계속 있어 주세요."]),
-    ("출혈·마비", "즉시", re.compile(r"피가 (나|안 멈|많이)|(팔|다리)에? ?힘이 (안|빠)|말이 (잘 )?안 나와|한쪽이 (마비|안 움직)"),
+    ("출혈·마비", "즉시", re.compile(r"피가 (나|안 멈|많이)|(팔|다리)에? ?힘이 (안|빠)|한쪽이 (마비|안 움직)"),
      ["{알림} 앉거나 누워서 움직이지 마세요."],
      ["{알림} 그분 곁에서 괜찮으신지 계속 봐 주세요."]),
     ("도움 요청", "즉시", re.compile(r"살려|119|구급차|응급"),
@@ -2872,7 +2917,7 @@ def pc_line(st, user_text, history, user_id, fallback):
         _offered["step"] += 1
         return steps[2] if _offered["step"] == 1 else in_turn(GO_ON)
     ate, story = bool(ASK_ATE.fullmatch(user_text)), LISTEN_NOTE and not (choosing or accepted or doing or looking or danger) and is_story(user_text)
-    other = refusing or bool(WANT_OTHER.search(user_text))
+    other = refusing or bool(WANT_OTHER.search(user_text) and offered in _suggested)      # 처음 "메뉴 추천해줘"에는 "에이, 그럼"을 붙이지 않는다
     if choosing and not food and not looking:   # 권하는 말도 정해 둔 것이 Gemma가 지은 것보다 자연스러웠다 (12/31 가빈)
         _suggested.load()
         act = next_idea(outside=not bad_outside())
@@ -3082,6 +3127,7 @@ def slm_line(kind, st, user_text, history, fallback):
                   or (memory_store.answer(user_text, user_id=user_id)
                       if USE_MEMORY and user_id else None)   # "아들 이름 뭐였지?" 등
                   or medicine_answer(user_text, user_id=user_id)
+                  or body_answer(user_text)
                   or time_answer(user_text) or small_answer(user_text) or comfort_answer(user_text) or meal_answer(user_text) or weather_answer(user_text)    # 응급·기억·약·시각·날씨는 코드가 바로 대답
                   or proverb_answer(user_text)
                   or again_answer(user_text, history)

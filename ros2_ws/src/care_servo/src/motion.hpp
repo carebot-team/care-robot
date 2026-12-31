@@ -85,6 +85,7 @@ private:
     Pose actual_{}, goal_{}, rest_goal_{}, busy_at_{};  // 실제 각도, 직전 목표, 쉬기 시작한 목표, 마지막 움직임 시각
     double gaze_[2] = {0, 0};       // 시선이 정한 목 방향 (몸짓 전)
     double gesture_start_ = 0, search_start_ = 0;
+    double sway_low_[2] = {0, 0}, sway_high_[2] = {0, 0};   // 몸짓이 목을 움직인 범위. 몸짓이 끝나도 목이 제자리에 닿을 때까지 남긴다
     Partial release_;               // none이 왔을 때의 자세. 여기서 0°로 천천히 돌아간다
     Partial held_, pose_;           // hold 몸짓이 남긴 자세, 지금 몸짓이 정한 자세 (목은 차이값)
 };

@@ -24,6 +24,7 @@ static constexpr double MAX_DT = 0.1;           // 한 번에 계산하는 시�
 static constexpr double START_SPEED = 30.0;     // 켤 때 처음 자세를 잡거나, 밀렸다가 돌아오는 속도 (도/초)
 static constexpr double GOAL_STILL = 0.5;       // 목표가 이보다 느리게 바뀌면(도/초) 멈춘 것으로 본다
 static constexpr double REST_AFTER = 0.5;       // 목표에 닿고 이만큼(초) 지나면 쉬는 것으로 본다
+static constexpr double SETTLED = 2.0;          // 목이 시선과 이만큼(도) 안이면 몸짓에서 다 돌아온 것으로 본다
 static constexpr double CATCH_UP_ERR = 5.0;     // 쉬는 관절이 이만큼(도) 넘게 밀린 채 깨어나면 천천히 따라간다
 
 static double degrees(double rad) { return rad * 180.0 / PI; }
@@ -118,6 +119,7 @@ void Motion::start(const Partial& pose) {
     has_stepped_ = false;
     resting_.fill(false);
     catching_up_.fill(false);
+    for (int joint : {NECK_PAN, NECK_TILT}) sway_low_[joint] = sway_high_[joint] = 0;
 }
 
 bool Motion::set_gesture(const std::string& name, double now) {
@@ -130,6 +132,13 @@ bool Motion::set_gesture(const std::string& name, double now) {
     gesture_start_ = now;
     held_.clear();
     held_name_ = "none";
+    if (it != gestures_.end())
+        for (auto& [_, frame] : it->second.frames)
+            for (auto& [joint, angle] : frame)
+                if (joint <= NECK_TILT) {
+                    sway_low_[joint] = std::min(sway_low_[joint], angle);
+                    sway_high_[joint] = std::max(sway_high_[joint], angle);
+                }
     return true;
 }
 
@@ -190,6 +199,9 @@ std::pair<Pose, Pose> Motion::step(double now, double dt) {
     dt = std::clamp(dt, 0.0, MAX_DT);
     if (starting_) gesture_start_ = now;        // 처음 자세를 잡은 다음에 몸짓을 시작한다. 안 그러면 앞부분이 잘린다
     const Pose goal = target(now);
+    for (int joint : {NECK_PAN, NECK_TILT})     // 몸짓이 끝나고 목이 시선 자리에 닿았으면 다음 막힘은 몸짓 때문이 아니다
+        if (gesture_ == "none" && get(pose_, joint) == 0 && has_actual_[joint] && std::fabs(goal[joint] - actual_[joint]) <= SETTLED)
+            sway_low_[joint] = sway_high_[joint] = 0;
     if (!has_stepped_) {
         has_stepped_ = true;
         busy_at_.fill(now);
@@ -233,13 +245,6 @@ void Motion::sync(const Partial& actual, double lead) {
 }
 
 void Motion::abort_to(const Partial& actual, double now) {
-    Partial low, high;      // 하던 몸짓이 관절마다 움직이는 범위. shake처럼 방향이 바뀌는 중에 막혀도 몸짓 몫을 알 수 있다
-    if (const auto it = gestures_.find(gesture_); it != gestures_.end())
-        for (auto& [_, frame] : it->second.frames)
-            for (auto& [joint, angle] : frame) {
-                low[joint] = std::min(get(low, joint), angle);
-                high[joint] = std::max(get(high, joint), angle);
-            }
     gesture_ = "none";
     held_name_ = "none";
     release_.clear();
@@ -251,14 +256,17 @@ void Motion::abort_to(const Partial& actual, double now) {
         const double clamped = limit(joint, angle);
         current[joint] = actual_[joint] = clamped;
         has_actual_[joint] = true;
-        // 목은 시선과 몸짓을 나눠 둔다. 몸짓이 막힌 오차를 시선에 반대로 떠넘기지 않는다
+        // 목은 시선과 몸짓을 나눠 둔다. 몸짓이 막힌 오차를 시선에 떠넘기지 않는다.
+        // shake처럼 방향이 바뀌거나 막 끝난 몸짓도 알 수 있게 지금 각도가 아니라 움직인 범위로 본다
         if (joint <= NECK_TILT && gaze_mode_ != "hold") {
             const double p = get(pose_, joint);
-            const double h = std::clamp(clamped - gaze_[joint], std::min(get(low, joint), p), std::max(get(high, joint), p));
+            const double h = std::clamp(clamped - gaze_[joint], std::min(sway_low_[joint], p), std::max(sway_high_[joint], p));
             gaze_[joint] = limit(joint, clamped - h);
         }
         held_[joint] = clamped - (joint <= NECK_TILT ? gaze_[joint] : 0);
     }
+    // 쉬고 나서도 계속 잡혀 또 막히면 그 자리를 시선으로 받아들여 더 밀지 않는다
+    for (int joint : {NECK_PAN, NECK_TILT}) sway_low_[joint] = sway_high_[joint] = 0;
     gaze_mode_ = "hold";
     pose_ = held_;
     goal_ = rest_goal_ = current;

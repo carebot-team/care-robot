@@ -52,7 +52,7 @@ class PcDialogue(unittest.TestCase):
     def test_sends_exactly_what_the_pc_version_sends(self):
         calm = {"present": True, "emotion": "neutral", "action": "none", "event": "A person holding a cup", "qwen_scene": True,
                 "robot_emotion": ("happy", 0.5, 0.9)}
-        for said in ("오늘 좀 외롭네", "손주가 상 받았대", "그걸로 뭐 만들까?", "너 이름이 뭐야?"):
+        for said in ("오늘 좀 외롭네", "손주가 상 받았대", "그걸로 뭐 만들까?", "너는 누구야?"):
             rr._suggested.clear()
             rr._reply_count.clear()
             with patch.object(rr, "LISTEN_NOTE", False):
@@ -150,7 +150,7 @@ class PcDialogue(unittest.TestCase):
         self.assertEqual(self.reply("너는 뭘 할 수 있어?"), rr.CAN_DO)
         self.assertEqual([self.reply("또 뭐 있어?") for _ in rr.MORE_CAN_DO], rr.MORE_CAN_DO)
         self.assertEqual(self.reply("너는 뭘 할 수 있어?"), rr.CAN_DO)
-        self.assertEqual(self.reply("입맛이 없어", "맑은 소고기국 어떠세요? 속이 편안해요."), "맑은 소고기국 어떠세요? 속이 편안해요.")
+        self.assertEqual(self.reply("입맛이 없어", "맑은 소고기국 어떠세요? 속이 편안해요."), "맑은 소고기국 어떠세요?")
         self.assertEqual(self.reply("입맛이 없어", *["속이 편안하고 부담이 적어요."] * 3).split()[-1], "어떠세요?")
         for said in ("이리 와 봐", "모비야 이리 와", "내 옆에 와줘"):
             self.assertEqual(self.reply(said), rr.COME_REPLY)
@@ -262,6 +262,22 @@ class PcDialogue(unittest.TestCase):
         self.assertEqual(rr.drop_made_up("오늘은 5월 12일이네요. 좋은 날이에요.", "기분이 좋네", [], False), "좋은 날이에요.")
         self.assertEqual(rr.drop_made_up("많이 지치셨군요. 119에 전화해 볼까요?", "아이고 죽겠다", [], False), "많이 지치셨군요.")
         self.assertIn("119", rr.drop_made_up("119에 전화하세요.", "숨이 차", [], True))
+
+    def test_medicine_is_never_left_to_the_model(self):
+        for said in ("약 먹었는지 기억이안", "약 먹었나 모르겠네", "약을 먹었던가", "아까 약 먹었나?"):
+            self.assertIn("한 번 더 드시지 마세요", self.reply(said), said)
+        for said in ("약 두 번 먹은 것 같아", "약을 또 먹었어", "약을 너무 많이 먹었어", "약 잘못 먹은 것 같아"):
+            self.assertRegex(self.reply(said), "약국이나 병원.*119", said)
+        for said in ("약 또 먹어도 돼?", "약 한 번 더 먹을까?", "약을 더 먹어야 하나"):
+            self.assertIn("드시지 말고", self.reply(said), said)
+            self.assertEqual(self.asked, [], said)
+
+    def test_food_has_no_health_claims(self):
+        self.assertEqual(self.reply("저녁 메뉴 추천해줘", "닭갈비 어떠세요? 소화가 잘 돼서 속이 편하실 거예요."), "닭갈비 어떠세요?")
+        rr._suggested.clear()
+        self.assertEqual(self.reply("저녁 메뉴 추천해줘", "잡채 어떠세요? 당면이 쫄깃해서 맛있어요."), "잡채 어떠세요? 당면이 쫄깃해서 맛있어요.")
+        for said in ("너 이름이 뭐야?", "안녕 이름이 뭐야?", "이름이 뭐야"):
+            self.assertIn(self.reply(said), rr.MY_NAME)
 
     def test_tea_is_not_dinner(self):
         self.assertEqual(self.reply("배고파", "어떠세요? 김치찌개예요.", "김치찌개 어떠세요?"), "김치찌개 어떠세요?")

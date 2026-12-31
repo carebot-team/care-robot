@@ -1427,15 +1427,24 @@ def _weather_answer(text):
 
 
 MED_ASK = re.compile(r"약\s*(을|은|를)?\s*(먹|드|챙)")          # "약 먹었", "약을 드셨" ("약속·약간"은 안 걸림)
-MED_UNSURE = ("기억", "모르", "헷갈", "했나", "었나", "었는지", "었는가", "먹었어?", "먹었지")
+MED_UNSURE = ("기억", "모르", "가물", "던가", "은가", "헷갈", "했나", "었나", "었는지", "었는가", "먹었어?", "먹었지")
+
+
+# 두 번 드셨거나 또 드시려는 말. 모델에 맡기지 않는다
+MED_TWICE = re.compile(r"약[^.?!]{0,10}(?:두 ?번|세 ?번|두 ?개|두 ?알|또|많이|한꺼번에|잘못)[^.?!]{0,6}(?:먹었|먹은|먹어 ?버|드셨|드신|삼켰|삼킨)|(?:두 ?번|또|많이|잘못)[^.?!]{0,4} ?약[^.?!]{0,3}(?:먹었|먹은)")
+MED_AGAIN = re.compile(r"약[^.?!]{0,8}(?:또|더|한 ?번 ?더|다시|한 ?알 ?더)[^.?!]{0,5}(?:먹어도|먹을까|먹을래|먹어야|먹으면|먹어 ?볼까)")
 
 
 def medicine_answer(text, user_id=None):
     """약을 먹었는지 헷갈리는 말이면 정해진 안전 문장으로 대답 (LLM이 복용 여부를 지어내지 않게). 아니면 None"""
+    if MED_TWICE.search(text or "") and not re.search(r"안 ?먹|아니", text):
+        return "더 드시지 마시고, 지금 바로 약국이나 병원에 전화해서 물어보세요. 어지럽거나 숨이 차면 119에 전화하세요."
+    if MED_AGAIN.search(text or ""):
+        return "더 드시기 전에 약 봉투에 적힌 횟수를 먼저 보세요. 확실하지 않으면 드시지 말고 약국이나 보호자분께 여쭤보세요."
     if not text or not MED_ASK.search(text) or not any(w in text for w in MED_UNSURE):
         return None
     if not user_id:
-        return "얼굴을 확인하지 못해서 개인 복약 기록을 불러올 수 없어요. 약통을 확인하거나 보호자분께 여쭤봐요."
+        return "헷갈리실 땐 한 번 더 드시지 마세요. 약통에 남은 약을 먼저 보시고, 보호자분께도 여쭤보세요."
     meds = memory_store.med_today(user_id=user_id) if USE_MEMORY else []
     if meds:                               # 어르신이 "약 먹었어"라고 말한 기록 (로봇이 직접 본 것은 아님)
         return f"오늘 {meds[-1][0]}에 드셨다고 말씀하셨어요. 확실하지 않으면 한 번 더 드시지는 마세요."
@@ -2661,7 +2670,12 @@ def small_answer(text):
     return next((in_turn(lines) for said, lines in SMALL_ANSWERS if said.match(text)), None)
 
 
+ASK_NAME = re.compile(r"\W*(?:안녕\W*)?(?:모비야?\W*)?(?:너는? ?|넌 ?|네 ?|니 ?)?이름(?:이|은)? ?(?:뭐|뭔|무엇|어떻게)[가-힣 ?]{0,6}\W*")
+MY_NAME = ["저는 모비예요. 말동무 로봇이에요. 편하게 모비라고 불러 주세요.", "모비라고 해요. 심심하실 때 언제든 불러 주세요."]
 NEW_PEOPLE = re.compile(r"손주|손자|손녀|며느리|사위|남편분|아내분")
+
+
+HEALTH_CLAIM = re.compile(r"소화|속[이도을]? ?[^.?!]{0,4}편|혈압|혈당|당뇨|면역|몸에 (?:좋|이로)|건강|영양|기력|보양|피로")
 
 
 def drop_made_up(line, user_text, history, danger):
@@ -2805,6 +2819,8 @@ def pc_line(st, user_text, history, user_id, fallback):
         return in_turn(WHY)                   # "제가 알 수 없어요", "스트레스가 많으신 건 아닌지 확인해 보시겠어요?" (12/31)
     if re.search(r"이름이? ?뭐라(?:고|구)", user_text) and not re.search(PEOPLE, user_text):
         return "모비예요. 편하게 모비라고 불러 주세요."
+    if ASK_NAME.fullmatch(user_text):
+        return in_turn(MY_NAME)               # "편하게 이야기를 나누는 말벗이 되어 드릴 수 있어요" (12/31)
     names = [name for name in PLAY_START if any(name in line for line in (offered, *list(_suggested)[-1:]))]
     how, begin = bool(names and ASK_HOW.search(user_text)), bool(names and accepts_idea(user_text, history))
     if begin and names[0] == "속담":
@@ -2955,6 +2971,8 @@ def pc_line(st, user_text, history, user_id, fallback):
             said = " ".join(parts[:1] + [s for s in parts[1:2] if s.endswith("?") and not re.search(r"쉬|자야|잘게", user_text) or KIND_END.search(s)])
             if re.search(r"잘못 ?(?:이해|알아)|잘 모르겠", said) and "그건 제가" not in said:                     # "이걸로는..." → "죄송해요, 잘 모르겠어요."
                 said = "제가 잘못 알아들었나 봐요. 다시 한번 말씀해 주실래요?"
+        if food and choosing:                 # 근거 없는 건강 이야기 (12/31 "닭갈비 어떠세요? 소화가 잘 돼서 속이 편하실 거예요.")
+            said = " ".join(s.strip() for s in re.findall(r"[^.!?]+[.!?]*", said) if s.strip() and (s.strip().endswith("?") or not HEALTH_CLAIM.search(s)))
         if food:                              # 저녁을 물으셨는데 "그럼 점심은 생선구이 어떠세요?" (12/31)
             asked = user_text + " ".join(m["content"] for m in history[-6:] if m["role"] == "user")
             said = re.sub(r"(아침|점심|저녁)(?:은|엔|에는|에|으로|으로는|메뉴로|밥으로)? ", lambda m: m[0] if m[1] in asked else "", said)

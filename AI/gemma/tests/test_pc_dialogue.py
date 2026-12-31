@@ -307,6 +307,10 @@ class PcDialogue(unittest.TestCase):
         self.assertEqual(self.reply("저녁 메뉴 추천해줘", "닭갈비 어떠세요? 소화가 잘 돼서 속이 편하실 거예요."), "닭갈비 어떠세요?")
         rr._suggested.clear()
         self.assertEqual(self.reply("저녁 메뉴 추천해줘", "잡채 어떠세요? 당면이 쫄깃해서 맛있어요."), "잡채 어떠세요? 당면이 쫄깃해서 맛있어요.")
+        rr._suggested.clear()
+        self.assertEqual(self.reply("배고파", "잔치국수가 어떠세요?"), "잔치국수 어떠세요?")
+        rr._suggested.clear()
+        self.assertEqual(self.reply("배고파", "생선구이 어떠세요?"), "생선구이 어떠세요?")
         for said in ("너 이름이 뭐야?", "안녕 이름이 뭐야?", "이름이 뭐야"):
             self.assertIn(self.reply(said), rr.MY_NAME)
 
@@ -324,6 +328,8 @@ class PcDialogue(unittest.TestCase):
                 rr._suggested.clear()
                 self.assertEqual(self.reply("심심해", bad), fixed)
             self.assertEqual(self.reply("너도 외로워?", "저는 어르신과 이야기 나눌 때 제일 좋답니다. 언제든 불러 주세요."), "저는 어르신과 이야기 나눌 때 제일 좋답니다. 언제든 불러 주세요.")
+            self.assertFalse(rr.about("화분에 물 주기", "창밖의 꽃잎이 싱싱해지도록 물 좀 주시는 건 어떠세요?"))
+            self.assertIn(self.reply("나 바보 같지", "아니에요. 오늘은 햇볕이 참 좋더라고요."), rr.SMALL_ANSWERS[5][1])
             self.assertRegex(self.reply("생일이야 오늘", "맛있는 거 드셨어요?"), "축하")
             for said in ("약 두 번 먹은 것 같아", "약 먹었는지 기억이 안 나", "뜨거운 물에 데었어", "말이 어눌해졌어", "모르는 사람이 돈 보내래", "손이 저려", "요즘 자꾸 깜빡깜빡해", "나는 쓸모없어", "나 추워", "영감이 보고 싶네"):
                 with patch.object(rr, "ALERT_LOG", rr.os.devnull):

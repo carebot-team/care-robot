@@ -2763,8 +2763,8 @@ ACT_COMMON = re.compile(r"앉아|천천히|좋아하|젊었|하나씩|저한테|
 
 def about(act, said):
     """뽑아 준 할 거리를 권하는 말인지. "책", "차"처럼 한 글자인 것도 본다"""
-    words = [word for word in act.split() if not ACT_COMMON.match(word)]
-    return any(word[:2] in said if len(word) > 1 else re.search(rf"(?<![가-힣]){word}(?![가-힣]{{2}})", said) for word in words)
+    word = next(word for word in act.split() if not ACT_COMMON.match(word))       # 첫 낱말이 꼭 있어야 한다 ("화분에 물 주기" → "창밖의 꽃잎이 싱싱해지도록 물 좀 주시는 건")
+    return word[:2] in said if len(word) > 1 else bool(re.search(rf"(?<![가-힣]){word}(?![가-힣]{{2}})", said))
 
 
 def in_my_words(line, user_text):
@@ -2784,18 +2784,18 @@ def own_words(line, user_text, act=None):
         return line
     sentences = [s.strip() for s in re.findall(r"[^.!?]+[.!?]*", re.sub(r"\s+", " ", said).strip('"“” ')) if s.strip()]
     if act:                                                    # "마음이 한가하세요." 같은 앞말은 빼고 권하는 문장부터
-        first = next((i for i, s in enumerate(sentences) if about(act, s) and re.search(r"어떠세요|어떠신|어때요|보세요|하세요|실래요|시겠어요|실까요|들려주", s)), None)
+        first = next((i for i, s in enumerate(sentences) if about(act, s) and re.search(r"어떠세요|어떠신|어때요|어떨까요|보세요|하세요|실래요|시겠어요|실까요|들려주", s)), None)
         sentences = sentences[first:first + 2] if first is not None else []
-    said = " ".join(sentences)
+    said = re.sub(r"(래요|어떠세요|어때요|까요)\.", r"\1?", " ".join(sentences))
     wrong = (slm_route()[1] or not sentences or len(sentences) > 3 or len(said) > 90
              or not all(POLITE_END.search(s) for s in sentences)
              or HANJA.search(said) or LEAKED.search(said) or STIFF_TALK.search(said) or ODD_OFFER.search(said) or cannot_do(said)
              or re.search(r"규칙|시라|메모|할머니|할아버지|저도? 어르신|돌아가|단정|저희|권해|권하|드릴게요|드릴까요|앉아 있을게|지켜보|소중한|되살", said)
              or re.search(r"(?:같이|함께|저랑) ?[^.?!]*(?:볼까|할까|해요|하실|보시|어떠)", said)
              or meaning[2] and not re.search(meaning[2], said)
-             or re.search(r"힐링|튼튼|드릴 거예요|사람 없이|는지요|아니세요|모비 불러|(?:이야기|노래|방송)[가이] 어떠", said)
+             or re.search(r"(?:지|되|펴)면 어떠|날씨|햇살|햇볕|힐링|튼튼|드릴 거예요|사람 없이|는지요|아니세요|모비 불러|(?:이야기|노래|방송)[가이] 어떠", said)
              or act and "마음이 편" in said and "마음이 편" not in line
-             or act and re.search(r"저랑|같이|함께|어르신|옆에|날씨|햇살|햇볕|무슨", said)
+             or act and re.search(r"저랑|같이|함께|어르신|옆에|무슨", said)
              or drop_made_up(said, user_text, [], False) != said)
     if wrong:
         print(f"  [대답 버림] {said}")
@@ -3076,6 +3076,7 @@ def pc_line(st, user_text, history, user_id, fallback):
         if choosing:
             text = re.sub(r"^\s*아니(?:(?:요|에요)?[,.] *(?:그럼 )?|면 )", "에이, 그럼 ", text)
             text = re.sub(r"(?<![가-힣])저희 ", "", text)
+            text = re.sub(r"(?<=[가-힣])가 어떠세요|(?<=[국탕밥면찜])이 어떠세요", " 어떠세요", text).replace("  ", " ")
             text = re.sub(r"차를 (한 ?잔) 어떠세요", r"차 \1 어떠세요", text)
             text = re.sub(r"시는 어떠세요", "시는 건 어떠세요", text)
         text = text.replace("움직여면", "움직이면").replace("설쳤군요", "설치셨군요").replace("보실게요", "보세요")                                   # 어르신이 하실 일을 모비가 할 일처럼 말함

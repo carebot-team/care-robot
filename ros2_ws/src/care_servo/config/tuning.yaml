@@ -28,7 +28,7 @@ speed_per_percent: 2.4
 # instead_of: 그 감정과 함께 온 gesture가 이것이면 motion으로 바꿔 한다 (여러 개는 빈칸으로 구분). 다른 gesture면 온 그대로 한다.
 #   예: happy와 flap이 오면 happy 동작, happy와 nod가 오면 nod
 # gesture가 비어 있으면 언제나 motion을 한다. none은 instead_of에 적은 감정만 움직인다.
-# love, surprised, worried는 만지는 중이거나 쓰러짐 대응 중에 none으로 오므로 none을 넣지 않았다
+# happy, worried는 손을 대고 있거나 쓰러짐 대응 중에 none으로 오므로 none을 넣지 않았다
 emotions:
   neutral:      {motion: none, instead_of: none}
   happy:        {motion: happy, instead_of: flap}

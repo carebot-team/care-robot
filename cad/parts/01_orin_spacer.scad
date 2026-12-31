@@ -49,7 +49,7 @@ module orin_spacer() {
                 mirror([sx > 0 ? 1 : 0, 0, 0]) mirror([0, 1, 0]) corner_lip();
             // 뒤쪽 (단자 쪽): 옆 턱은 좌우만 막고, 뒤는 플러그 아래로 지나는 낮은 턱
             for (sx = [-1, 1]) translate([sx * (in_l / 2 + wall / 2) - wall / 2, -in_w / 2, floor_t]) cube([wall, lip_len, lip_h]);
-            for (e = [[-in_l / 2, strap_x - strap_w / 2 - wall], [strap_x + strap_w / 2 + wall, in_l / 2]])
+            for (e = [[-in_l / 2 - wall, strap_x - strap_w / 2 - wall], [strap_x + strap_w / 2 + wall, in_l / 2 + wall]])
                 translate([e[0], -in_w / 2 - wall, floor_t]) cube([e[1] - e[0], wall, port_lip_h]);
             // 끈 고리: 앞뒤에 다리 두 개 + 윗판 (끈은 앞뒤로 지남)
             for (sy = [-1, 1])

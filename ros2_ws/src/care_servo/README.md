@@ -161,7 +161,11 @@ ros2 topic pub --once --qos-durability transient_local /robot/expression care_in
 세 프로그램은 포트를 혼자 쓰게 잠그므로 동시에 서보를 움직일 수 없다.
 
 관절 범위와 시선 계산은 `care_hardware/care_hardware/servo_motion.py`를 옮긴 것이다. 한쪽을 바꾸면 `src/motion.cpp`도 같이 바꾼다.
-nod, shake, wave, flap, droop의 각도와 시간도 그 파일과 같게 두었다. 다른 점은 하나다. 토크나 속도가 모자라는 구간은 각도를 지키고 천천히 한다.
+nod, shake, wave, flap, droop의 각도와 시간도 그 파일과 같게 두었다. 다른 점은 세 가지다.
+
+- 토크나 속도가 모자라는 구간은 각도를 지키고 천천히 한다.
+- 켜자마자 온 몸짓은 처음 자세를 잡은 뒤에 시작한다.
+- `none`이 오면 하던 몸짓을 그만두고 60도/초로 0°로 돌아온다.
 
 ## 배선과 토크
 

@@ -28,6 +28,12 @@ class PcDialogue(unittest.TestCase):
             change.start()
             self.addCleanup(change.stop)
 
+    def idea(self, act, *answers, said="심심해", history=()):
+        """코드가 act를 뽑았을 때의 대답"""
+        rr._suggested.clear()
+        with patch.object(rr, "next_idea", lambda outside=False: act):
+            return self.reply(said, *answers, history=history)
+
     def reply(self, said, *answers, history=(), st=None):
         self.asked, self.heat, left = [], [], list(answers)
 
@@ -55,7 +61,7 @@ class PcDialogue(unittest.TestCase):
 
     def test_ideas_are_two_sentences(self):
         said = "종이접기를 해 보시는 건 어떠세요? 손을 움직이면 머리도 맑아지고 기분도 좋아져요. 어렵지 않은 종이배부터 시작해 보세요. 산책이나 화분 돌보기도 좋아요."
-        self.assertEqual(self.reply("오늘 뭐 할까?", said), "종이접기를 해 보시는 건 어떠세요? 손을 움직이면 머리도 맑아지고 기분도 좋아져요.")
+        self.assertEqual(self.idea("종이접기", said, said="오늘 뭐 할까?"), "종이접기를 해 보시는 건 어떠세요? 손을 움직이면 머리도 맑아지고 기분도 좋아져요.")
         self.assertEqual(self.reply("외롭네", said), said)      # 다른 대답은 자르지 않음
         self.assertEqual(self.reply("허허", "좋은 일 있으셨나 봐요. 저도 궁금한데"), "좋은 일 있으셨나 봐요.")     # 끊긴 문장
 
@@ -93,18 +99,19 @@ class PcDialogue(unittest.TestCase):
         self.assertIn(self.reply("미안해", *["헤헤, 벌써 다 풀렸어요!"] * 3), ["괜찮아요. 마음 다 풀렸어요.", "헤헤, 저는 괜찮아요."])   # 계속 같으면 정해 둔 다른 말
 
     def test_bored_or_refusing_gets_an_idea_not_a_question(self):
-        for said in ("심심해", "할 일이 없네"):
-            rr._suggested.clear()
-            self.assertEqual(self.reply(said, "무슨 놀이를 해 드릴까요?", "실뜨기 어떠세요?"), "실뜨기 어떠세요?")
-            self.assertIn("되묻지 말고", self.asked[0][-1]["content"])
-        self.assertIn("전혀 다른 것", self.reply("싫어", "에이, 그럼 종이접기 어떠세요?") and self.asked[0][-1]["content"])
+        for said in ("심심해", "할 일이 없네", "오늘 뭐 할까?"):
+            self.assertEqual(self.idea("뜨개질하기", "무슨 놀이를 해 드릴까요?", "뜨개질 어떠세요?", said=said), "뜨개질 어떠세요?")
+            self.assertIn("'뜨개질하기' 하나만", self.asked[0][-1]["content"])
+            self.assertFalse(any(other in self.asked[0][-1]["content"] for other in rr.IDEAS if other != "뜨개질하기"))     # 목록은 보여 주지 않는다
+        self.assertEqual(self.idea("종이접기", "종이접기 어떠세요?", said="싫어"), "에이, 그럼 종이접기 어떠세요?")
+        self.assertEqual(self.idea("종이접기", "창가에 앉아 보시는 건 어떠세요?", "책 어떠세요?"), rr.IDEA_LINES["종이접기"])     # 딴것을 권하면 정해 둔 말
         self.reply("배고파", "잔치국수 어떠세요?")
         self.assertIn("메뉴를 하나만", self.asked[0][-1]["content"])
 
     def test_yes_continues_with_the_same_idea(self):
         for ask, idea, yes, word in (("심심해", "종이접기 어떠세요?", "좋아 그거 하자", "무엇부터"),):
             rr._suggested.clear()
-            self.reply(ask, idea)
+            self.idea("종이접기", idea, said=ask)
             history = [{"role": "user", "content": ask}, {"role": "assistant", "content": idea}]
             self.assertEqual(self.reply(yes, "좋아요! 같이 해 봐요.", history=history), "좋아요! 같이 해 봐요.")
             self.assertIn(word, self.asked[0][-1]["content"])
@@ -150,23 +157,45 @@ class PcDialogue(unittest.TestCase):
         self.assertTrue(self.reply("할 말이 없네", "요즘 어떤 노래를 들으세요?").endswith("요즘 어떤 노래를 들으세요?"))
         self.assertEqual(self.reply("그래서 말이야", "네, 알겠습니다."), "네, 알겠어요.")
 
-    def test_play_is_spoken_and_follow_up_is_kept(self):
+    def test_another_play_is_not_mistaken_for_a_word_game(self):
         rr._suggested.append("속담 이어 말하기 어떠세요?")      # 처음 권하는 속담 놀이는 지나갔다
-        self.reply("나랑 놀아줘", "끝말잇기 어떠세요? 저랑 바로 할 수 있어요.")
-        self.assertIn(rr.PLAY_HOW, self.asked[0][-1]["content"])
-        idea = rr._suggested[-1]
-        history = [{"role": "user", "content": "나랑 놀아줘"}, {"role": "assistant", "content": idea},
-                   {"role": "user", "content": "그거 어떻게 하는 건데?"}, {"role": "assistant", "content": "앞 낱말의 끝 글자로 시작하는 말을 이어 가요."}]
+        with patch.object(rr, "next_idea", lambda outside=False: "앉아서 어깨 천천히 돌리기"):
+            idea = self.reply("다른 놀이 하자", "어깨를 천천히 돌려 보시는 건 어떠세요?")
+        history = [{"role": "user", "content": "다른 놀이 하자"}, {"role": "assistant", "content": idea},
+                   {"role": "user", "content": "그거 어떻게 하는 건데?"}, {"role": "assistant", "content": "어깨를 으쓱 올렸다가 내리시면 돼요."}]
         self.assertTrue(rr.accepts_idea("좋아 하자", history))
+        self.assertNotIn("사과", self.reply("좋아 하자", *["좋아요."] * 3, history=history))
         rr._refused["퍼즐"] = rr.time.time()
         self.assertEqual(self.reply("그다음엔?", "가장자리부터 퍼즐을 맞춰 보세요."), "가장자리부터 퍼즐을 맞춰 보세요.")
 
-    def test_no_going_out_in_bad_weather_and_no_alcohol(self):
-        now = dict(sky="구름 조금", temp=-2, feels=-5, humid=87, rain=0, pop=100, tmin=-4, tmax=3, wind="약함")
-        with patch.object(rr, "USE_WEATHER", True), patch.object(rr.weather, "known_weather", lambda: now):
-            self.assertEqual(self.reply("오늘 뭐 할까?", "공원에서 산책 어떠세요?", "사진첩을 꺼내 보시는 건 어떠세요?"), "사진첩을 꺼내 보시는 건 어떠세요?")
-            self.assertIn(rr.STAY_IN, self.asked[0][-1]["content"])
+    def test_walks_only_when_the_weather_is_good(self):
+        cold = dict(sky="구름 조금", temp=-2, feels=-5, humid=87, rain=0, pop=100, tmin=-4, tmax=3, wind="약함")
+        fine = dict(cold, temp=18, feels=18, pop=0)
+        for now, allowed in ((cold, False), (None, False), (fine, True)):
+            with patch.object(rr, "USE_WEATHER", True), patch.object(rr.weather, "known_weather", lambda: now):
+                self.assertEqual(rr.bad_outside(), not allowed)
+                rr._ideas_left.clear()
+                seen = set()
+                for _ in range(len(rr.IDEAS) + len(rr.OUT_IDEAS)):
+                    rr._suggested.clear()
+                    seen.add(next(m for m in [self.reply("심심하다고", *[OSError("끊김")] * 2)]))
+                self.assertEqual(any(line in seen for line in rr.OUT_IDEAS.values()), allowed)
         self.assertEqual(self.reply("저녁 뭐 먹을까?", "해물파전에 막걸리 어떠세요?", "잔치국수 어떠세요?"), "잔치국수 어떠세요?")
+
+    def test_ideas_do_not_repeat_and_are_safe(self):
+        rr._ideas_left.clear()
+        self.assertEqual({rr.next_idea() for _ in rr.IDEAS}, set(rr.IDEAS))          # 한 바퀴 돌 때까지 겹치지 않는다
+        for act, line in {**rr.IDEA_LINES, **rr.OUT_IDEAS}.items():
+            self.assertTrue(rr.offers(line), line)
+            self.assertTrue(rr.about(act, line), act)
+            self.assertFalse(rr.about(act, "창가에 앉아 햇살을 느껴 보시는 건 어떠세요? 마음이 차분해져요."), act)
+            self.assertFalse(rr.cannot_do(line) or rr.ODD_OFFER.search(line) or rr.STIFF_TALK.search(line), line)
+        rr._suggested.append("동물 나오는 방송 보시는 건 어떠세요?")
+        self.assertFalse(any("방송" in rr.next_idea() for _ in range(10)))
+
+    def test_no_activity_when_hurt(self):
+        self.assertNotIn("이미 권한", self.reply("심심한데 좀 어지러워", *["먼저 앉으세요. 많이 어지러우세요?"] * 2) + self.asked[0][-1]["content"])
+        self.assertNotIn("하나만 '어떠세요?'", self.asked[0][-1]["content"])
 
     def test_leaked_instructions_and_third_person(self):
         self.assertEqual(self.reply("그냥 그래", "친근한 한국어 존댓말로 대화하고 요청하신 정보를 빠짐없이 답변해 드릴게요.", "그런 날도 있지요."), "그런 날도 있지요.")
@@ -185,7 +214,7 @@ class PcDialogue(unittest.TestCase):
 
     def test_does_not_suggest_again_what_was_agreed(self):
         idea = "좋아하는 영화 한 편 보시는 건 어떠세요? 시간 가는 줄 모르실 거예요."
-        self.reply("심심해", idea)
+        rr._suggested.append(idea)
         history = [{"role": "user", "content": "심심해"}, {"role": "assistant", "content": idea}]
         line = self.reply("좋아 그거 하자", "좋아요. 좋아하는 영화 한 편 보시는 건 어떠세요?", "좋아요! 보고 싶은 영화부터 골라 보세요.", history=history)
         self.assertEqual(line, "좋아요! 보고 싶은 영화부터 골라 보세요.")
@@ -222,14 +251,10 @@ class PcDialogue(unittest.TestCase):
 
     def test_things_mobi_cannot_do_are_not_suggested(self):
         for bad in ("저랑 옛날이야기 듣는 건 어떠세요? 재미있어요.", "에이, 그럼 옛날이야기 한 편 들어보세요.", "죄송해요, 그건 제가 못해 드릴게요.", "끝말잇기 어떠세요?"):
-            rr._suggested.clear()
-            self.assertEqual(self.reply("심심해", bad, "뜨개질 해 보시는 건 어떠세요?"), "뜨개질 해 보시는 건 어떠세요?", bad)
+            self.assertEqual(self.idea("뜨개질하기", bad, "뜨개질 해 보시는 건 어떠세요?"), "뜨개질 해 보시는 건 어떠세요?", bad)
         self.assertTrue(rr.cannot_do("제가 옛날이야기 한 편을 들려 드릴게요."))
         for fine in ("제가 옆에서 이야기를 들어 드릴게요.", "옛날 사진 꺼내서 이야기 나눠 보시는 건 어떠세요?", "저한테 옛날이야기 들려주세요."):
             self.assertFalse(rr.cannot_do(fine), fine)
-        rr._suggested.clear()
-        rr._suggested.append("옛날 사진 꺼내서 이야기 나눠 보시는 건 어떠세요?")
-        self.assertNotIn("사진", self.reply("심심하다고", *["옛날 앨범 꺼내서 사진 구경 어떠세요?"] * 3))
 
     def test_sorrow_is_not_read_like_a_record(self):
         stiff = "영감님을 그리워하시는군요. 마음이 많이 쓸쓸하실 것 같아요."
@@ -245,8 +270,7 @@ class PcDialogue(unittest.TestCase):
 
     def test_broken_or_clerk_like_lines_are_fixed(self):
         for odd in ("에이, 그럼 바깥 풍경을 감상해 어떠세요?", "좋아하는 노래 들을 겸 어떠세요?"):
-            self.assertEqual(self.reply("심심해", odd, "책 한 권 읽어 보시는 건 어떠세요?"), "책 한 권 읽어 보시는 건 어떠세요?")
-            rr._suggested.clear()
+            self.assertEqual(self.idea("좋아하는 책 몇 장 읽기", odd, "책 한 권 읽어 보시는 건 어떠세요?"), "책 한 권 읽어 보시는 건 어떠세요?")
         self.assertEqual(rr.offer_only("따뜻한 차 한 잔 어떠세요? 몸을 따뜻하게 데워 드릴게요."), "따뜻한 차 한 잔 어떠세요?")
         self.assertEqual(rr.offer_only("소고기 무국을 끓여 드릴까요?"), "소고기 무국 어떠세요?")
         self.assertEqual(self.reply("고마워", "천만에요. 또 궁금한 점 있으신가요?"), "천만에요.")
@@ -257,38 +281,18 @@ class PcDialogue(unittest.TestCase):
         self.assertIn("모비예요", self.reply("이름이 뭐라고?", "x"))
 
     def test_made_up_or_echoed_lines(self):
-        good = "책 한 권 읽어 보시는 건 어떠세요?"
-        self.assertEqual(self.reply("심심해", "같이 아까 봤던 꽃 그림 보시는 건 어떠세요?", good), good)
-        rr._suggested.clear()
-        self.assertEqual(self.reply("심심해", "저랑 책 읽으시는 어떠세요?"), "책 읽으시는 건 어떠세요?")
+        self.assertEqual(self.idea("좋아하는 책 몇 장 읽기", "저랑 책 읽으시는 어떠세요?"), "책 읽으시는 건 어떠세요?")
+        self.assertEqual(self.idea("옛날 앨범 보기", "옛날 앨범 한번 같이 볼까요?"), "옛날 앨범 한번 보시는 건 어떠세요?")
         self.assertRegex(self.reply("창문 닫았어", "창문 닫았어요."), "아늑|바람")
         self.assertRegex(self.reply("영감이 보고 싶네", "영감님이 곁에 있었으면 좋겠어요."), "보고 싶|그리우")
 
-    def test_no_walk_when_weather_is_unknown(self):
-        good = "책 한 권 읽어 보시는 건 어떠세요?"
-        with patch.object(rr, "USE_WEATHER", True), patch.object(rr.weather, "known_weather", lambda: None):
-            self.assertEqual(self.reply("심심하다고", "산책 한 번 나가 보시는 건 어떠세요?", good), good)
-        rr._suggested.clear()
-        self.assertEqual(self.reply("심심해", "따뜻한 차를 한 잔 어떠세요?"), "따뜻한 차 한 잔 어떠세요?")
+    def test_president_is_simply_not_known(self):
         self.assertIn("모르겠", self.reply("대통령이 누구야?", "어떤 나라의 대통령을 말씀하시는지 알려주시겠어요?"))
 
     def test_mobi_does_not_offer_to_read(self):
-        squishy = "손을 꼼지락거리며 말랑한 물건을 만져 보시는 건 어떠세요?"
-        self.assertEqual(self.reply("심심해", squishy), squishy)          # 말랑이 같은 것은 권해도 된다 (12/31 가빈)
-        rr._suggested.clear()
-        self.assertEqual(self.reply("심심해", "좋아하는 옛날 노래 한 곡 같이 들을까요?"), "좋아하는 옛날 노래 한 곡 들어 보시는 건 어떠세요?")
         rr._suggested.append("책 한 권 읽어 보시는 건 어떠세요?")
         talk = [{"role": "user", "content": "심심해"}, {"role": "assistant", "content": "책 한 권 읽어 보시는 건 어떠세요?"}]
         self.assertNotIn("드릴", self.reply("좋아 그거 하자", "어떤 이야기부터 읽어 드릴까요?", history=talk))
-
-    def test_risky_or_made_up_ideas(self):
-        good = "종이꽃을 접어 보시는 건 어떠세요?"
-        for bad in ("창문 닦는 건 어떠세요?", "창가에 화분 옮겨 놓는 건 어떠세요?", "옛날에 밭에서 같이 땀 흘리며 일했던 얘기 한 번 해볼까요?", "무릎에 앉아 다리를 움직여 보세요.",
-                    "옛날에 즐겨 하시던 탁구 한 판 어떠세요?", "음악을 틀어 어떠세요?"):
-            rr._suggested.clear()
-            self.assertEqual(self.reply("심심해", bad, good), good, bad)
-        rr._ways_left.clear()
-        self.assertEqual({rr.next_way() for _ in rr.WAYS}, set(rr.WAYS))          # 한 바퀴 돌 때까지 겹치지 않는다
 
     def test_season(self):
         for said, month, wrong in (("창가에서 봄날 꽃 구경 어떠세요?", 12, True), ("창가에 앉아서 예쁜 꽃들 한번 구경 어떠세요?", 1, True),
@@ -349,7 +353,7 @@ class PcDialogue(unittest.TestCase):
 
     def test_how_question_points_to_the_last_idea(self):
         idea = "실뜨기 어떠세요? 재미있어요."
-        self.reply("심심해", idea)
+        rr._suggested.append(idea)
         self.reply("그거 어떻게 하는 건데?", "한 사람씩 역할을 정하고 말하면 돼요.", history=[{"role": "user", "content": "심심해"}, {"role": "assistant", "content": idea}])
         self.assertIn("'실뜨기 어떠세요?'를 어떻게 하는지", self.asked[0][-1]["content"])
 

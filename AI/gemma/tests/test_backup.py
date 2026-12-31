@@ -167,7 +167,7 @@ class Backup(unittest.TestCase):
             self.assertEqual(self.say(said), want)
         self.use(DEAD, serve(self, "창문에 붙인 스티커 구경하실래요?")[0])
         line = self.say("심심해")
-        self.assertTrue(any(idea in line for idea in rr.IDEAS), line)
+        self.assertIn(line, rr.IDEA_LINES.values())
         line = self.say("입맛이 없어")
         self.assertTrue(any(food in line for food in rr.SOFT_FOODS), line)
 

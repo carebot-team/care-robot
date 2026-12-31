@@ -10,7 +10,7 @@ use <../lib/dummies.scad>
 show_dummy = false;
 
 base_t    = 4;     // 바닥판 두께
-gap_under = 8;     // 데크 아래 케이블 공간 (커넥터 5mm + 꺾임)
+gap_under = 13;    // 데크 아래 케이블 공간. 데크 3 + 13 = 서보 아랫면에서 16: 플러그를 꽂고 넉넉히 꺾은 높이 [실측 12/31] (전에는 8)
 deck_t    = 3;     // 서보가 앉는 데크 두께. M2 나사 길이 = deck_t + 3 → M2x6
 lip_h     = 8;     // 데크 위로 서보를 감싸는 벽 높이
 bolts     = [[-42, 0], [30, -6]];  // 와플 플레이트 M3 볼트 [x = 로봇 좌우, y = 로봇 뒤쪽]. 3층 큰 구멍 [49, -42], [55, 30]
@@ -46,7 +46,7 @@ module neck_pan_base() {
         }
         // 데크: 커넥터 자리
         translate([sx + sts_conn_x - sts_conn_w / 2 - 1, -sts_conn_y - 1, z_s - deck_t - 1])
-            cube([sts_conn_w + 2, 2 * sts_conn_y + 2, deck_t + 2]);
+            cube([sts_conn_w + 1.2, 2 * sts_conn_y + 1, deck_t + 2]);
         // 데크: 축 테두리·보조축 자리
         translate([0, 0, z_s - deck_t - 1]) cylinder(d = sts_collar_d + 0.4, h = deck_t + 2);
         // 데크: 서보 고정 M2 구멍 + 바닥판에 드라이버 구멍
@@ -64,7 +64,7 @@ module neck_pan_base() {
 }
 
 assert(bolts[0][0] + m3_head_d / 2 < in_x0 - wall, "03 볼트 머리가 서보 벽에 닿습니다");
-assert(z_s - deck_t - base_t >= sts_conn_h, "커넥터가 바닥판에 닿습니다");
+assert(z_s - base_t >= sts_plug_h, "서보 플러그를 꺾을 자리가 모자랍니다");
 neck_pan_base();
 if (show_dummy) translate([sx, 0, z_s + sts_t / 2]) dummy_sts3215_full(idler = false);
 echo(str("03 목 좌우 받침: 서보 고정 M2 x ", case_screw_len, "mm 4개 (동봉 나사, 실물 길이 확인), 플레이트 고정 M3 x 16mm + 와셔 + 너트 2개"));

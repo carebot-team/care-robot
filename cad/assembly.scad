@@ -239,6 +239,7 @@ function arm_hit(a) = len([for (p = arm_inner_pts()) let(q = arm_rot(p, a), y = 
 function arm_free_to(a, step, lim) = (abs(a + step) > lim || arm_hit(a + step)) ? a : arm_free_to(a + step, step, lim);
 arm_free_in = -arm_free_to(0, -1, 90);
 assert(xb + adapter_plug_x() > min([for (b = sheet_boxes()) b[0][0]]) + 1 + 2, "서보 어댑터 케이블이 뒤 시트에 눌립니다");
+assert(sh_pitch_y - sts_t / 2 > sts_plug_h + 2, "어깨 1축 서보 사이에 케이블 자리가 모자랍니다");
 assert(find("07 팔 L")[1][2] > tb_lidar_scan_z + 5, "팔 끝이 라이다 레이저 높이에 걸립니다");
 // D435가 하체 앞 모서리를 보려면 숙여야 하는 각도 (깊이 세로 시야 58°의 절반 29°를 뺌)
 d = find("D435");

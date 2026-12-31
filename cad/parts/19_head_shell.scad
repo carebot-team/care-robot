@@ -2,7 +2,8 @@
 // 12 머리 뒤 시트 대신 쓰는 둥근 출력 커버 (params의 head_cover = "shell").
 // - 19: 06 앞판 뒤에서 앞으로 씌운다. 옆 아래 2곳, 위 2곳을 06 둘레 리브에 M2x8 + 너트로 고정.
 //   바닥과 아래 뒤는 비운다 (고개 숙일 때 좌우 서보가 지나고 케이블이 나감). 06 아래 리브 높이에서 끝남.
-// - 옆 창: 화면 USB-C(유리 끝 |y| 53)와 D435 USB-C(몸체 끝 |y| 45)는 플러그가 옆으로 나와서, 옆면이 막혀 있으면 꽂을 수 없다.
+// - 옆 창: 화면 USB-C(유리 끝 |y| 53, 로봇 왼쪽)는 플러그가 옆으로 나와서, 옆면이 막혀 있으면 꽂을 수 없다.
+//   D435 USB-C(로봇 오른쪽)는 ㄱ자 플러그라 껍데기 안에 들어간다. 케이블을 먼저 꽂고 껍데기를 씌운다.
 //   창으로 플러그를 꽂은 뒤 귀 덮개(19b)로 가린다. R은 L의 거울상. 아래쪽 M2x8 2개로 조인다 (껍데기 기둥에 자가 탭).
 // - 19c: 앞 테두리 안에 붙이는 1mm 검은 시트. 화면·카메라 자리는 뚫는다 (터치와 깊이 측정을 가리지 않게).
 // 좌표: 끄덕임 축 = 원점 (06과 같음).
@@ -41,6 +42,8 @@ module shell_outer() {
 module ear_pill(d = 0, foot = 0) {
     hull() for (z = [ear_z[0] + ear_r - foot, ear_z[1] - ear_r]) translate([ear_cx, z]) circle(r = ear_r + d);
 }
+// 창: 앞 아래 모서리만 각지게. 화면의 아래쪽 USB-C 플러그가 지나는 자리
+module ear_window() { hull() { ear_pill(); translate([ear_x[1] - 3, ear_z[0] + 3.2]) circle(r = 3); } }
 // x-z 그림을 바깥(+y)으로 h만큼
 module xz_extrude(y0, h) { translate([0, y0 + h, 0]) rotate([90, 0, 0]) linear_extrude(h) children(); }
 
@@ -62,7 +65,7 @@ module head_shell() {
         // 바닥 비움: 06 아래 리브와 같은 높이에서 끝남 (고개를 돌려 숙일 때 마이크에 닿지 않게)
         translate([-100, -100, z_r[0] - 50]) cube([200, 200, 50.01]);
         for (s = [-1, 1]) mirror([0, s > 0 ? 0 : 1, 0]) {
-            xz_extrude(y_out - 5, 10) ear_pill();
+            xz_extrude(y_out - 5, 10) ear_window();
             for (p = scr) translate([p[0], y_out, p[1]]) rotate([90, 0, 0]) cylinder(d = hsh_boss[2], h = 2 * (hsh_boss[1] + hsh_t) - 1, center = true, $fn = 16);
             for (h = head_rib_holes()) translate([h[0], y_out, h[1]]) rotate([0, 90, 0]) rotate([90, 0, 0]) teardrop_hole(m2_hole, 8);
             for (h = head_top_holes()) translate([h[0], h[1], z_r[1]]) rotate([0, 0, -90]) teardrop_hole(m2_hole, 10);

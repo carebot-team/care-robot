@@ -44,9 +44,9 @@ module adapter_mount() {
             translate([x_p0, -pw, z_bot]) cube([plate_t, 2 * pw, z_top - z_bot]);
             // 출력 때 바닥이 되는 -y 쪽만 날개 끝까지 늘림: 판 모서리가 바닥에서 7 떠서 처지던 것 (12/31)
             translate([x_p0, -fl_y, z_bot]) cube([plate_t, fl_y, z_top - z_bot]);
-            // 날개 (판 아랫면). 위쪽 귀는 아랫면이 4.5 높아서 기둥으로 받친다
+            // 날개 (판 아랫면). 위쪽 귀는 아랫면이 (판 - 귀 두께)만큼 높아서 기둥으로 받친다
             translate([x_p0, -fl_y, -layer_t - flange_t]) cube([fl_x1 - x_p0, 2 * fl_y, flange_t]);
-            for (y = plate_tab_ys, s = [-1, 1]) if (tab_up_rear(s * y)) translate([0, s * y, -layer_t - 0.01]) cylinder(d = 8, h = plate_tab_t + 0.01, $fn = 32);
+            for (y = plate_tab_ys, s = [-1, 1]) if (tab_up_rear(s * y)) translate([0, s * y, -layer_t - 0.01]) cylinder(d = 8, h = layer_t - plate_tab_t + 0.01, $fn = 32);
             for (y = gus_ys, s = [-1, 1]) if (y > 0 || s > 0)
                 translate([0, s * y + 1.5, -layer_t - flange_t]) rotate([90, 0, 0]) linear_extrude(3)
                     polygon([[x_p1 - 0.01, 0], [fl_x1 - 1, 0], [x_p1 - 0.01, -gus_h]]);

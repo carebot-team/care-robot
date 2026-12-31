@@ -15,7 +15,7 @@ show_dummy = false;
 // ---------- 치수 ----------
 x_f      = 44;     // 앞판 앞면 x. 줄이면 고개 숙일 때 아래 누름 막대가 좌우 서보 몸체에 닿음 (40 → 30°, 44 → 35°. assembly 콘솔 "끄덕임")
 plate_t  = 3;      // 앞판 두께
-half_w   = 61;     // 앞판 좌우 반폭 (안쪽 110mm 이상)
+half_w   = 64;     // 앞판 좌우 반폭. 12/31에 61 → 64: 껍데기(19) 안에 D435 플러그가 들어가게
 rib_d    = 12;     // 양옆 리브 깊이 (시트 붙이는 면)
 glass_z0 = -18;    // 화면 유리 아래 끝 높이
 c        = fit_clear;
@@ -54,8 +54,8 @@ rib_holes = head_cover == "sheet" ? [[x_f - rib_d / 2 - 1.5, z_bot + 4], [x_f - 
 top_holes = head_cover == "sheet" ? [] : [[x_f - rib_d / 2 - 1.5, 38]];            // [x, |y|]
 usb_hi = 12.93 - 6;  usb_lo = 32.90 + 7;                // 화면 USB-C 홈: 유리 위 끝에서 아래로 (포트 12.93, 32.90)
 
-// 앞에서 봐서 오른쪽 = -y. 표시 영역 창
-win_y0 = -glass_w / 2 + screen_act_off[0];
+// 앞에서 봐서 오른쪽 = 로봇 왼쪽 = +y (12/31 고침. 전에는 반대로 봄). 표시 영역 창
+win_y0 = glass_w / 2 - screen_act_off[0] - screen_active[0];
 win_z0 = glass_z0 + screen_act_off[1];
 
 // 조립 모델용
@@ -125,9 +125,9 @@ module head_frame() {
             // 팔 앞 끝을 화면 위로 앞판까지 이음 (팔-선반-앞판이 한 덩어리로 버팀)
             for (s = [-1, 1]) translate([bar_x - bar_t - 2, s > 0 ? horn_yi : -horn_yo - arm_t, glass_top + 0.8]) cube([glass_x - (bar_x - bar_t - 2), arm_t, shelf_z1 - glass_top - 0.8]);
         }
-        // 리브 홈: D435 USB-C (양쪽 다, 커넥터 방향 실측 전), 화면 USB-C 2개 (앞에서 봐서 오른쪽 = -y)
+        // 리브 홈: D435 USB-C는 -y, 화면 USB-C 2개는 +y로 나온다. 좌우를 같게 두려고 양쪽 다 판다
         for (s = [-1, 1]) translate([x_f - rib_d - 1, s * half_w - 3, cam_z0 + d435_h / 2 - 8]) cube([rib_d - plate_t + 1, 6, 16]);
-        translate([x_f - rib_d - 1, -half_w - 3, glass_top - usb_lo]) cube([rib_d - plate_t + 1, 6, usb_lo - usb_hi]);
+        for (s = [-1, 1]) translate([x_f - rib_d - 1, s * half_w - 3, glass_top - usb_lo]) cube([rib_d - plate_t + 1, 6, usb_lo - usb_hi]);
         // 머리 뒤 시트(12) M2 구멍 (리브 관통, 안쪽에 너트)
         for (h = rib_holes, s = [-1, 1]) translate([h[0], s * (half_w - 1), h[1]]) td_y(m2_hole, 6);   // 리브만 (안쪽 누름 막대 기둥은 피함)
         for (h = top_holes, s = [-1, 1]) translate([h[0], s * h[1], z_top - 1]) td_z(m2_hole, 6);

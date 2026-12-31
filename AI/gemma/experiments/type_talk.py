@@ -8,8 +8,14 @@
 import argparse
 import os
 from pathlib import Path
+import re
 import sys
 import time
+
+try:
+    import readline  # noqa: F401  (한글을 지울 때 글자가 반쪽만 지워지지 않게)
+except ImportError:
+    pass
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "orin"))
 import robot_runtime as rt  # noqa: E402
@@ -17,7 +23,16 @@ import robot_runtime as rt  # noqa: E402
 RESULT = Path.home() / "mobi_type_talk.txt"
 
 
+def show(*words, **_):
+    """끊김과 응급 알림만 보여 준다. 버린 대답까지 나오면 대화를 읽기 어렵다"""
+    line = " ".join(map(str, words))
+    if "끊김" in line or "🚨" in line:
+        print(line)
+
+
 def main():
+    sys.stdin.reconfigure(errors="ignore")       # 깨진 글자가 섞여도 멈추지 않게
+    rt.print = show
     parser = argparse.ArgumentParser(description="모비에게 글자로 말 걸기")
     parser.add_argument("--backup", action="store_true", help="PC와 끊긴 것처럼")
     if parser.parse_args().backup:
@@ -32,7 +47,7 @@ def main():
         out.write(f"\n===== {time.strftime('%Y-%m-%d %H:%M')} =====\n")
         while True:
             try:
-                said = input("\n나: ").strip()
+                said = re.sub(r"\s+", " ", input("\n나: ")).strip()
             except (EOFError, KeyboardInterrupt):
                 print()
                 break

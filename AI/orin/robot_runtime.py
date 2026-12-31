@@ -2679,6 +2679,7 @@ def pc_line(st, user_text, history, user_id, fallback):
             text = re.sub(r"차를 (한 ?잔) 어떠세요", r"차 \1 어떠세요", text)
             text = re.sub(r"시는 어떠세요", "시는 건 어떠세요", text)
             if not PLAY.search(user_text):                                       # 모비는 책이나 사진을 함께 보지 못한다
+                text = re.sub(r"(?:같이|함께) (들|보|읽)을까요\?", lambda m: {"들": "들어", "보": "봐", "읽": "읽어"}[m[1]] + " 보시는 건 어떠세요?", text)
                 text = re.sub(r"(?<![가-힣])(?:저랑|저와|모비랑|모비와) (?:같이 |함께 )?|(?<![가-힣])(?:같이|함께) (?=[^.?!]*어떠세요)", "", text)
         text = text.replace("설쳤군요", "설치셨군요").replace("보실게요", "보세요")                                   # 어르신이 하실 일을 모비가 할 일처럼 말함
         text = re.sub(r"(?<![가-힣])(팔았|했)어요\?", lambda m: {"팔았": "파셨", "했": "하셨"}[m[1]] + "어요?", text)
@@ -2738,7 +2739,9 @@ def pc_line(st, user_text, history, user_id, fallback):
     def unfit(said):
         """말은 되지만 지금 하기에는 어긋난 대답인지"""
         if choosing:                       # 권하는 문장이 걸러지고 이유만 남은 것도 버린다 (12/31 "몸을 녹이면서 이야기 나누기 좋아요.")
-            return suggested_before(said) or not offers(said) or bool(ODD_OFFER.search(said) or re.search(r"아까|방금|봤던|물건|만져|만지|꼼지락", said)) or bool(food and PLAIN_FOOD.search(said) or CANNOT_PLAY.search(said))
+            return suggested_before(said) or not offers(said) or bool(ODD_OFFER.search(said) or re.search(r"아까|방금|봤던|(?:같이|함께) [^.?!]*읽", said)) or bool(food and PLAIN_FOOD.search(said) or CANNOT_PLAY.search(said))
+        if re.search(r"(?:읽어|들려|틀어) ?(?:드릴|줄)(?:까요|게요)", said):        # "좋아"에 "어떤 이야기부터 읽어 드릴까요?" (12/31)
+            return True
         if not looking and stiff(said):
             return True
         if doing:

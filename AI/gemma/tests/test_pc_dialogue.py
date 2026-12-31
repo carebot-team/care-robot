@@ -272,9 +272,14 @@ class PcDialogue(unittest.TestCase):
         self.assertEqual(self.reply("심심해", "따뜻한 차를 한 잔 어떠세요?"), "따뜻한 차 한 잔 어떠세요?")
         self.assertIn("모르겠", self.reply("대통령이 누구야?", "어떤 나라의 대통령을 말씀하시는지 알려주시겠어요?"))
 
-    def test_touching_things_is_not_an_idea(self):
-        good = "책 한 권 읽어 보시는 건 어떠세요?"
-        self.assertEqual(self.reply("심심해", "손을 꼼지락거리며 작은 물건을 만져 보시는 건 어떠세요?", good), good)
+    def test_mobi_does_not_offer_to_read(self):
+        squishy = "손을 꼼지락거리며 말랑한 물건을 만져 보시는 건 어떠세요?"
+        self.assertEqual(self.reply("심심해", squishy), squishy)          # 말랑이 같은 것은 권해도 된다 (12/31 가빈)
+        rr._suggested.clear()
+        self.assertEqual(self.reply("심심해", "좋아하는 옛날 노래 한 곡 같이 들을까요?"), "좋아하는 옛날 노래 한 곡 들어 보시는 건 어떠세요?")
+        rr._suggested.append("책 한 권 읽어 보시는 건 어떠세요?")
+        talk = [{"role": "user", "content": "심심해"}, {"role": "assistant", "content": "책 한 권 읽어 보시는 건 어떠세요?"}]
+        self.assertNotIn("드릴", self.reply("좋아 그거 하자", "어떤 이야기부터 읽어 드릴까요?", history=talk))
 
     def test_insult_is_not_called_cute(self):
         rr._felt.clear()

@@ -11,7 +11,8 @@ show_dummy = false;  // true로 바꾸면 오린 더미를 함께 보여 준다 
 
 floor_t   = 4;       // 바닥 두께 (너트 홈 2.6mm 뒤 1.4mm 남음)
 lip_h     = 8;       // 모서리 턱 높이 (키트 바닥판만 잡는다)
-lip_len   = 12;      // 모서리 턱 한쪽 길이. 턱이 단자보다 낮아서 플러그를 막지 않는다 (orin_port_z)
+lip_len   = 12;      // 모서리 턱 한쪽 길이. 단자가 있는 뒤쪽은 낮은 턱(port_lip_h)만 둔다
+port_lip_h = 2.5;    // 뒤쪽 턱 높이: 단자 아래 6.5 − 플러그 처짐 3.5보다 낮게
 strap_w   = 14;      // 벨크로 끈 자리 폭 (12mm 끈 기준)
 strap_x   = -(orin_l / 2 - 20);   // 끈 가운데: DC 잭 쪽 끝에서 20mm [사진 12/31]
 strap_t   = 3;       // 끈 구멍 높이
@@ -43,10 +44,13 @@ module orin_spacer() {
     difference() {
         union() {
             rounded_box([out_l, out_w, floor_t], r = 4);
-            // 모서리 턱 4개
-            for (sx = [-1, 1], sy = [-1, 1])
-                translate([sx * in_l / 2, sy * in_w / 2, floor_t])
-                    mirror([sx > 0 ? 1 : 0, 0, 0]) mirror([0, sy > 0 ? 1 : 0, 0]) corner_lip();
+            // 앞쪽 모서리 턱 2개 (L자)
+            for (sx = [-1, 1]) translate([sx * in_l / 2, in_w / 2, floor_t])
+                mirror([sx > 0 ? 1 : 0, 0, 0]) mirror([0, 1, 0]) corner_lip();
+            // 뒤쪽 (단자 쪽): 옆 턱은 좌우만 막고, 뒤는 플러그 아래로 지나는 낮은 턱
+            for (sx = [-1, 1]) translate([sx * (in_l / 2 + wall / 2) - wall / 2, -in_w / 2, floor_t]) cube([wall, lip_len, lip_h]);
+            for (e = [[-in_l / 2, strap_x - strap_w / 2 - wall], [strap_x + strap_w / 2 + wall, in_l / 2]])
+                translate([e[0], -in_w / 2 - wall, floor_t]) cube([e[1] - e[0], wall, port_lip_h]);
             // 끈 고리: 앞뒤에 다리 두 개 + 윗판 (끈은 앞뒤로 지남)
             for (sy = [-1, 1])
                 translate([strap_x, sy * (in_w / 2 + margin_w / 2), floor_t])
@@ -73,7 +77,7 @@ module orin_spacer() {
 
 assert(max([for (p = fasteners) abs(p[1])]) + fslot / 2 + m3_nut_af < in_w / 2, "01 긴 홈이 키트 밖으로 나갑니다");
 assert(margin >= wall + 0.5, "01 긴 쪽 여유가 턱 벽보다 작습니다");
-assert(floor_t + lip_h + 2 < floor_t + orin_port_z, "01 턱이 오린 단자를 막습니다");
+assert(port_lip_h <= orin_port_z - orin_plug_drop, "01 뒤쪽 턱이 오린 플러그를 막습니다");
 assert(strap_x - strap_w / 2 > -in_l / 2 + lip_len, "01 끈 자리가 모서리 턱과 겹칩니다");
 
 orin_spacer();

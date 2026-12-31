@@ -224,6 +224,13 @@ class PcDialogue(unittest.TestCase):
             self.assertTrue(self.reply("심심해", *["옛날이야기 들려드릴까요?"] * 3))
         self.assertLess(len(self.asked), 3)
 
+    def test_menu_has_a_name(self):
+        self.assertEqual(self.reply("배고파", "간단한 밥 어떠세요? 소화가 잘 되는 밥이에요.", "잔치국수 어떠세요?"), "잔치국수 어떠세요?")
+        for vague in ("소고기가 어떠세요?", "에이, 그럼 따뜻한 국물 요리 어떠세요?", "된장찌개 말고 고기 어떠세요?", "따뜻한 식사 한 끼 어떠세요?"):
+            self.assertTrue(rr.PLAIN_FOOD.search(vague), vague)
+        for named in ("비빔밥 어떠세요?", "소고기 무국 어떠세요?", "따뜻한 콩나물국 어떠세요?", "맑은 소고기국 어떠세요?", "생선구이 어떠세요?", "김밥 어떠세요?", "불고기 어떠세요?", "과일 샐러드 어떠세요?"):
+            self.assertFalse(rr.PLAIN_FOOD.search(named), named)
+
     def test_umbrella(self):
         now = dict(sky="구름 조금", temp=-2, feels=-5, humid=87, rain=0, pop=60, tmin=-4, tmax=3, wind="약함")
         with patch.object(rr.weather, "get_weather", lambda: now):

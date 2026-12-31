@@ -1666,9 +1666,10 @@ ASK_LIFT = re.compile(r"(?:일으켜|부축해|업어|잡아)" + ASK)
 ASK_HUG = re.compile(r"안아" + ASK)
 LIFT_REPLY = "제가 일으켜 드릴 수 없어요. 가까운 분을 불러 주시고, 급하면 119에 전화해 주세요."
 HUG_REPLY = "제가 안아 드릴 수는 없지만, 옆에 있을게요."
-# 말로는 모비를 움직일 수 없다. 다가가는 것은 정책이 정한다 (12/31 "이리 와 봐" → "어디로 와 드릴까요?")
+# 다가갈지는 대화가 아니라 정책(care_emotion, care_policy_node)이 정한다. 움직이는 로봇이라 못 간다고 하지 않고,
+# 아직 부른 말로 움직이게 이어지지 않아 간다고 약속하지도 않는다. 이어지면 "네, 갈게요."로 바꾼다 (12/31)
 ASK_COME = re.compile(r"\W*(?:모비야\W*)?(?:이리|이쪽으로|여기로|일로|(?:내|나|할머니|할아버지) ?(?:옆|곁)(?:으로|에)|나한테|가까이|따라) ?(?:좀 ?)?(?:와|오너라|오렴)(?: ?(?:봐|줘|줄래))?요?\W*")
-COME_REPLY = "제가 마음대로 움직일 수는 없어요. 여기서 듣고 있을게요."
+COME_REPLY = "네, 부르셨어요? 말씀하세요."
 CANNOT_REPLIES = ["그건 제가 할 수 없어요.", "죄송해요, 그건 제가 못 해요.", "저는 말만 할 수 있어서 그건 못 해요."]
 _cannot_count = Counter()
 
@@ -2410,6 +2411,11 @@ def pc_history(history):
     return [{"role": role, "content": text} for pair in pairs for role, text in zip(("user", "assistant"), pair)]
 
 
+# "간단한 밥 어떠세요?"처럼 무엇을 먹을지 알 수 없는 메뉴 (12/31)
+PLAIN_FOOD = re.compile(r"^(?:(?:에이|아이고|아|음)[, ]+)?(?:그럼 ?)?(?:[가-힣]+ 말고 )?(?:(?:간단한|간단하게|따뜻한|따끈한|맛있는|가벼운|든든한|부드러운|시원한|맑은|집|한) ?)*"
+                        r"(?:밥|식사|국|국물|국물 요리|음식|요리|반찬|고기|소고기|돼지고기|닭고기|생선|채소|과일|간식|한 ?끼|메뉴)(?:이|가|은|는|을|를)? ?(?:한 ?(?:그릇|끼|입))? ?(?:어떠|어때|드셔|드시|드세)")
+
+
 def offers(said):
     """첫 문장이 무엇을 권하는 말인지. 권하는 문장이 걸러지고 이유만 남으면 아니다"""
     return bool(OFFER.search(re.split(r"(?<=[?.!])\s", said)[0]))
@@ -2447,7 +2453,7 @@ def pc_line(st, user_text, history, user_id, fallback):
     indoors = choosing and not food and bad_outside()
     if choosing and not looking:
         # "심심해", "싫어", "배고파"도 PC 버전의 "오늘 뭐 할까?"처럼 되묻지 않고 권한다 (12/31 "싫어" → "다른 것을 해드릴까요?")
-        ask = CHOOSE.format(what="메뉴를" if food else "할 거리를")
+        ask = CHOOSE.format(what="요리 이름이 분명한 메뉴를" if food else "할 거리를")
         if food:
             ask += " 술은 권하지 마세요."
         elif PLAY.search(user_text):
@@ -2532,7 +2538,7 @@ def pc_line(st, user_text, history, user_id, fallback):
     def unfit(said):
         """말은 되지만 지금 하기에는 어긋난 대답인지"""
         if choosing:                       # 권하는 문장이 걸러지고 이유만 남은 것도 버린다 (12/31 "몸을 녹이면서 이야기 나누기 좋아요.")
-            return suggested_before(said) or not offers(said)
+            return suggested_before(said) or not offers(said) or bool(food and PLAIN_FOOD.search(said))
         if doing:
             # "제가 먼저 시작할게요."라고만 하고 시작하지 않는 것도 (12/31)
             return bool(RESUGGEST.search(said) or accepted and _doing["play"] and re.search(r"(?:시작할게요|할게요|시작해 ?볼까요|해 ?볼까요|해요|좋아요)[.!?~]*$", said))
@@ -2559,7 +2565,7 @@ def pc_line(st, user_text, history, user_id, fallback):
     if doing and not line:
         play = next((start for name, start in PLAY_START.items() if name in _doing["idea"]), "좋아요! 그럼 끝말잇기로 해요. 제가 먼저 할게요, 사과!")
         line = (play if _doing["play"] else "좋아요! 천천히 시작해 보세요.") if accepted else "서두르지 말고 하고 싶은 만큼만 하세요."
-    line = line or ("" if choosing and not offers(spare) else spare)
+    line = line or ("" if choosing and (not offers(spare) or food and PLAIN_FOOD.search(spare)) else spare)
     if choosing:
         line = line or f"{'에이, 그럼 ' if refusing else ''}{next_food() if food else random.choice(PLAYS) if PLAY.search(user_text) else next_idea()} 어떠세요?"
         _suggested.remember(line)

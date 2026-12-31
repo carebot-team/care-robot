@@ -98,6 +98,18 @@ class Backup(unittest.TestCase):
         self.assertIn("병원", self.say("허리가 아파"))
         self.assertIn("로봇이라", self.say("밥은 먹었어?"))
 
+    def test_what_was_said_is_found_not_guessed(self):
+        self.use(DEAD, serve(self, "네, 사과를 한 봉지 사 오셨어요.")[0])
+        talk = [m for said in ("나 오늘 시장 다녀왔어", "사과를 한 봉지 샀어", "점심에 국수 먹었어요.", "바보야", "미안해", "밥은 먹었어?")
+                for m in ({"role": "user", "content": said}, {"role": "assistant", "content": "네."})]
+        for asked, answer in (("내가 어디 다녀왔다고 했지?", "시장 다녀왔다고 하셨어요."), ("내가 아까 어디 다녀왔다고 했지?", "시장 다녀왔다고 하셨어요."),
+                              ("뭐 샀다고 했더라?", "사과를 한 봉지 샀다고 하셨어요."), ("내가 뭐 먹었다고 했지?", "점심에 국수 먹었다고 하셨어요."),
+                              ("내가 누구 만났다고 했지?", rr.NOT_HEARD)):
+            self.assertEqual(rr.slm_line("reply", None, asked, talk, "네."), answer, asked)
+        for other in ("뭐 먹을까?", "오늘 뭐 했어?", "너 이름이 뭐라고 했지?", "어디 아파?", "이름이 뭐라고?", "나 뭐 하지?"):
+            self.assertFalse((rr.recall_answer(other, talk) or "").endswith("하셨어요."), other)
+        self.assertIsNone(rr.recall_answer("나 뭐 하지?", talk))
+
     def test_fixed_words_when_nothing_answers(self):
         self.use(DEAD, "")
         self.assertIn("축하", self.say("손주가 상 받았대"))

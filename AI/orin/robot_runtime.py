@@ -2090,6 +2090,41 @@ OFFLINE_ME = "저는 돌봄 로봇 모비예요."
 SURE = re.compile(r"어지러|어지럽|핑 돌|휘청|아프|아파|아픈|통증|쑤셔|결려|저려|바보|멍청|꺼져|닥쳐|쓸모없|미안|사랑해|몇 ?살")
 
 
+# "내가 어디 다녀왔다고 했지?"를 작은 모델은 헷갈려서("사과를 사 오셨어요", 12/31) 하신 말을 코드가 찾아 그대로 돌려준다
+ASK_RECALL = re.compile(r"(?:어디|뭐|뭘|무엇|누구|언제|몇)[^.?!]*(?:다고|라고) ?(?:했|그랬|말했)|(?:내가|나) ?(?:아까|오늘|어제)? ?(?:어디|뭐|뭘|누구|언제)[^.?!]*(?:지|더라|나)\W*$")
+NOT_HEARD = "제가 그건 못 들은 것 같아요. 다시 말씀해 주실래요?"
+
+
+def past_words(text):
+    """"다녀왔다고 했지" → {"다녀왔"}. "했"은 어디에나 있어 뺀다"""
+    found = set()
+    for word in re.findall(r"[가-힣]+", text):
+        for i, letter in enumerate(word):
+            if (ord(letter) - 0xAC00) % 28 == 20:          # 받침 ㅆ
+                found.add(word[:i + 1])
+                break
+    return found - {"했", "있", "말했", "그랬", "뭐했", "겠"}
+
+
+def recall_answer(text, history):
+    """앞에서 하신 말을 물으시면 그 말. 묻는 말이 아니면 None"""
+    asked = past_words(text) if ASK_RECALL.search(text) and not re.search(r"너|네가|니가|모비가|이름", text) else set()
+    if not asked:
+        return None
+    for m in reversed(history):
+        said = m["content"].removeprefix(SAID_TAG).strip()
+        if m["role"] != "user" or "?" in said or ASK_RECALL.search(said):
+            continue
+        told = re.search(r"^(.*[가-힣])(?:어|어요|지|네|네요|거든|거든요|습니다)?\W*$", said)
+        verb = asked & past_words(said)
+        if not verb or not told:
+            continue
+        cut = max(said.rfind(word) + len(word) for word in verb)
+        words = re.sub(r"^(?:(?:모비야|나|나는|난|내가|오늘|어제|아까|방금)[\s,]+)+", "", said[:cut])
+        return f"{words}다고 하셨어요."
+    return NOT_HEARD
+
+
 def offline_answer(text):
     """Gemma 없이 할 수 있는 대답. 없으면 None"""
     text = text or ""
@@ -2357,8 +2392,9 @@ def looking_at(user_text, st):
 
 def pc_line(st, user_text, history, user_id, fallback):
     prompts, guide, unused_topics = pc_dialogue()
-    if (SURE.search(user_text) or ASK_ATE.fullmatch(user_text)) and slm_route()[1]:
-        return offline_answer(user_text) or fallback
+    recalled, sure = recall_answer(user_text, history), SURE.search(user_text) or ASK_ATE.fullmatch(user_text)
+    if (recalled or sure) and slm_route()[1]:
+        return recalled or offline_answer(user_text) or fallback
     note_refusal(user_text, history)
     accepted, was_food = accepts_idea(user_text, history), _talking_food
     bored, refusing, food = idea_topic(user_text)

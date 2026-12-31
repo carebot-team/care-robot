@@ -2799,8 +2799,8 @@ def own_words(line, user_text, act=None):
              or act and "마음이 편" in said and "마음이 편" not in line
              or act and re.search(r"저랑|같이|함께|어르신|옆에|무슨", said)
              or act not in OUT_IDEAS and re.search(r"창밖으로|창문 ?밖으로|나가 ?보|나가서|나가시|나갔다", said)      # "창밖 구경하기" → "창밖으로 잠시 나가 보시는 건" (12/31)
-             or not act and any(part not in user_text for part in re.findall(r"무릎|허리|어깨|머리|다리|가슴|아프|불편", said))      # "어디 가지 마" → "무릎이 좀 불편하신가요?" (12/31)
-             or re.search(r"바보(?:이신|는|가)|말랑한 (?!것|거)|요즘 노래|지는 게 좋아|[춰해] 어떠|에 어떠|(?:지|되|펴)면 좋을|저는 언제든[^.?!]*불러 ?주세요|예전에 드라마|앨범 좀 어떠", said)
+             or not act and any(part not in user_text for part in re.findall(r"무릎|허리|어깨|머리|다리|가슴|아프|불편|아침|산책", said))      # "어디 가지 마" → "무릎이 좀 불편하신가요?" (12/31)
+             or re.search(r"바보(?:이신|는|가)|저한테는 안 보|나와서|말랑한 (?!것|거)|요즘 노래|지는 게 좋아|[춰해] 어떠|에 어떠|(?:지|되|펴)면 좋을|저는 언제든[^.?!]*불러 ?주세요|예전에 드라마|앨범 좀 어떠", said)
              or drop_made_up(said, user_text, [], False) != said)
     if wrong:
         print(f"  [대답 버림] {said}")
@@ -2810,7 +2810,7 @@ def own_words(line, user_text, act=None):
 NEW_PEOPLE = re.compile(r"손주|손자|손녀|며느리|사위|남편분|아내분")
 
 
-HEALTH_CLAIM = re.compile(r"소화|속[이도을]? ?[^.?!]{0,4}편|혈압|혈당|당뇨|면역|몸에 (?:좋|이로)|건강|영양|기력|보양|피로")
+HEALTH_CLAIM = re.compile(r"소화|속[이도을]? ?[^.?!]{0,4}편|혈압|혈당|당뇨|면역|몸에 (?:좋|이로)|건강|영양|기력|보양|피로|속[이도을]? ?[^.?!]{0,3}풀|기운")
 
 
 def drop_made_up(line, user_text, history, danger):

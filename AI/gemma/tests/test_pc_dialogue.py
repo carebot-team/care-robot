@@ -102,7 +102,7 @@ class PcDialogue(unittest.TestCase):
         self.assertIn("메뉴를 하나만", self.asked[0][-1]["content"])
 
     def test_yes_continues_with_the_same_idea(self):
-        for ask, idea, yes, word in (("심심해", "종이접기 어떠세요?", "좋아 그거 하자", "무엇부터"), ("저녁 뭐 먹을까?", "비빔밥 어떠세요?", "좋아", "맛있게")):
+        for ask, idea, yes, word in (("심심해", "종이접기 어떠세요?", "좋아 그거 하자", "무엇부터"),):
             rr._suggested.clear()
             self.reply(ask, idea)
             history = [{"role": "user", "content": ask}, {"role": "assistant", "content": idea}]
@@ -181,7 +181,7 @@ class PcDialogue(unittest.TestCase):
         for said in ("저녁 뭐 먹을까?", "싫어", "배고파"):
             line = self.reply(said, *off)
             self.assertTrue(any(food in line for food in rr.FOODS), line)
-        self.assertEqual(self.reply("좋아", *off, history=[{"role": "user", "content": "배고파"}, {"role": "assistant", "content": line}]), "맛있게 드세요!")
+        self.assertIn(self.reply("좋아", *off, history=[{"role": "user", "content": "배고파"}, {"role": "assistant", "content": line}]), rr.EAT_WELL)
 
     def test_does_not_suggest_again_what_was_agreed(self):
         idea = "좋아하는 영화 한 편 보시는 건 어떠세요? 시간 가는 줄 모르실 거예요."
@@ -261,6 +261,17 @@ class PcDialogue(unittest.TestCase):
         self.reply("심심해", idea)
         self.reply("그거 어떻게 하는 건데?", "한 사람씩 역할을 정하고 말하면 돼요.", history=[{"role": "user", "content": "심심해"}, {"role": "assistant", "content": idea}])
         self.assertIn("'역할극 어떠세요?'를 어떻게 하는지", self.asked[0][-1]["content"])
+
+    def test_yes_to_a_menu_is_not_asked_again(self):
+        self.assertEqual(self.reply("저녁 뭐 먹을까?", "따뜻한 된장찌개 어떠세요?"), "따뜻한 된장찌개 어떠세요?")
+        talk = [{"role": "user", "content": "저녁 뭐 먹을까?"}, {"role": "assistant", "content": "따뜻한 된장찌개 어떠세요?"}]
+        line = self.reply("싫어", "그럼 점심은 생선구이 어떠세요?", history=talk)
+        self.assertEqual(line, "그럼 생선구이 어떠세요?")
+        talk += [{"role": "user", "content": "싫어"}, {"role": "assistant", "content": line}]
+        for yes in ("좋아", "그래 그거 먹을래", "응"):
+            rr._talking_food = True
+            self.assertIn(self.reply(yes, history=talk), rr.EAT_WELL)
+            self.assertEqual(self.asked, [])
 
     def test_umbrella(self):
         now = dict(sky="구름 조금", temp=-2, feels=-5, humid=87, rain=0, pop=60, tmin=-4, tmax=3, wind="약함")

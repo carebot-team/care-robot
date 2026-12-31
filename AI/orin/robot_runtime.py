@@ -2110,6 +2110,7 @@ OFFLINE = [(re.compile(said), lines) for said, lines in (
 OFFLINE_STORY = ["그러셨군요.", "그랬군요. 더 들려주세요.", "네, 듣고 있어요."]
 OFFLINE_YES = ["좋아요! 천천히 시작해 보세요."]
 OFFLINE_ME = "저는 돌봄 로봇 모비예요."
+EAT_WELL = ["네, 맛있게 드세요!", "좋아요, 천천히 맛있게 드세요!", "잘 고르셨어요. 맛있게 드세요!"]
 
 
 # 작은 모델에 맡기지 않고 정해 둔 말로 답할 것 (12/31 "어지러워" → "천천히 일어나세요", "바보야" → "제가 잘못 알아들었나 봐요")
@@ -2523,11 +2524,15 @@ def pc_line(st, user_text, history, user_id, fallback):
         return recalled or (PLAY_HOW_TO[names[0]] if how else PLAY_START[names[0]] if begin else offline_answer(user_text)) or fallback
     note_refusal(user_text, history)
     accepted, was_food = accepts_idea(user_text, history), _talking_food
+    if accepted and was_food:                 # 작은 모델은 "좋아"에도 메뉴를 또 권한다 (12/31)
+        idea_topic(user_text)
+        _doing["until"] = 0.0
+        return in_turn(EAT_WELL)
     bored, refusing, food = idea_topic(user_text)
     choosing = (bored or refusing or food) and not accepted
-    if accepted and not was_food:
+    if accepted:
         _doing.update(idea=_suggested[-1], until=time.time() + DOING_SEC, play=any(m["role"] == "user" and PLAY.search(m["content"]) for m in history[-4:]))
-    elif choosing or accepted:
+    elif choosing:
         _doing["until"] = 0.0
     doing = not choosing and not looking_at(user_text, st) and not DANGER_TALK.search(user_text) and time.time() < _doing["until"] and (
         accepted or _doing["play"] or bool(NEXT_STEP.search(user_text)))
@@ -2567,9 +2572,7 @@ def pc_line(st, user_text, history, user_id, fallback):
     before = said_before(user_text, history, sum(m["role"] == "assistant" for m in recent))
     dark = st and st.get("emotion") in ("sad", "angry") and not looking
     notes += [line for line in (memory, before, observation_ko(st, include_scene=False) if dark else None) if line]
-    if accepted and was_food:
-        notes.append("[참고] 방금 권한 것이 좋다는 뜻입니다. 새로 권하거나 되묻지 말고 반갑게 받아준 뒤, 맛있게 드시라고 말하세요.")
-    elif doing:
+    if doing:
         what = re.split(r"(?<=[?.!])\s", _doing["idea"])[0]
         notes.append(f"[참고] 모비가 '{what}'라고 권했고, 상대가 {'방금 좋다고 했습니다' if accepted else '좋다고 해서 하는 중입니다'}. "
                      "이미 하기로 했으니 '어떠세요'라고 다시 권하지 마세요. "
@@ -2606,6 +2609,9 @@ def pc_line(st, user_text, history, user_id, fallback):
         if LEAKED.search(said):
             return ""
         said = drop_wrong_calls(said, user_text, history)
+        if food:                              # 저녁을 물으셨는데 "그럼 점심은 생선구이 어떠세요?" (12/31)
+            asked = user_text + " ".join(m["content"] for m in history[-6:] if m["role"] == "user")
+            said = re.sub(r"(아침|점심|저녁)(?:은|엔|에는|에|으로|으로는|메뉴로|밥으로)? ", lambda m: m[0] if m[1] in asked else "", said)
         if choosing and (indoors and OUTSIDE.search(said) or DRINK.search(said) and not DRINK.search(user_text)):
             return ""
         if not looking:

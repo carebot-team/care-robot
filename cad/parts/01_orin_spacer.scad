@@ -1,6 +1,7 @@
 // 01 오린 스페이서 (PLA. 열에 휘면 이것만 PETG로)
 // 와플 플레이트 위에 놓고, 오린 개발 키트를 구멍 뚫기·접착 없이 모서리 턱으로 잡는다.
-// 위에서 벨크로 끈 하나를 끈 구멍 두 개로 둘러 고정한다. 키트에는 아무것도 붙이지 않는다.
+// 방향 (12/31 사진): 단자가 몰린 긴 변이 뒤(부품 −y = 로봇 뒤), DC 잭 쪽이 로봇 왼쪽(부품 −x), 40핀 쪽이 오른쪽.
+// 12mm 벨크로 끈 하나를 앞뒤로 두른다. 팬 날개를 피해 덮개의 평평한 띠(DC 잭 쪽 끝에서 14~26mm)를 지나고, 막는 단자는 안 쓰는 DP뿐이다. 키트에는 아무것도 붙이지 않는다.
 // 바닥은 와플 플레이트에 M3 볼트로 고정: 볼트는 플레이트 아래에서 올라오고, 너트는 바닥판 윗면 긴 홈 모양 자리에 묻힌다.
 include <../params.scad>
 use <../lib/common.scad>
@@ -10,11 +11,12 @@ show_dummy = false;  // true로 바꾸면 오린 더미를 함께 보여 준다 
 
 floor_t   = 4;       // 바닥 두께 (너트 홈 2.6mm 뒤 1.4mm 남음)
 lip_h     = 8;       // 모서리 턱 높이 (키트 바닥판만 잡는다)
-lip_len   = 16;      // 모서리 턱 한쪽 길이. 가운데는 비워 포트를 막지 않는다
-strap_w   = 22;      // 벨크로 끈 폭 (20mm 끈 기준)
+lip_len   = 12;      // 모서리 턱 한쪽 길이. 턱이 단자보다 낮아서 플러그를 막지 않는다 (orin_port_z)
+strap_w   = 14;      // 벨크로 끈 자리 폭 (12mm 끈 기준)
+strap_x   = -(orin_l / 2 - 20);   // 끈 가운데: DC 잭 쪽 끝에서 20mm [사진 12/31]
 strap_t   = 3;       // 끈 구멍 높이
-margin    = 6;       // 키트 외곽에서 바닥판 끝까지 (끈 고리가 있는 긴 쪽 = 조립에서 좌우)
-margin_w  = 3;       // 짧은 쪽(조립에서 앞뒤) 여유: 턱 벽 2.4 + 0.6. 2층 앞뒤 길이가 빠듯함
+margin    = 3;       // 키트 외곽에서 바닥판 끝까지 (조립에서 좌우): 턱 벽 2.4 + 0.6
+margin_w  = 6;       // 짧은 쪽(조립에서 앞뒤) 여유: 끈 고리 자리
 
 in_l  = orin_l + 2 * loose_clear;   // 키트가 들어갈 안쪽 크기
 in_w  = orin_w + 2 * loose_clear;
@@ -22,12 +24,13 @@ out_l = in_l + 2 * margin;
 out_w = in_w + 2 * margin_w;
 
 // 와플 플레이트 고정: 키트 아래 4곳. 조립에서 스페이서 x(긴 쪽) = 로봇 y, 스페이서 y = 로봇 x.
-// (12/28) 큰 구멍 [-49, ±42], [-21, ±42]에 맞춤 (층 가운데 기준). 스페이서 가운데는 층 가운데에서 18.5 뒤. 긴 홈 2mm는 오차용.
+// (12/28) 큰 구멍 [±21, ±42]에 맞춤 (층 가운데 기준). 스페이서는 층 앞쪽으로 붙여, 뒤로 나가는 플러그가 꺾일 자리를 남긴다 (12/31). 긴 홈 2mm는 오차용.
 // 볼트는 판 아래에서 올라오고, 너트는 바닥판 윗면의 긴 홈 모양 자리에 들어가 돌지 않는다. 머리 쪽에 와셔 2장 + M3x14면 끝이 바닥판 윗면과 같다 (M3x16은 2.5 넘게 나와 키트 바닥에 닿을 수 있음).
-sp_cx = -layer_l / 2 + 2 + out_w / 2;   // 스페이서 가운데 (층 가운데 기준 앞뒤, 조립의 xb + gap과 같음)
+sp_cx = layer_l / 2 - 2 - out_w / 2;    // 스페이서 가운데 (층 가운데 기준 앞뒤, 앞 끝에서 2 띄움)
 fslot = 2;                              // 긴 홈 길이
-fasteners = [for (x = [-49, -21], s = [-1, 1]) [s * 42, x - sp_cx]];
-function orin_spacer_fix() = [for (x = [-49, -21], s = [-1, 1]) [x, s * 42]];
+fasteners = [for (x = [-21, 21], s = [-1, 1]) [s * 42, x - sp_cx]];
+function orin_spacer_fix() = [for (x = [-21, 21], s = [-1, 1]) [x, s * 42]];
+function orin_spacer_cx() = sp_cx;
 function orin_spacer_size() = [out_l, out_w, floor_t];   // 조립용 (스페이서 좌표)
 
 module corner_lip() {
@@ -44,13 +47,13 @@ module orin_spacer() {
             for (sx = [-1, 1], sy = [-1, 1])
                 translate([sx * in_l / 2, sy * in_w / 2, floor_t])
                     mirror([sx > 0 ? 1 : 0, 0, 0]) mirror([0, sy > 0 ? 1 : 0, 0]) corner_lip();
-            // 끈 고리: 좌우 가운데에 다리 두 개 + 윗판
-            for (sx = [-1, 1])
-                translate([sx * (in_l / 2 + margin / 2), 0, floor_t])
+            // 끈 고리: 앞뒤에 다리 두 개 + 윗판 (끈은 앞뒤로 지남)
+            for (sy = [-1, 1])
+                translate([strap_x, sy * (in_w / 2 + margin_w / 2), floor_t])
                     difference() {
-                        translate([-margin / 2, -(strap_w + 2 * wall) / 2, 0])
-                            cube([margin, strap_w + 2 * wall, strap_t + 2]);
-                        translate([-margin, -strap_w / 2, 0]) cube([2 * margin, strap_w, strap_t]);
+                        translate([-(strap_w + 2 * wall) / 2, -margin_w / 2, 0])
+                            cube([strap_w + 2 * wall, margin_w, strap_t + 2]);
+                        translate([-strap_w / 2, -margin_w, 0]) cube([strap_w, 2 * margin_w, strap_t]);
                     }
         }
         // 와플 플레이트 볼트 구멍 + 윗면 너트 홈
@@ -69,8 +72,10 @@ module orin_spacer() {
 }
 
 assert(max([for (p = fasteners) abs(p[1])]) + fslot / 2 + m3_nut_af < in_w / 2, "01 긴 홈이 키트 밖으로 나갑니다");
-assert(margin_w >= wall + 0.5, "01 짧은 쪽 여유가 턱 벽보다 작습니다");
+assert(margin >= wall + 0.5, "01 긴 쪽 여유가 턱 벽보다 작습니다");
+assert(floor_t + lip_h + 2 < floor_t + orin_port_z, "01 턱이 오린 단자를 막습니다");
+assert(strap_x - strap_w / 2 > -in_l / 2 + lip_len, "01 끈 자리가 모서리 턱과 겹칩니다");
 
 orin_spacer();
-echo(str("01 오린 스페이서: ", out_l, " x ", out_w, "mm, 판 고정 M3x14 + 와셔 2장씩 + 너트 4개 (볼트가 가운데로 치우친 쪽이 앞)"));
+echo(str("01 오린 스페이서: ", out_l, " x ", out_w, "mm, 판 고정 M3x14 + 와셔 2장씩 + 너트 4개 (끈 고리가 치우친 쪽이 로봇 왼쪽, 볼트가 치우친 쪽이 뒤)"));
 if (show_dummy) translate([0, 0, floor_t]) dummy_orin();

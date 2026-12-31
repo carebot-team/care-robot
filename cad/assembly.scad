@@ -102,9 +102,9 @@ items = concat(plates, supports, [
     BX("USB 허브 HUB-4U", place(hub_box(), hub_o, 1), m_hub, "silver", 0, "허브"),
     BX("09 USB 허브 거치대", place(hub_holder_box(), hub_o, 1), m_hub_holder, "khaki", 0, "허브", true),
     BX("09 거치대 날개", place(hub_flange_box(), hub_o, 1), 0, "khaki", 0, "허브"),
-    // 2층: 오린(뒤), 스피커(앞, 앞을 보게 세움)
-    B("오린 + 스페이서", [xb + gap + osp[1] / 2, 0], layer_top(2), [osp[1], osp[0], osp[2] + orin_h], m_orin + m_orin_spacer, "darkgreen", 2),
-    B("오린 팬 위 빈 공간", [xb + gap + osp[1] / 2, 0], layer_top(2) + osp[2] + orin_h, [orin_w, orin_l, orin_fan_clear], 0, [1, 0, 0, 0.15], 2),
+    // 2층: 오린(앞쪽에 붙임, 단자는 뒤로), 스피커(앞, 앞을 보게 세움)
+    B("오린 + 스페이서", [layer_cx + orin_spacer_cx(), 0], layer_top(2), [osp[1], osp[0], osp[2] + orin_h], m_orin + m_orin_spacer, "darkgreen", 2),
+    B("오린 팬 위 빈 공간", [layer_cx + orin_spacer_cx(), 0], layer_top(2) + osp[2] + orin_h, [orin_w, orin_l, orin_fan_clear], 0, [1, 0, 0, 0.15], 2),
     // MPR121: 10 앞면 커버 안쪽, 스피커 아래에 벨크로
     BX("MPR121", place(mpr_box(cover_inner_x()), [xf, 0, layer_top(1)], 1), m_mpr121, "teal", 0),
     // 서보 어댑터: 3층 뒤 끝 바깥에 세워 담 (16 거치판, 3층 판 귀 M3). 커넥터 때문에 14에서 옮김 (이슈 #11)
@@ -309,7 +309,5 @@ if (report) {
     for (c = clashes) echo(str("  겹침: ", c));
     for (o = outside) echo(str("  층 밖: ", o));
     for (t = too_tall) echo(str("  다음 층에 닿음: ", t));
-    // 오린이 NVIDIA 데이터시트 크기(임시)라면 남는 자리. 실측 전이라 배치에는 아직 반영하지 않음
-    echo(str("[임시] 오린이 ", orin_kit, "이면: 팬 위 빈 공간 ", fmt(layer_bot(3) - layer_top(2) - osp[2] - orin_kit[2]), "mm (목표 ", orin_fan_clear, "), 01 안쪽보다 ",
-             fmt(orin_kit[0] - (osp[0] - 12)), " x ", fmt(orin_kit[1] - (osp[1] - 6)), "mm 큼"));
+    echo(str("오린 팬 위 빈 공간 ", fmt(layer_bot(3) - layer_top(2) - osp[2] - orin_h), "mm (목표 ", orin_fan_clear, ")"));
 }

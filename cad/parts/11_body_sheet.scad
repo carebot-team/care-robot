@@ -35,8 +35,8 @@ notch_r = max([for (x = [lb[0][0], lb[0][0] + lb[1][0]], z = [lb[0][2], lb[0][2]
 // 스위치 (뒤, 허브 위) [가정] 토글 스위치 Ø12 구멍
 sw_d = 12;  sw_y = 0;  sw_z = l_bot(3) - 10;
 // 통풍 홈 (2층 오린 옆)
-vent_x = [for (x = [xb + 22 : 8 : xb + 75]) if (min([for (p = support_xy[2]) abs(layer_cx + p[0] + sign(p[0]) * 8.5 - x)]) > 5) x];   // 시트 나사 자리는 비움
-  vent_z = [l_top(2) + 3, l_top(2) + 25];  vent_w = 4;
+vent_x = [for (x = [xb + 46 : 8 : xb + 120]) if (min([for (p = support_xy[2], d = [-1, 1]) abs(layer_cx + p[0] + d * (support_d / 2 + 2.6) - x)]) > 5.2) x];   // 팬 옆. 타이 구멍 자리는 비움
+  vent_z = [l_top(2) + 3, l_top(2) + layer_gaps[2] - 11];  vent_w = 4;
 
 // 전개도 길이 (판 가운데 면 기준)
 arc   = (sht_r + sht_t / 2) * PI / 2;

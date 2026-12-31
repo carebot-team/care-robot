@@ -17,7 +17,7 @@ s = search("R", g) == [] ? 1 : -1;       // 이름표에 R이 있으면 오른�
 
 module view() {
     // 출력 부품
-    if (g == "01") translate([xb + gap + osp[1] / 2, 0, layer_top(2)]) rotate([0, 0, -90]) orin_spacer();
+    if (g == "01") translate([layer_cx + orin_spacer_cx(), 0, layer_top(2)]) rotate([0, 0, -90]) orin_spacer();
     if (g == "02") head() translate([head_cam_box()[0][0], 0, head_cam_box()[0][2]]) rotate([0, 0, -90]) d435_mount();
     if (g == "03") neck_pan() neck_pan_base();
     if (g == "04") translate([neck_x, 0, tilt_z0]) neck_tilt_bracket();
@@ -48,7 +48,7 @@ module view() {
     if (g == "wago") box_of("WAGO 221-413 x2");
     if (g == "fuse") box_of("인라인 퓨즈 홀더");
     if (g == "hub") box_of("USB 허브 HUB-4U");
-    if (g == "orin") translate([xb + gap + osp[1] / 2 - orin_w / 2, -orin_l / 2, layer_top(2) + osp[2]]) cube([orin_w, orin_l, orin_h]);
+    if (g == "orin") translate([layer_cx + orin_spacer_cx() - orin_w / 2, -orin_l / 2, layer_top(2) + osp[2]]) cube([orin_w, orin_l, orin_h]);
     if (g == "mpr121") box_of("MPR121");
     if (g == "adapter") box_of("서보 어댑터");
     if (g == "speaker") box_of("스피커");

@@ -138,7 +138,7 @@ assert(z_bot > tb_lidar_top + 3, "10 커버가 라이다 높이까지 내려옵�
 module anchors_print() { for (i = [0 : 3]) translate([0, (i - 1.5) * 26, 0]) mirror([0, i % 2, 0]) translate([0, -a_y0 - (a_y1 - a_y0) / 2, 0]) cover_anchor(); }
 if (part == "print") {
     translate([0, 0, x_co]) rotate([0, 90, 0]) translate([0, 0, -(z_bot + z_top) / 2]) front_cover();   // 앞면이 바닥
-    translate([(z_top - z_bot) / 2 + 6, 0, 0]) anchors_print();   // 10b 4개를 옆에 (A1 mini 180mm 판 안)
+    translate([0, cov_hw + 6, 0]) rotate([0, 0, 90]) anchors_print();   // 10b 4개를 짧은 쪽 옆에 (A1 mini 180mm 판 안)
 }
 else if (part == "anchor") anchors_print();
 else { front_cover(); color("khaki") cover_anchors_assembled(); }

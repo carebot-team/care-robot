@@ -2738,7 +2738,7 @@ def pc_line(st, user_text, history, user_id, fallback):
     def unfit(said):
         """말은 되지만 지금 하기에는 어긋난 대답인지"""
         if choosing:                       # 권하는 문장이 걸러지고 이유만 남은 것도 버린다 (12/31 "몸을 녹이면서 이야기 나누기 좋아요.")
-            return suggested_before(said) or not offers(said) or bool(ODD_OFFER.search(said) or re.search(r"아까|방금|봤던", said)) or bool(food and PLAIN_FOOD.search(said) or CANNOT_PLAY.search(said))
+            return suggested_before(said) or not offers(said) or bool(ODD_OFFER.search(said) or re.search(r"아까|방금|봤던|물건|만져|만지|꼼지락", said)) or bool(food and PLAIN_FOOD.search(said) or CANNOT_PLAY.search(said))
         if not looking and stiff(said):
             return True
         if doing:

@@ -283,7 +283,8 @@ class PcDialogue(unittest.TestCase):
 
     def test_risky_or_made_up_ideas(self):
         good = "종이꽃을 접어 보시는 건 어떠세요?"
-        for bad in ("창문 닦는 건 어떠세요?", "창가에 화분 옮겨 놓는 건 어떠세요?", "옛날에 밭에서 같이 땀 흘리며 일했던 얘기 한 번 해볼까요?", "무릎에 앉아 다리를 움직여 보세요."):
+        for bad in ("창문 닦는 건 어떠세요?", "창가에 화분 옮겨 놓는 건 어떠세요?", "옛날에 밭에서 같이 땀 흘리며 일했던 얘기 한 번 해볼까요?", "무릎에 앉아 다리를 움직여 보세요.",
+                    "옛날에 즐겨 하시던 탁구 한 판 어떠세요?", "음악을 틀어 어떠세요?"):
             rr._suggested.clear()
             self.assertEqual(self.reply("심심해", bad, good), good, bad)
         rr._ways_left.clear()
@@ -291,7 +292,7 @@ class PcDialogue(unittest.TestCase):
 
     def test_season(self):
         for said, month, wrong in (("창가에서 봄날 꽃 구경 어떠세요?", 12, True), ("창가에 앉아서 예쁜 꽃들 한번 구경 어떠세요?", 1, True),
-                                   ("단풍 구경 어떠세요?", 10, False), ("단풍 구경 어떠세요?", 4, True), ("벚꽃 구경 어떠세요?", 4, False),
+                                   ("단풍 구경 어떠세요?", 10, False), ("단풍 구경 어떠세요?", 4, True), ("벚꽃 구경 어떠세요?", 4, False), ("창가에서 봄을 느끼시는 건 어떠세요?", 12, True),
                                    ("화분에 물을 주시는 건 어떠세요?", 12, False), ("책을 읽어 보시는 건 어떠세요?", 12, False)):
             self.assertEqual(rr.wrong_season(said, month), wrong, (said, month))
 

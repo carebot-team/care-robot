@@ -1303,7 +1303,7 @@ def hints_for(text):
         return []
     hints = [hint for words, hint in HINTS if any(w in text for w in words)
              and not (hint is MENU_HINT and "약" in text)]     # "약 뭐 먹어?"에 음식을 권하지 않게
-    if any(w in text for w in WEATHER_ASK):            # 날씨·외출·옷 이야기 → 실제 날씨 (실패하면 모른다)
+    if any(w in text for w in WEATHER_ASK) and not REMEMBERS.search(text):            # 날씨·외출·옷 이야기 → 실제 날씨 (실패하면 모른다)
         real = weather.weather_hint() if USE_WEATHER else None
         hints.append(real or INFO_UNKNOWN)
         if "내일" in text:                              # 내일 이야기 → 내일 예보도 (실패하면 모른다)
@@ -1314,8 +1314,13 @@ def hints_for(text):
     return list(dict.fromkeys(hints))                  # 같은 힌트 두 번 방지
 
 
+REMEMBERS = re.compile(r"생각 ?(?:나|이 나)|그립|그리워|추억|기억")        # "비 오니까 옛날 생각난다"는 날씨 이야기가 아니다
+
+
 def weather_topic(user_text, history):
     """지금 말이나 바로 앞 어르신 말이 날씨·외출·옷 이야기인지 ("오늘 춥네" → "그러게" 까지 이어 줌)"""
+    if REMEMBERS.search(user_text or ""):
+        return False
     said = [m["content"] for m in history if m["role"] == "user"][-1:] + [user_text or ""]
     return any(WEATHER_SAY.search(t) or any(w in t for w in WEATHER_ASK) for t in said)
 
@@ -1409,7 +1414,7 @@ def meal_answer(text):
 
 def _weather_answer(text):
     """날씨'만' 묻는 짧은 질문이면 숫자가 들어간 정확한 문장으로 바로 대답. 아니면 None (→ sLM)"""
-    if not text or not USE_WEATHER or not any(w in text for w in WEATHER_ONLY) or re.search(r"생각|그립|그리|추억|기억", text):
+    if not text or not USE_WEATHER or not any(w in text for w in WEATHER_ONLY) or REMEMBERS.search(text):
         return None
     if any(w in text for w in ACTIVITY) or len(re.sub(r"[\s?!.~]", "", text)) > 12:
         return None                                    # 산책·옷처럼 판단이 필요한 질문은 sLM이 대답
@@ -2309,6 +2314,7 @@ OFFLINE = [(re.compile(said), lines) for said, lines in (
     (r"문(?:을|도)? ?(?:다 |꼭 )?(?:닫|잠)", ["아, 닫으셨어요? 이제 아늑하겠네요.", "네, 이제 바람이 안 들어오겠어요."]),
     (r"보고 ?싶|그리워|그립", ["많이 보고 싶으시죠. 같이 지내신 이야기 들려주실래요?", "많이 그리우시겠어요. 제일 생각나는 일이 있으세요?",
                                "보고 싶은 마음이 크시겠어요. 저한테 이야기 들려주세요."]),
+    (r"화나|화가 나|열 ?받|짜증", ["속상한 일이 있으셨나 봐요. 무슨 일인지 저한테 이야기해 주세요."]),
     (r"외로|외롭", ["적적하시죠. 저랑 이야기해요, 오늘은 뭐 하셨어요?", "제가 옆에 있을게요. 무슨 이야기든 편하게 해 주세요."]),
     (r"외로|외롭|슬퍼|슬프|우울|속상|기분이? ?안 ?좋|힘들|보고 ?싶|그리워|그립", ["마음이 많이 쓰이시겠어요. 제가 옆에서 들을게요.", "그러셨군요. 편하게 더 말씀해 주세요."]),
     (r"피곤|졸려|못 ?잤|잠이", ["피곤하시겠어요. 오늘은 편하게 쉬세요."]),
@@ -2332,7 +2338,7 @@ EAT_WELL = ["네, 맛있게 드세요!", "좋아요, 천천히 맛있게 드세�
 
 
 # 작은 모델에 맡기지 않고 정해 둔 말로 답할 것 (12/31 "어지러워" → "천천히 일어나세요", "바보야" → "제가 잘못 알아들었나 봐요")
-SURE = re.compile(r"어지러|어지럽|핑 돌|휘청|아프|아파|아픈|통증|쑤셔|결려|저려|바보|멍청|꺼져|닥쳐|쓸모없|미안|사랑해|몇 ?살|외로|외롭|샀(?:어|어요|지|네|다)\W*$|편하(?:네|다|구나)|물[^.?!]{0,8}마셨|문(?:을|도)? ?(?:다 |꼭 )?(?:닫았|잠갔|잠궜)|"
+SURE = re.compile(r"어지러|어지럽|핑 돌|휘청|아프|아파|아픈|통증|쑤셔|결려|저려|바보|멍청|꺼져|닥쳐|쓸모없|미안|사랑해|몇 ?살|화나|화가 나|열 ?받|짜증|외로|외롭|샀(?:어|어요|지|네|다)\W*$|편하(?:네|다|구나)|물[^.?!]{0,8}마셨|문(?:을|도)? ?(?:다 |꼭 )?(?:닫았|잠갔|잠궜)|"
                   r"(?:전화|연락|소식)(?:가|이|도|를|을)? ?(?:통 ?|잘 ?|요즘 ?)?(?:안 ?(?:해|하|와|오|받)|없|뜸)|쉬면 ?(?:돼|되|괜찮|나아|나을)")
 # "내 아들 이름이 뭐게?" (12/31 카나나가 "아드님이요"라고 함)
 ASK_THEIR_NAME = re.compile(PEOPLE + r"[^.?!]{0,4} ?(?:이름|성함)[^.?!]{0,4}(?:뭐|뭔|뭘|알아|기억|맞혀|맞춰)")
@@ -2573,7 +2579,6 @@ DANGER_TALK = re.compile(r"아프|아파|아픈|통증|숨|호흡|어지|쓰러|
 # 아래 문장들은 로봇에서 시험하다 PC 버전 지시만으로 어긋난 말에만 붙인다 (12/31 talk_check)
 LISTEN_NOTE = True           # 들려주신 이야기를 따라 말하기만 하지 않게 함. talk_check가 켠 것과 끈 것을 비교한다
 LISTEN = "[참고] 이야기를 들려준 것입니다. 들은 말을 그대로 되풀이하거나 '~을 느끼시는군요'처럼 설명하지 말고, 옆에 앉은 사람처럼 마음을 알아주거나 그 이야기를 자연스럽게 이어 가세요. 두 문장 이내로 말하세요."
-MISSING = "[참고] 그리운 마음을 말한 것입니다. 세상을 떠난 분일 수도 있으니 어디 있는지 묻지 마세요. 옆에 앉은 사람처럼 따뜻하게 말하세요."
 # 기록을 읽는 것처럼 들리는 말 (12/31 "영감님을 그리워하시는군요", "외로움을 느끼시는군요")
 STIFF_TALK = re.compile(r"(?:그리워하|느끼|생각하|말씀하|원하)시는군요|(?:외로움|슬픔|그리움|피로|통증)을 느끼|느끼신다니|하고 계시는군요|"
                         r"보고 ?싶으(?:시군요|신가 ?봐요|시네요)|(?:마음|그리움|정)이 (?:많이 )?느껴|걱정되|뜸하신가요|곁에 있었으면|무슨 일 있으신 건|바랍니다|(?:기를|길) 바라요|겠습니다|이유에 대해서는|^봉지|^[가-힣 ]{1,6} (?:하나|한 개)요[.?]")
@@ -2622,6 +2627,10 @@ COMPANION_TALK = [{"role": role, "content": text} for said, answer in (
     ("오늘 아무도 안 왔어", "적적하셨겠어요. 저랑 이야기해요. 점심은 뭐 드셨어요?"),
     ("단골 미용실이 문 닫았어", "아이고, 오래 다니신 데예요? 서운하시겠어요."),
     ("내일 은행 가야 해", "내일은 바쁘시겠어요. 조심히 다녀오세요."),
+    ("조카가 들렀다 갔어", "반가우셨겠어요. 재미있는 이야기 좀 하셨어요?"),
+    ("앞집 부부가 떠났어", "정이 많이 드셨을 텐데, 서운하시겠어요."),
+    ("조카가 취직했대", "우와, 축하드려요! 정말 기쁘시겠어요."),
+    ("내 고향은 여수야", "여수요? 바다가 예쁜 데잖아요. 어릴 때도 바다에 자주 가셨어요?"),
     ("라디오가 시시하네", "오늘은 들을 게 없나 봐요. 그럼 저랑 이야기해요."),
     ("너 뭐 좋아해?", "저는 이렇게 이야기 나누는 게 제일 좋아요."),
 ) for role, text in (("user", said), ("assistant", answer))]
@@ -2637,6 +2646,9 @@ SMALL_ANSWERS = [(re.compile(said), lines) for said, lines in (
     (r"(?:나|난|나는|내가)[^.?!]{0,10}(?:쓸모 ?없|짐만|짐이)", ["그런 마음이 드실 만큼 힘드셨군요. 저한테 이야기해 주세요. 가족분께도 꼭 말씀해 보세요."]),
     (r"(?:나|난|나는|내가)(?![^.?!]*아니)[^.?!]{0,6}(?:바보|멍청|못났)", ["아니에요, 그런 말씀 마세요. 무슨 일 있으셨어요?", "에이, 아니에요. 누구나 그런 날이 있어요."]),
     (r"(?=.*(?:요즘|자꾸|자주|맨날)).*(?:깜빡|까먹|잊어버)", ["깜빡하면 걱정되시죠. 달력에 적어 두시면 도움이 돼요. 자주 그러시면 가족분이나 병원에도 말씀해 보세요."]),
+    (r"\W*(?:(?:아이고|아이구|아유|에휴|아)\W*)?(?:힘들어 ?)?죽겠(?:다|네|어)\W*$", ["아이고, 많이 힘드세요? 어디 아프신 데가 있으면 꼭 말씀해 주세요."]),
+    (r"(?:오늘|요즘|어제)?[^.?!]{0,4}뭐 ?했는지 ?(?:모르|기억)", ["정신없이 지나가는 날도 있지요. 밥은 챙겨 드셨어요?"]),
+    (r"[^.?!]{0,6}돈이? ?(?:없|떨어졌|모자라)", ["걱정이 많으시겠어요. 혼자 고민하지 마시고 가족분이나 주민센터에 꼭 이야기해 보세요."]),
     (r"(?:나|난|나는)? ?혼자 ?(?:살아|사네|산다|지내)", ["혼자 계시면 적적하실 때도 있으시죠. 그럴 땐 언제든 저를 불러 주세요.", "그러셨군요. 저랑 이야기 많이 해요. 오늘은 뭐 하셨어요?"]),
 )]
 
@@ -2808,6 +2820,8 @@ def pc_line(st, user_text, history, user_id, fallback):
         if begin:
             _doing.update(idea=_suggested[-1], until=time.time() + DOING_SEC, play=True)
         return recalled or (PLAY_HOW_TO[names[0]] if how else PLAY_START[names[0]] if begin else offline_answer(user_text)) or fallback
+    if MISSING_SAY.search(user_text) and is_story(user_text) and not DANGER_TALK.search(user_text):
+        return offline_answer("보고 싶네")      # "보고 싶은 분이 계시군요", "영감님이 곁에 있었으면 좋겠어요"처럼 자꾸 어긋난다 (12/31)
     note_refusal(user_text, history)
     accepted, was_food = accepts_idea(user_text, history), _talking_food
     if accepted and was_food:                 # 작은 모델은 "좋아"에도 메뉴를 또 권한다 (12/31)
@@ -2878,8 +2892,6 @@ def pc_line(st, user_text, history, user_id, fallback):
         notes.append(ATE)
     elif _suggested and _suggested[-1] == offered and ASK_HOW.search(user_text) and not choosing:
         notes.append(f"[참고] 모비가 방금 권한 '{re.split(r'(?<=[?.!]) ', offered)[0]}'를 어떻게 하는지 묻는 말입니다. 되묻지 말고 하는 법을 두 문장 이내로 쉽게 알려 주세요." + BY_YOURSELF)
-    elif MISSING_SAY.search(user_text) and is_story(user_text):
-        notes.append(MISSING)
     if story and not feeling and system != prompts.IDENTITY:
         notes.append(LISTEN)
     if choosing:

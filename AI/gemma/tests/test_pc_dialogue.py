@@ -134,10 +134,11 @@ class PcDialogue(unittest.TestCase):
         for said in ("내가 어디 갔다고 했지?", "안녕", "이걸로는...", "아니 그게 아니고", "허리가 아파", "너 이름이 뭐야?", "대통령이 누구야?"):
             self.reply(said, *["말씀해 주세요."] * 2)
             self.assertFalse(self.asked and self.asked[0][0]["content"].startswith(rr.COMPANION), said)
-        self.reply("영감이 보고 싶네", "많이 그리우시죠.")
-        self.assertIn(rr.MISSING, self.asked[0][-1]["content"])
+        for said in ("영감이 보고 싶네", "손주가 보고 싶다", "엄마 생각나네"):
+            self.assertRegex(self.reply(said), "보고 싶|그리우")
+            self.assertEqual(self.asked, [], said)
         self.reply("영화 보고 싶네", "어떤 영화 좋아하세요?")
-        self.assertNotIn(rr.MISSING, self.asked[0][-1]["content"])
+        self.assertEqual(len(self.asked), 1)
         self.reply("저녁은 먹었어", "잘하셨어요. 든든하시겠어요.")
         self.assertNotIn(rr.ATE, self.asked[0][-1]["content"])
         self.reply("심심하지는 않아", "다행이에요. 즐거우셨나 봐요.")
@@ -238,7 +239,8 @@ class PcDialogue(unittest.TestCase):
 
     def test_small_talk_is_warm(self):
         for said, word in (("뭐해?", "있었"), ("지금 뭐해", "있었"), ("어디 가지 마", "있"), ("너도 외로워?", "이야기"), ("생일이야 오늘", "축하"), ("나 바보 같지", "아니에요"),
-                           ("요즘 자꾸 깜빡깜빡해", "달력"), ("나 혼자 살아", "이야기|불러"), ("나는 쓸모없어", "가족분")):
+                           ("요즘 자꾸 깜빡깜빡해", "달력"), ("나 혼자 살아", "이야기|불러"), ("나는 쓸모없어", "가족분"),
+                           ("아이고 죽겠다", "아프신 데"), ("돈이 없어", "주민센터"), ("오늘 뭐 했는지 모르겠다", "밥은")):
             self.assertRegex(self.reply(said), word)
             self.assertEqual(self.asked, [], said)
         for said in ("손주 생일이야", "너 바보야", "뭐 하지", "나 바보 아니야", "아들이 혼자 살아", "생일이 언제야?"):
@@ -325,7 +327,6 @@ class PcDialogue(unittest.TestCase):
 
     def test_sorrow_is_not_read_like_a_record(self):
         stiff = "영감님을 그리워하시는군요. 마음이 많이 쓸쓸하실 것 같아요."
-        self.assertEqual(self.reply("영감이 보고 싶네", "많이 보고 싶으시죠. 두 분은 어떻게 만나셨어요?"), "많이 보고 싶으시죠. 두 분은 어떻게 만나셨어요?")
         self.assertRegex(self.reply("영감이 보고 싶네", stiff, stiff), "보고 싶|그리우시겠어요")
         self.assertRegex(self.reply("오늘 좀 외롭네", *["외로움을 느끼시는군요. 제가 들어 드릴게요."] * 2), "적적하시죠|옆에 있을게요")
 

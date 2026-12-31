@@ -2920,7 +2920,7 @@ def pc_line(st, user_text, history, user_id, fallback):
     def unfit(said):
         """말은 되지만 지금 하기에는 어긋난 대답인지"""
         if act:                            # 정해 준 것을 권하는 말이어야 한다
-            return not offers(said) or not about(act, said) or wrong_season(said) or bool(ODD_OFFER.search(said) or re.search(r"저희|같이|함께", said))
+            return not offers(said) or not about(act, said) or wrong_season(said) or bool(ODD_OFFER.search(said) or re.search(r"저희|같이|함께|얼굴 ?(?:을 )?(?:보고|보며|보면)", said))      # 전화하시라면서 "얼굴 보고 안부를 전하면"
         if choosing:                       # 권하는 문장이 걸러지고 이유만 남은 것도 버린다 (12/31 "몸을 녹이면서 이야기 나누기 좋아요.")
             return suggested_before(said) or not offers(said) or bool(ODD_OFFER.search(said) or food and (PLAIN_FOOD.search(said) or re.search(r"(?<![가-힣])차(?:를)? ?(?:한|어떠)|커피|녹차|보리차", said)))
         if re.search(r"(?:읽어|들려|틀어) ?(?:드릴|줄)(?:까요|게요)", said):        # "좋아"에 "어떤 이야기부터 읽어 드릴까요?" (12/31)

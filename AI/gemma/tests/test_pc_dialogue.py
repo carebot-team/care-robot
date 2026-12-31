@@ -219,6 +219,10 @@ class PcDialogue(unittest.TestCase):
         self.assertIn("앉", self.reply("좀 어지러워", *["먼저 앉으세요."] * 2, history=talk))          # 하던 중에도 아프다는 말이 먼저
         self.assertEqual(self.reply("나는 부산에서 살았어", "부산이면 바다가 가까웠겠어요.", history=talk), "부산이면 바다가 가까웠겠어요.")
 
+    def test_a_phone_call_is_not_face_to_face(self):
+        good = "친구분께 전화 한 통 어떠세요? 목소리를 들으면 좋으실 거예요."
+        self.assertEqual(self.idea("친구에게 전화하기", "친구분께 전화 한번 어떠세요? 얼굴 보고 이야기하면 시간이 금방 가실 거예요.", good), good)
+
     def test_tea_is_not_dinner(self):
         self.assertEqual(self.reply("저녁 뭐 먹을까?", "따뜻한 차 한 잔 어떠세요?", "잔치국수 어떠세요?"), "잔치국수 어떠세요?")
 

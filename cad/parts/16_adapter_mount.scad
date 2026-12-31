@@ -15,7 +15,8 @@ c = fit_clear;
 bd = [42, 33];               // 보드 [y 폭, z 높이] [공식]
 bd_holes = [37, 28];         // 장착 구멍 간격 [공식]
 pcb_t = 1.6;
-comp_h = 11;                 // 부품 높이 (DC 잭) [가정]
+comp_h = 11;                 // 가장 높은 부품 (기판 윗면에서) [실측 12/31]
+plug_h = 18;                 // 서보 포트에 위에서 꽂은 케이블이 꺾이는 높이 (기판 윗면에서) [실측 12/31]
 plate_t = 3;
 flange_t = 4;                // 날개 두께
 boss_l = 4;  boss_d = 6.5;  scr_hole = 2.2;   // 보드 기둥 (PCB 뒷면 납땜이 판에 닿지 않게 4)
@@ -33,6 +34,7 @@ z_bot = bd_cz - bd[1] / 2 - 3;   // 판 아래 끝
 z_top = bd_cz + bd[1] / 2 + 1;   // 판 위 끝 (보드 위 끝 + 1)
 
 function adapter_box() = [[x_pcb0 - comp_h, -bd[0] / 2, bd_cz - bd[1] / 2], [comp_h + pcb_t, bd[0], bd[1]]];   // 보드 + 부품
+function adapter_plug_x() = x_pcb0 - plug_h;   // 꺾은 케이블 바깥 x
 function adapter_mount_box() = [[x_p0 - boss_l, -pw, z_bot], [x_p1 - (x_p0 - boss_l), 2 * pw, z_top - z_bot]];
 function adapter_flange_box() = [[x_p1, -fl_y, -layer_t - flange_t], [fl_x1 - x_p1, 2 * fl_y, flange_t]];
 

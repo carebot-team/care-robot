@@ -484,6 +484,55 @@ class Listener:
 
 
 # ---------- 입: TTS + 스피커 ----------
+VOICE_RETRY_SEC = 30           # Typecast가 안 되면 이 시간(초) 동안은 기다리지 않고 바로 Orin 목소리로 말함
+VOICE_PYTHON = Path.home() / "voicevenv/bin/python"      # setup-backup-voice.sh가 만든다
+
+
+class BackupVoice:
+    """인터넷이 끊겼을 때 쓸 목소리(backup_voice.py, Supertonic Sarah). 설치하지 않았으면 쓰지 않는다"""
+
+    def __init__(self):
+        self.process, self.ready, self.lock = None, False, threading.Lock()
+        if os.environ.get("MOBI_BACKUP") != "0" and VOICE_PYTHON.exists():
+            threading.Thread(target=self.start, daemon=True).start()
+
+    def start(self):
+        try:
+            process = subprocess.Popen([str(VOICE_PYTHON), str(Path(__file__).resolve().with_name("backup_voice.py"))],
+                                       stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+            self.process = process
+            self.ready = bool(json.loads(process.stdout.readline() or "{}").get("ready"))
+        except (OSError, ValueError) as error:
+            print(f"[예비 목소리] 켜지 못함 · {error}")
+            return
+        print("[예비 목소리] 준비됨 · 인터넷이 끊기면 씀" if self.ready else "[예비 목소리] 켜지 못함 · bash AI/orin/setup-backup-voice.sh로 확인하세요")
+
+    def make(self, text, timeout=12):
+        """소리 파일. 만들지 못하면 None"""
+        with self.lock:
+            if not self.ready:
+                return None
+            wav = Path(tempfile.gettempdir()) / "voice_chat_backup.wav"
+            stuck = threading.Timer(timeout, self.process.kill)      # 멈추면 끄고 다시는 기다리지 않는다
+            stuck.start()
+            try:
+                self.process.stdin.write(json.dumps({"text": text, "wav": str(wav)}) + "\n")
+                self.process.stdin.flush()
+                answer = json.loads(self.process.stdout.readline() or "null")
+            except (OSError, ValueError):
+                answer = None
+            finally:
+                stuck.cancel()
+            if answer is None:
+                self.ready = False
+                print("  [예비 목소리] 꺼짐")
+                return None
+            if not answer.get("ok"):
+                print(f"  [예비 목소리 오류] {answer.get('error')}")
+                return None
+            return wav
+
+
 class Speaker:
     def __init__(self, mode):
         self.mode = mode
@@ -505,6 +554,7 @@ class Speaker:
             self.key = os.environ.get("TYPECAST_API_KEY")
             if not self.key:
                 raise SystemExit('TYPECAST_API_KEY 환경 변수가 없음 → export TYPECAST_API_KEY="키"')
+            self.down_until, self.backup = 0.0, BackupVoice()
         elif mode != "print":
             raise ValueError(f"TTS_MODE 값 확인: {mode}")
 
@@ -526,7 +576,13 @@ class Speaker:
             except Exception as e:            # 소리가 안 나도 대화는 계속 (글자는 이미 출력됨)
                 print(f"  [TTS 오류] {type(e).__name__}: {e}")
         elif self.mode == "typecast":
+            wav = None
+            if self.backup.ready and time.monotonic() < self.down_until:
+                wav = self.backup.make(text)
             try:
+                if wav:
+                    subprocess.run(PLAY_CMD + [str(wav)], check=True)
+                    return
                 body = {"voice_id": TYPECAST_VOICE, "text": text, "model": TYPECAST_MODEL, "language": "kor",
                         "prompt": {"emotion_type": "preset", "emotion_preset": "normal", "emotion_intensity": 1},
                         "output": {"audio_tempo": self.tempo, "audio_format": "wav"}}
@@ -534,11 +590,19 @@ class Speaker:
                                              data=json.dumps(body).encode(),
                                              headers={"X-API-KEY": self.key, "Content-Type": "application/json"})
                 with urllib.request.urlopen(req, timeout=TYPECAST_TIMEOUT) as r:
-                    wav = Path(tempfile.gettempdir()) / "voice_chat_out.wav"
-                    wav.write_bytes(r.read())
+                    sound = r.read()
+                wav = Path(tempfile.gettempdir()) / "voice_chat_out.wav"
+                wav.write_bytes(sound)
                 subprocess.run(PLAY_CMD + [str(wav)], check=True)
+            except subprocess.CalledProcessError as e:                # 소리는 받았는데 스피커 문제
+                print(f"  [TTS 오류] {type(e).__name__}: {e}")
             except Exception as e:            # 인터넷 끊김·크레딧 부족이어도 대화는 계속 (글자는 이미 출력됨)
                 print(f"  [TTS 오류] {type(e).__name__}: {e}")
+                self.down_until = time.monotonic() + VOICE_RETRY_SEC
+                wav = self.backup.make(text)
+                if wav:
+                    print("  [Typecast 안 됨 → Orin 목소리로 말함]")
+                    subprocess.run(PLAY_CMD + [str(wav)], check=False)
 
     def set_settings(self, tempo, volume):
         """관리 화면에서 Typecast 속도와 PipeWire 기본 출력 음량을 조절."""

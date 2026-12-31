@@ -154,7 +154,7 @@ ros2 topic echo /perception/people
 - 그 밖에 부르지 않은 말은 받아쓴 뒤 버립니다. 내용을 화면, 로그, 기록, `/interaction/heard`에 남기지 않습니다. 기다리는 동안 `/interaction/state`는 `idle`이고 대시보드 마이크 상태는 `'모비야' 기다리는 중`입니다. 호출어 없이 쓰려면 `wake_word:=false`를 지정합니다.
 - Gemma 서버 문맥이 2048토큰이라 시스템 문장, 대화 기록, 이번 질문을 합쳐 1500자(`SLM_PROMPT_CHARS`)를 넘으면 오래된 대화부터 뺍니다. 글자 수는 토큰 수의 어림값이라, 서버가 400(문맥 초과 등)으로 거절하면 대화 기록을 빼고 한 번 더 요청합니다. 그래도 안 되면 그 한 번만 고정 문장으로 답합니다.
 - 대답이 8초(`SLM_TIMEOUT`)를 넘기면 그 한 번은 고정 문장입니다. 이때 Gemma `/health`가 1초 안에 답하면(서버는 살아 있고 바쁨) 다음 대답은 바로 다시 시도하고, `/health`도 답이 없을 때만 30초(`SLM_RETRY_SEC`) 동안 고정 문장으로 답합니다.
-- `start-mobi-ros.sh`는 Orin에 작은 모델(카나나 1.3B, `AI/orin/backup-model.sh`, 포트 18099)도 켜 둡니다. PC와 끊기면 이 모델이 대답하고 Orin의 Whisper가 받아쓰며, PC가 돌아오면 10초 안에 다시 PC를 씁니다. 메모리가 모자라면 켜지 않습니다. `MOBI_BACKUP=0`이면 쓰지 않습니다. 목소리(Typecast)는 인터넷이 끊기면 나오지 않습니다.
+- `start-mobi-ros.sh`는 Orin에 작은 모델(카나나 1.3B, `AI/orin/backup-model.sh`, 포트 18099)도 켜 둡니다. PC와 끊기면 이 모델이 대답하고 Orin의 Whisper가 받아쓰며, PC가 돌아오면 10초 안에 다시 PC를 씁니다. 메모리가 모자라면 켜지 않습니다. `MOBI_BACKUP=0`이면 쓰지 않습니다. 인터넷이 끊겨 Typecast를 못 쓰면 Orin의 Supertonic 3(Sarah)로 말합니다. `bash AI/orin/setup-backup-voice.sh`로 한 번 설치해야 합니다.
 - 대화 모델 주소는 `robot_runtime.py`의 `SLM_URL`(기본 Gemma 18081)이며 Orin에서 `MOBI_SLM_URL` 환경 변수로 바꿀 수 있습니다.
 - 기존 대화 앱(`AI/orin/robot-start.sh`)과 동시에 켜지 않습니다. 마이크와 스피커를 같이 쓰기 때문입니다.
 - `memory.db`, `chat_log.csv`는 `talk_runtime_dir`(`run-real.sh`에서 기본 `AI/orin`)에 그대로 씁니다.

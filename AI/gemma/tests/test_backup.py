@@ -1,16 +1,20 @@
 """PC와 끊기면 Orin이 대신 듣고 대답하고, 다시 붙으면 PC로 돌아가는지 확인한다. 서버와 모델은 가짜다."""
 
 from http.server import BaseHTTPRequestHandler, HTTPServer
+import io
 import json
 from pathlib import Path
 import sys
+import tempfile
 import threading
+import time
 import unittest
 from unittest.mock import patch
 
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "orin"))
+import backup_voice  # noqa: E402
 import robot_runtime as rr  # noqa: E402
 import voice_vision_chat_whisper as whisper  # noqa: E402
 
@@ -123,6 +127,69 @@ class Backup(unittest.TestCase):
         with patch.object(engine, "load", side_effect=SystemExit("faster-whisper 없음")):
             engine.load_backup("small")
         self.assertEqual(engine.transcribe(np.zeros(1600, "f4")), "PC가 들음")
+
+    def speaker(self, worker):
+        """가짜 예비 목소리로 말하는 스피커. 재생한 파일 이름을 self.played에 모은다"""
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        python = Path(folder.name, "python")
+        python.write_text(f"#!{sys.executable}\n{worker}")
+        python.chmod(0o755)
+        self.played = []
+        for change in (patch.object(rr, "VOICE_PYTHON", python), patch.object(rr.subprocess, "run", lambda cmd, **k: self.played.append(Path(cmd[-1]).name)),
+                       patch.dict(rr.os.environ, {"TYPECAST_API_KEY": "x"})):
+            change.start()
+            self.addCleanup(change.stop)
+        speaker = rr.Speaker("typecast")
+        for _ in range(100):
+            if speaker.backup.ready:
+                break
+            time.sleep(0.05)
+        if speaker.backup.process:
+            process = speaker.backup.process
+            self.addCleanup(lambda: (process.stdin.close(), process.stdout.close(), process.wait(5)))
+        return speaker
+
+    WORKER = """import json, sys
+print(json.dumps({"ready": True}), flush=True)
+for line in sys.stdin:
+    if "멈춤" in json.loads(line)["text"]:
+        import time; time.sleep(30)
+    print(json.dumps({"ok": True}), flush=True)
+"""
+
+    def test_voice_moves_to_orin_and_back(self):
+        speaker, calls = self.speaker(self.WORKER), []
+
+        def urlopen(request, timeout):
+            calls.append(1)
+            if self.cut:
+                raise OSError("인터넷 끊김")
+            return io.BytesIO(b"RIFF")
+
+        with patch.object(rr.urllib.request, "urlopen", urlopen):
+            self.cut = False
+            speaker.say("안녕하세요.")
+            self.cut = True
+            speaker.say("괜찮으세요?")
+            speaker.say("듣고 있어요.")               # 30초 동안은 Typecast를 기다리지 않음
+            self.assertEqual(len(calls), 2)
+            self.cut, speaker.down_until = False, 0.0
+            speaker.say("다시 왔어요.")
+        self.assertEqual(self.played, ["voice_chat_out.wav", "voice_chat_backup.wav", "voice_chat_backup.wav", "voice_chat_out.wav"])
+
+    def test_stuck_or_missing_voice_does_not_stop_the_talk(self):
+        speaker = self.speaker(self.WORKER)
+        self.assertIsNone(speaker.backup.make("멈춤", timeout=0.3))
+        self.assertFalse(speaker.backup.ready)
+        with patch.object(rr.urllib.request, "urlopen", side_effect=OSError("끊김")):
+            speaker.say("괜찮으세요?")
+        self.assertEqual(self.played, [])
+
+    def test_text_is_read_naturally(self):
+        self.assertEqual(backup_voice.spoken("지금 바로 119에 전화해 주세요!"), "지금 바로 일일구에 전화해 주세요.")
+        self.assertEqual(backup_voice.spoken("체감 -5도에 습도 87%라"), "체감 영하 5도에 습도 87 퍼센트라")
+        self.assertEqual(backup_voice.spoken("2119번"), "2119번")
 
 
 if __name__ == "__main__":

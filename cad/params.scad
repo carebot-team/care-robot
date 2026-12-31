@@ -181,7 +181,7 @@ xvf_size    = [xvf_case_d, xvf_case_d, xvf_case_h];   // 조립 상자
 xvf_jst     = [-43.65, 13.7];  // 스피커 JST(PH 2핀, 보드 아랫면에 세움) 위치 [STEP x, z] (케이스 가운데 기준) [Seeed 보드 STEP]
 xvf_mount_h = 5.8;     // 산 케이스 바닥 → 4층 윗면: M3 너트 2(4.8) + 와셔 2(1.0) (JST 선이 바닥 구멍에서 옆으로 꺾여 나감)
 // 보드 구멍 4개 66 x 66 정사각, USB-C·3.5mm 잭은 가장자리 한 곳에 모여 있음 [도면]. 마이크 구멍은 로고가 있는 면 [위키]
-screen_size = [106.1, 67.9, 12.5]; // ESP32-S3-Touch-LCD-4.3 유리 외곽 x 높이 x 유리 앞면에서 뒷면 고정 기둥 끝까지 [공식 STEP] (왼쪽 끝 세로 커넥터만 16.9까지 나옴)
+screen_size = [106.1, 67.9, 12.5]; // ESP32-S3-Touch-LCD-4.3 유리 외곽 x 높이 x 유리 앞면에서 뒷면 고정 기둥 끝까지 [공식 STEP, 실측 12/31] (왼쪽 끝 세로 커넥터만 16.9까지 나옴)
 screen_pcb_back = 8.5;            // 유리 앞면에서 PCB 뒷면까지 [공식 STEP]
 // 화면 보드 상세: Waveshare 문서 docs.waveshare.com/ESP32-S3-Touch-LCD-4.3 치수도 (터치판). [도면] = 이 그림
 screen_active   = [95.54, 54.36]; // 표시 영역 [도면]
@@ -189,7 +189,7 @@ screen_act_off  = [5.33, 9.09];   // 표시 영역 ↔ 유리 끝: 앞에서 봐
 screen_glass_t  = 4.0;            // 유리 + LCD 두께 [도면]
 screen_pcb      = [106, 68];      // 뒤 PCB 외곽 [도면]
 screen_pcb_t    = 1.6;            // PCB 두께 [공식 STEP]
-screen_holes    = [98, 60];       // 뒷면 고정 기둥(M2.5 암나사, 바깥 Ø5.5, 높이 4.0) 4개 간격 [공식 STEP]
+screen_holes    = [98, 60];       // 뒷면 고정 기둥(M2.5 암나사: STEP 부품 이름 SMTSO-M2_5-4ET, 바깥 Ø5.5, 높이 4.0) 4개 간격 [공식 STEP]
 // 커넥터: 앞에서 봐서 오른쪽 끝 USB-C 2개(위에서 12.93, 32.90), 왼쪽 끝 HY2.0 단자들, 위쪽 끝 TF 카드, 아래쪽 노란 단자 [도면]
 // 머리 크기는 parts/06_head_frame.scad에서 계산 (head_x_front 등)
 arm_len     = 110;    // 어깨 2축에서 팔 끝까지 [가정] 팀 결정 전

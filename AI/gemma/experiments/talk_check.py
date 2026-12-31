@@ -9,6 +9,7 @@ import argparse
 from difflib import SequenceMatcher
 from pathlib import Path
 import re
+import subprocess
 import sys
 import time
 
@@ -76,7 +77,8 @@ def main():
         rows.append(text)
         print(text, flush=True)
 
-    show(f"모비 대화 점검 · {time.strftime('%Y-%m-%d %H:%M')}")
+    version = subprocess.run(["git", "-C", str(Path(__file__).parent), "log", "-1", "--format=%h"], capture_output=True, text=True).stdout.strip()
+    show(f"모비 대화 점검 · {time.strftime('%Y-%m-%d %H:%M')} · 코드 {version}")
     for topic, talks in TALKS.items():
         show(f"\n===== {topic} =====")
         for lines in talks:

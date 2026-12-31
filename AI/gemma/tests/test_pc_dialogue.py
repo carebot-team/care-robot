@@ -79,16 +79,9 @@ class PcDialogue(unittest.TestCase):
         self.assertEqual(self.reply("싫어", "그럼 된장찌개에 두부를 넣어 보세요.", "그럼 비빔밥 어떠세요?"), "그럼 비빔밥 어떠세요?")
         self.assertIn("이미 권한 것: 된장찌개", self.asked[0][-1]["content"])
 
-    def test_guide_starts_the_talk_and_introduces_what_it_can_do(self):
+    def test_guide_starts_the_talk(self):
         line = self.reply("뭘 물어봐야 하지?", "어릴 때 살던 동네는 어떤 곳이었어요?")
         self.assertTrue(line.endswith("어릴 때 살던 동네는 어떤 곳이었어요?"), line)
-        told = set()
-        for _ in range(30):                                    # 소개를 다 해도 멈추지 않고, 동화는 권하지 않음
-            line = self.reply("너는 뭘 할 수 있어?", *['남은 재료로 요리법을 알려 드려요. "냉장고에 두부가 있는데 뭘 만들까?"라고 물어보세요.'] * 3)
-            self.assertTrue(line)
-            told.update(m[-1]["content"].split("소개할 기능은 ")[1].split("입니다")[0] for m in self.asked if "소개할 기능은" in m[-1]["content"])
-        self.assertGreater(len(told), 5)
-        self.assertFalse(any("동화" in topic for topic in told))
 
     def test_insult_and_apology_are_answered_differently(self):
         rr._felt.clear()
@@ -146,9 +139,11 @@ class PcDialogue(unittest.TestCase):
         self.assertIn(rr.ATE, self.asked[0][-1]["content"])
 
     def test_ability_come_here_and_nothing_to_say(self):
-        made = '남은 재료로 만들 요리법을 제안해 드려요. "두부랑 양파로 뭘 만들까?"'
-        self.assertEqual(self.reply("너는 뭘 할 수 있어?", made), rr.CAN_DO + ' "두부랑 양파로 뭘 만들까?"처럼 물어보셔도 좋아요.')
-        self.assertFalse(self.reply("또 뭐 있어?", '쉬운 동물 퀴즈를 내 드려요. "동물 퀴즈 하나 내 볼래?"').startswith(rr.CAN_DO))
+        self.assertEqual(self.reply("너는 뭘 할 수 있어?"), rr.CAN_DO)
+        self.assertEqual([self.reply("또 뭐 있어?") for _ in rr.MORE_CAN_DO], rr.MORE_CAN_DO)
+        self.assertEqual(self.reply("너는 뭘 할 수 있어?"), rr.CAN_DO)
+        self.assertEqual(self.reply("입맛이 없어", "맑은 소고기국 어떠세요? 속이 편안해요."), "맑은 소고기국 어떠세요? 속이 편안해요.")
+        self.assertEqual(self.reply("입맛이 없어", *["속이 편안하고 부담이 적어요."] * 3).split()[-1], "어떠세요?")
         for said in ("이리 와 봐", "모비야 이리 와", "내 옆에 와줘"):
             self.assertEqual(self.reply(said), rr.COME_REPLY)
         self.assertNotEqual(self.reply("아들이 이리 와서 좋았어", "반가우셨겠어요."), rr.COME_REPLY)
@@ -210,6 +205,9 @@ class PcDialogue(unittest.TestCase):
         history = [{"role": "user", "content": "나랑 놀아줘"}, {"role": "assistant", "content": line}]
         self.assertEqual(self.reply("좋아 하자", "좋아요! 제가 먼저 할게요. 사과!", history=history), "좋아요! 제가 먼저 할게요. 사과!")
         self.assertIn("첫 낱말이나 첫 문제", self.asked[0][-1]["content"])
+        rr._suggested.clear()
+        rr._suggested.append(line)
+        self.assertRegex(self.reply("좋아 하자", *["좋아요! 제가 먼저 시작할게요."] * 3, history=history[:2]), "사과|동물|가는 말")
         history += [{"role": "user", "content": "좋아 하자"}, {"role": "assistant", "content": "좋아요! 제가 먼저 할게요. 사과!"}]
         self.reply("과일", "일기!", history=history)
         self.assertIn("규칙에 맞게", self.asked[0][-1]["content"])

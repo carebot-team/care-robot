@@ -210,7 +210,16 @@ for line in sys.stdin:
             self.assertEqual(len(calls), 2)
             self.cut, speaker.down_until = False, 0.0
             speaker.say("다시 왔어요.")
-        self.assertEqual(self.played, ["voice_chat_out.wav", "voice_chat_backup.wav", "voice_chat_backup.wav", "voice_chat_out.wav"])
+        self.assertEqual(self.played, ["voice_chat_out.wav", "voice_chat_backup0.wav", "voice_chat_backup0.wav", "voice_chat_out.wav"])
+
+    def test_long_talk_starts_with_the_first_sentence(self):
+        speaker, asked = self.speaker(self.WORKER), []
+        make = speaker.backup.make
+        speaker.backup.make = lambda text, slot=0: asked.append(text) or make(text, slot=slot)
+        self.assertTrue(speaker.say_backup("네. 시장 다녀오셨군요! 뭐 사 오셨어요? 궁금해요."))
+        self.assertEqual(asked, ["네. 시장 다녀오셨군요!", "뭐 사 오셨어요?", "궁금해요."])
+        self.assertEqual(self.played, ["voice_chat_backup0.wav", "voice_chat_backup1.wav", "voice_chat_backup0.wav"])
+        self.assertFalse(speaker.say_backup("..."))
 
     def test_stuck_or_missing_voice_does_not_stop_the_talk(self):
         speaker = self.speaker(self.WORKER)

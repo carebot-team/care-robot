@@ -507,12 +507,12 @@ class BackupVoice:
             return
         print("[예비 목소리] 준비됨 · 인터넷이 끊기면 씀" if self.ready else "[예비 목소리] 켜지 못함 · bash AI/orin/setup-backup-voice.sh로 확인하세요")
 
-    def make(self, text, timeout=12):
+    def make(self, text, timeout=12, slot=0):
         """소리 파일. 만들지 못하면 None"""
         with self.lock:
             if not self.ready:
                 return None
-            wav = Path(tempfile.gettempdir()) / "voice_chat_backup.wav"
+            wav = Path(tempfile.gettempdir()) / f"voice_chat_backup{slot}.wav"
             stuck = threading.Timer(timeout, self.process.kill)      # 멈추면 끄고 다시는 기다리지 않는다
             stuck.start()
             try:
@@ -576,13 +576,9 @@ class Speaker:
             except Exception as e:            # 소리가 안 나도 대화는 계속 (글자는 이미 출력됨)
                 print(f"  [TTS 오류] {type(e).__name__}: {e}")
         elif self.mode == "typecast":
-            wav = None
-            if self.backup.ready and time.monotonic() < self.down_until:
-                wav = self.backup.make(text)
+            if self.backup.ready and time.monotonic() < self.down_until and self.say_backup(text):
+                return
             try:
-                if wav:
-                    subprocess.run(PLAY_CMD + [str(wav)], check=True)
-                    return
                 body = {"voice_id": TYPECAST_VOICE, "text": text, "model": TYPECAST_MODEL, "language": "kor",
                         "prompt": {"emotion_type": "preset", "emotion_preset": "normal", "emotion_intensity": 1},
                         "output": {"audio_tempo": self.tempo, "audio_format": "wav"}}
@@ -599,10 +595,34 @@ class Speaker:
             except Exception as e:            # 인터넷 끊김·크레딧 부족이어도 대화는 계속 (글자는 이미 출력됨)
                 print(f"  [TTS 오류] {type(e).__name__}: {e}")
                 self.down_until = time.monotonic() + VOICE_RETRY_SEC
-                wav = self.backup.make(text)
-                if wav:
+                if self.backup.ready:
                     print("  [Typecast 안 됨 → Orin 목소리로 말함]")
-                    subprocess.run(PLAY_CMD + [str(wav)], check=False)
+                    self.say_backup(text)
+
+    def say_backup(self, text):
+        """Orin 목소리로 말하기. 첫 문장이 되면 바로 말하고, 말하는 동안 다음 문장을 만든다. 하나도 못 만들면 False"""
+        parts = []
+        for part in re.findall(r"[^.!?]+[.!?]*", text):
+            if parts and len(re.findall(r"[가-힣]", parts[-1])) < 4:       # "네.", "와!"는 다음 문장과 함께
+                parts[-1] += part
+            else:
+                parts.append(part)
+        parts = [part.strip() for part in parts if re.search(r"[가-힣a-zA-Z0-9]", part)]
+        wav = self.backup.make(parts[0]) if parts else None
+        if not wav:
+            return False
+        for number in range(1, len(parts) + 1):
+            made = []
+            maker = threading.Thread(target=lambda: made.append(self.backup.make(parts[number], slot=number % 2))) if number < len(parts) else None
+            if maker:
+                maker.start()
+            subprocess.run(PLAY_CMD + [str(wav)], check=False)
+            if maker:
+                maker.join()
+            wav = made[0] if made else None
+            if not wav:
+                break
+        return True
 
     def set_settings(self, tempo, volume):
         """관리 화면에서 Typecast 속도와 PipeWire 기본 출력 음량을 조절."""
@@ -1588,7 +1608,7 @@ def drop_wrong_time(line, user_text):
 
 # "머리도 맑아져요", "마음이 따뜻해져요", "시원하게 웃으세요"는 날씨 이야기가 아니다
 NOT_WEATHER = re.compile(r"(?:머리|정신|마음|기분|눈|목소리|표정|속|몸|손|배|어깨|가슴)(?:이|가|도|은|는|을|를)? ?(?:더|한결|훨씬|조금|참|아주)? ?"
-                         r"(?:맑|따뜻|따듯|시원|포근|흐려|흐릿|개운|차가|더워|추워)[가-힣]*")
+                         r"(?:맑|따뜻|따듯|시원|포근|흐려|흐릿|개운|차가|더워|추워)[가-힣]*|맑은 ?(?:[가-힣]{0,3}(?:국|탕|국물))")
 
 
 def drop_weather_talk(line):
@@ -1656,7 +1676,10 @@ _cannot_count = Counter()
 # "너는 뭘 할 수 있어?"에 학습 전후 모델 모두 "노래를 틀어 드린다"고 지어내서(12/30) 실제로 되는 것만 코드가 말한다. 기능이 바뀌면 고친다
 ASK_ABILITY = re.compile(r"(?:너|넌|네가|니가|모비)[^.?!]{0,6}(?:뭘|뭐|무엇을|무얼|어떤 ?(?:걸|거|것을?|일을?))[^.?!]{0,4}할 ?(?:수 ?있|줄 ?알)|"
                          r"^\W*(?:뭘|뭐|무엇을|무얼) ?할 ?(?:수 ?있|줄 ?알)")
-CAN_DO = "저는 말동무를 해 드리고, 날씨와 시간도 알려 드려요."
+# Gemma가 만든 질문 예시는 "냉장고에 남은 양파와 당근으로…"처럼 말로 들으면 어색해서 쓰지 않는다 (12/31). 실제로 되는 것만 적는다
+CAN_DO = "저는 말동무예요. 날씨나 시간도 알려 드리고, 심심하실 때 할 만한 것도 같이 찾아봐요."
+MORE_CAN_DO = ["뭐 드실지 고민되실 때 저한테 물어보세요. 메뉴를 골라 드릴게요.", "끝말잇기나 스무고개도 같이 할 수 있어요.",
+               "모르는 말이 있으면 쉽게 풀어서 알려 드려요.", "넘어지시면 괜찮으신지 여쭤보고 살펴봐요.", "하신 이야기를 기억했다가 다시 물으시면 알려 드려요."]
 ABILITY_REPLY = "저는 말동무를 해 드리고, 날씨와 시간도 알려 드려요. 넘어지시면 괜찮으신지 여쭤보기도 해요."
 
 
@@ -2018,7 +2041,7 @@ def starter_answer(user_text):
         made = slm_chat_fit([{"role": "user", "content": (
             f"대화 상대가 무슨 말을 할지 고민하고 있어요. 상대에게 {theme}에 관해 직접 건넬 부담 없는 질문 하나만 짧은 존댓말로 쓰세요. "
             "따옴표, 설명, 인사 없이 물음표로 끝내세요.")}], 0.5).strip(" \n“”\"")
-        if re.fullmatch(r"[^.!?“”\"\n]{6,60}(?:요|까요)\?", made) and not cannot_do(made) and not HANJA.search(made) and not re.search(r"만한 거|(?:게|것이|거) 있을까요", made):
+        if re.fullmatch(r"[^.!?“”\"\n]{6,60}(?:요|까요)\?", made) and not cannot_do(made) and not HANJA.search(made) and not re.search(r"만한 거|(?:게|것이|거) 있을까요|(?:으|우|이|하)셨나요", made):
             question = made
     except Exception as error:                # 서버 오류면 준비한 질문
         print(f"  [sLM 오류] {error}")
@@ -2309,6 +2332,8 @@ CHOOSE = ("친근한 한국어 존댓말로 대화하세요. 상대는 집에 �
 PLAY = re.compile(r"놀아|놀자|놀래|같이 ?(?:하자|놀)|게임|놀이")
 PLAY_HOW = " 도구 없이 모비와 말로만 주고받을 수 있는 놀이여야 합니다. 모비는 옛날이야기를 들려주거나 노래를 부르지 못합니다."
 PLAYS = ["끝말잇기", "스무고개", "속담 이어 말하기"]       # Gemma의 대답이 다 걸러졌을 때만
+PLAY_START = {"끝말잇기": "좋아요! 제가 먼저 할게요, 사과!", "스무고개": "좋아요! 제가 동물을 하나 떠올렸어요. 뭐든 물어보세요!",
+              "속담": "좋아요! '가는 말이 고와야', 그다음은 뭘까요?"}
 OFFER = re.compile(r"어떠|어때|보실|하실|볼까|할까|드실|드셔|보세요|하세요|해요")
 RESUGGEST = re.compile(r"어떠세요|어떨까요|어떠신가요|보실래요|하실래요|해 ?보시겠어요")
 _doing = {"idea": "", "until": 0.0, "play": False}      # 하기로 한 것. "그다음엔?"에 이어 말하려고 잠깐 기억한다
@@ -2383,6 +2408,11 @@ def pc_history(history):
     while pairs and sum(len(q) + len(a) for q, a in pairs) > PC_HISTORY_CHARS:
         pairs.pop(0)
     return [{"role": role, "content": text} for pair in pairs for role, text in zip(("user", "assistant"), pair)]
+
+
+def offers(said):
+    """첫 문장이 무엇을 권하는 말인지. 권하는 문장이 걸러지고 이유만 남으면 아니다"""
+    return bool(OFFER.search(re.split(r"(?<=[?.!])\s", said)[0]))
 
 
 def looking_at(user_text, st):
@@ -2490,27 +2520,10 @@ def pc_line(st, user_text, history, user_id, fallback):
     more = guide.previous
     guide.previous = not prompts.needs_local_evidence(user_text) and guide.eligible(user_text, prompts.request_kind(user_text))
     if guide.previous:
-        def infer(ask, images=(), schema=None, max_tokens=None):
-            text = slm_chat_fit([{"role": "system", "content": system}, {"role": "user", "content": ask}], PC_TEMPERATURE)
-            return {"text": text.strip(), "raw": {"choices": [{"finish_reason": "stop"}]}}
-
-        try:
-            if len(guide.used) >= 12:                          # 소개를 다 했으면 처음부터
-                guide.used = set(sorted(guide.used)[-unused_topics:])
-            made = guide.generate(user_text, infer)["text"]
-            if guide.last_was_opening:
-                line = passed(made)
-            else:                                              # 역할부터 말하고, Gemma가 만든 질문 예시를 하나 붙인다
-                example = re.search(r'["“]([^"”]{4,40})["”]', made)
-                line = "" if more and not ASK_ABILITY.search(user_text) else CAN_DO
-                if example and not cannot_answer(example[1]) and not cannot_do(made):
-                    line = f"{line} \"{example[1].strip()}\"처럼 물어보셔도 좋아요.".strip()
-                line = line or ABILITY_REPLY
-            if line:
-                return line
-        except Exception as error:
-            print(f"  [sLM 오류] {error}")
-            return fallback_for("reply", user_text, fallback)
+        if not more or ASK_ABILITY.search(user_text):
+            _reply_count[MORE_CAN_DO[0]] = 0
+            return CAN_DO
+        return in_turn(MORE_CAN_DO)                             # "또 뭐 있어?"
 
     messages = [{"role": "system", "content": system}, *turns, {"role": "user", "content": prompt}]
     said_lately = [m["content"] for m in history if m["role"] == "assistant"][-2:]
@@ -2519,9 +2532,10 @@ def pc_line(st, user_text, history, user_id, fallback):
     def unfit(said):
         """말은 되지만 지금 하기에는 어긋난 대답인지"""
         if choosing:                       # 권하는 문장이 걸러지고 이유만 남은 것도 버린다 (12/31 "몸을 녹이면서 이야기 나누기 좋아요.")
-            return suggested_before(said) or not OFFER.search(re.split(r"(?<=[?.!])\s", said)[0])
+            return suggested_before(said) or not offers(said)
         if doing:
-            return bool(RESUGGEST.search(said))
+            # "제가 먼저 시작할게요."라고만 하고 시작하지 않는 것도 (12/31)
+            return bool(RESUGGEST.search(said) or accepted and _doing["play"] and re.search(r"(?:시작할게요|할게요|시작해 ?볼까요|해 ?볼까요|해요|좋아요)[.!?~]*$", said))
         return feeling and (_felt.has(said) or not all(POLITE_END.search(s) for s in re.findall(r"[^.!?]+", said) if len(re.findall(r"[가-힣]", s)) > 1))
 
     for temperature in (0.8, 0.9, 0.9) if feeling else (0.8, 0.9, 1.0) if choosing or doing else (PC_TEMPERATURE, 0.7):
@@ -2543,9 +2557,9 @@ def pc_line(st, user_text, history, user_id, fallback):
     if feeling and not line:
         line = offline_answer(user_text) or spare
     if doing and not line:
-        line = ("좋아요! 그럼 제가 먼저 할게요. 첫 낱말은 '사과'예요." if _doing["play"] and "끝말잇기" in _doing["idea"] else "좋아요! 천천히 시작해 보세요.") if accepted \
-            else "서두르지 말고 하고 싶은 만큼만 하세요."
-    line = line or ("" if choosing and unfit(spare) and not suggested_before(spare) else spare)
+        play = next((start for name, start in PLAY_START.items() if name in _doing["idea"]), "좋아요! 그럼 끝말잇기로 해요. 제가 먼저 할게요, 사과!")
+        line = (play if _doing["play"] else "좋아요! 천천히 시작해 보세요.") if accepted else "서두르지 말고 하고 싶은 만큼만 하세요."
+    line = line or ("" if choosing and not offers(spare) else spare)
     if choosing:
         line = line or f"{'에이, 그럼 ' if refusing else ''}{next_food() if food else random.choice(PLAYS) if PLAY.search(user_text) else next_idea()} 어떠세요?"
         _suggested.remember(line)

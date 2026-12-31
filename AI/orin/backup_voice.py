@@ -14,7 +14,7 @@ import wave
 
 MODEL = Path.home() / "models/voice/sherpa-onnx-supertonic-3-tts-int8-2026-05-11"
 SARAH = 0            # voice.bin의 순서 (F1)
-SPEED, STEPS = 0.92, 8
+SPEED, STEPS = 0.92, 5        # 8단계는 Orin에서 말 길이만큼 걸린다 (12/31 실측 3.8초짜리에 3.7초). 5단계도 받아쓴 정확도는 거의 같다
 SAY = (("119", "일일구"), ("112", "일일이"), ("109", "일공구"))
 
 

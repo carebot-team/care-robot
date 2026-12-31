@@ -31,7 +31,11 @@ function neck_pan_top() = z_s + sts_t / 2 + sts_horn_z1;   // 혼 윗면 높이 
 function neck_pan_fix() = [for (b = bolts) [-b[1], b[0]]];   // 볼트 [로봇 앞뒤, 좌우] (축 기준)
 function neck_pan_box() = [[plate_x0, -out_w / 2], [plate_x1 - plate_x0, out_w, z_s + lip_h]];
 
-module neck_pan_base() {
+// membrane: 데크 밑면 한 층. 구멍 가장자리가 허공에서 시작하지 않게 막아 두고, 출력한 뒤 칼로 떼어 낸다
+membrane = 0.2;
+
+module neck_pan_base(print = false) {
+    if (print) translate([in_x0 - 0.5, -in_w / 2 - 0.5, z_s - deck_t]) cube([in_x1 - in_x0 + 1, in_w + 1, membrane]);
     difference() {
         union() {
             // 바닥판
@@ -65,6 +69,6 @@ module neck_pan_base() {
 
 assert(bolts[0][0] + m3_head_d / 2 < in_x0 - wall, "03 볼트 머리가 서보 벽에 닿습니다");
 assert(z_s - base_t >= sts_plug_h, "서보 플러그를 꺾을 자리가 모자랍니다");
-neck_pan_base();
+neck_pan_base(print = !show_dummy);
 if (show_dummy) translate([sx, 0, z_s + sts_t / 2]) dummy_sts3215_full(idler = false);
 echo(str("03 목 좌우 받침: 서보 고정 M2 x ", case_screw_len, "mm 4개 (동봉 나사, 실물 길이 확인), 플레이트 고정 M3 x 16mm + 와셔 + 너트 2개"));

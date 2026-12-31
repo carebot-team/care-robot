@@ -35,13 +35,15 @@ z_top = bd_cz + bd[1] / 2 + 1;   // 판 위 끝 (보드 위 끝 + 1)
 
 function adapter_box() = [[x_pcb0 - comp_h, -bd[0] / 2, bd_cz - bd[1] / 2], [comp_h + pcb_t, bd[0], bd[1]]];   // 보드 + 부품
 function adapter_plug_x() = x_pcb0 - plug_h;   // 꺾은 케이블 바깥 x
-function adapter_mount_box() = [[x_p0 - boss_l, -pw, z_bot], [x_p1 - (x_p0 - boss_l), 2 * pw, z_top - z_bot]];
+function adapter_mount_box() = [[x_p0 - boss_l, -fl_y, z_bot], [x_p1 - (x_p0 - boss_l), fl_y + pw, z_top - z_bot]];
 function adapter_flange_box() = [[x_p1, -fl_y, -layer_t - flange_t], [fl_x1 - x_p1, 2 * fl_y, flange_t]];
 
 module adapter_mount() {
     difference() {
         union() {
             translate([x_p0, -pw, z_bot]) cube([plate_t, 2 * pw, z_top - z_bot]);
+            // 출력 때 바닥이 되는 -y 쪽만 날개 끝까지 늘림: 판 모서리가 바닥에서 7 떠서 처지던 것 (12/31)
+            translate([x_p0, -fl_y, z_bot]) cube([plate_t, fl_y, z_top - z_bot]);
             // 날개 (판 아랫면). 위쪽 귀는 아랫면이 4.5 높아서 기둥으로 받친다
             translate([x_p0, -fl_y, -layer_t - flange_t]) cube([fl_x1 - x_p0, 2 * fl_y, flange_t]);
             for (y = plate_tab_ys, s = [-1, 1]) if (tab_up_rear(s * y)) translate([0, s * y, -layer_t - 0.01]) cylinder(d = 8, h = plate_tab_t + 0.01, $fn = 32);
@@ -51,6 +53,9 @@ module adapter_mount() {
             // 보드 기둥 4개 (판 뒷면 → 뒤로)
             for (sy = [-1, 1], sz = [-1, 1]) translate([x_p0 + 0.01, sy * bd_holes[0] / 2, bd_cz + sz * bd_holes[1] / 2])
                 rotate([0, -90, 0]) cylinder(d = boss_d, h = boss_l + 0.01, $fn = 24);
+            // 기둥 아래(-y)를 45도로 받침: 옆으로 떠서 시작하지 않게
+            for (sy = [-1, 1], sz = [-1, 1]) translate([x_p0 + 0.01, sy * bd_holes[0] / 2, bd_cz + sz * bd_holes[1] / 2])
+                hull() { rotate([0, -90, 0]) cylinder(d = 5, h = boss_l, $fn = 24); translate([-0.01, -boss_d / 2 - boss_l + 0.5, -2.5]) cube([0.01, 1, 5]); }
         }
         // 날개 M3 (판 귀 구멍). 출력 때 가로 → 눈물방울
         for (y = plate_tab_ys, s = [-1, 1]) translate([-plate_tab_hole_x, s * y, -layer_t]) hull() for (dx = [-1, 1] * plate_tab_slot / 2) translate([dx, 0, 0]) teardrop_hole(m3_hole, 2 * (flange_t + plate_tab_t) + 1);
@@ -64,7 +69,7 @@ module adapter_mount() {
 
 assert(x_p1 < -plate_tab_out, "16 판이 판 귀에 닿습니다");
 
-module adapter_mount_print() { translate([0, 0, fl_y]) rotate([-90, 0, 0]) adapter_mount(); }   // -y 끝면이 바닥
+module adapter_mount_print() { translate([0, 0, fl_y]) rotate([90, 0, 0]) adapter_mount(); }   // -y 끝면이 바닥
 
 if (part == "print") adapter_mount_print();
 else {

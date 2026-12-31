@@ -243,7 +243,21 @@ class PcDialogue(unittest.TestCase):
                             ("괜찮아 좀 쉬면 돼", "네, 쉬면서 통증이 나아지기를 바랍니다.")):
             self.assertIsNone(rr.STIFF_TALK.search(self.reply(said, stiff, stiff)), said)
 
+    def test_broken_or_clerk_like_lines_are_fixed(self):
+        for odd in ("에이, 그럼 바깥 풍경을 감상해 어떠세요?", "좋아하는 노래 들을 겸 어떠세요?"):
+            self.assertEqual(self.reply("심심해", odd, "책 한 권 읽어 보시는 건 어떠세요?"), "책 한 권 읽어 보시는 건 어떠세요?")
+            rr._suggested.clear()
+        self.assertEqual(rr.offer_only("따뜻한 차 한 잔 어떠세요? 몸을 따뜻하게 데워 드릴게요."), "따뜻한 차 한 잔 어떠세요?")
+        self.assertEqual(rr.offer_only("소고기 무국을 끓여 드릴까요?"), "소고기 무국 어떠세요?")
+        self.assertEqual(self.reply("고마워", "천만에요. 또 궁금한 점 있으신가요?"), "천만에요.")
+        self.assertEqual(self.reply("안녕", "안녕하세요! 무엇을 도와드릴까요?"), "안녕하세요! 오늘은 어떻게 지내셨어요?")
+        rr._felt.clear()
+        self.assertEqual(self.reply("미안해", "고마워요.", "응, 괜찮아."), "괜찮아요.")
+        self.assertIn(self.reply("왜 그럴까?", "제가 알 수 없어요."), rr.WHY)
+        self.assertIn("모비예요", self.reply("이름이 뭐라고?", "x"))
+
     def test_good_answers_are_not_dropped(self):
+        rr._felt.clear()
         rr._suggested.append("사진첩 어떠세요?")
         talk = [{"role": "user", "content": "심심해"}, {"role": "assistant", "content": "사진첩 어떠세요?"}]
         self.assertEqual(self.reply("좋아 그거 하자", "네, 좋아요! 앨범에서 사진부터 한번 꺼내 볼까요?", history=talk), "네, 좋아요! 앨범에서 사진부터 한번 꺼내 보세요.")

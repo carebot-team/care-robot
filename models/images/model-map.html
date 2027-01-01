@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>모비 모델 관계도</title>
+<meta name="claude:search" content="돌봄 로봇 모비가 쓰는 AI 모델의 관계도. 전체 구조 도면과 카메라 모델 도면 두 장이 있다. PC, 인터넷 API, 공유기, 오린이 어떻게 이어지는지와 끊겼을 때 대신하는 모델을 색으로 구분해 보여 준다. 시스템 구성도, 아키텍처 다이어그램.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;700&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#17141f);--ink:light-dark(#1d1830,#f1eefb);--sub:light-dark(#5b5570,#b9b2cf);--panel:light-dark(#f3f0fb,#231e31);--line:light-dark(#cfc7e6,#4a4162);--use:light-dark(#5b3fc4,#b9a6ff);--useink:light-dark(#fff,#1d1830);--alt:light-dark(#ffb547,#ffb547);--altink:#2a1a00;--etc:light-dark(#fff,#322b45)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "IBM Plex Sans KR","Apple SD Gothic Neo","Malgun Gothic",sans-serif;overflow-x:clip;word-break:keep-all}
+main{max-width:1000px;margin:auto;padding:28px 16px 48px}
+h1{font-size:clamp(30px,6vw,44px);line-height:1.1;margin:0 0 14px}h2{font-size:26px;line-height:1.2;margin:52px 0 6px}
+p{margin:0 0 16px;color:var(--sub);max-width:62ch}
+.key{display:flex;flex-wrap:wrap;gap:8px 18px;margin:0 0 20px;font-size:14px}.key i{display:inline-block;width:14px;height:14px;border-radius:4px;margin-right:6px;vertical-align:-2px;border:1px solid var(--line)}
+.panel{background:var(--panel);border-radius:16px;padding:16px}.panel h3{margin:0 0 12px;font-size:17px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.row{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:12px}
+.b{border-radius:12px;padding:12px 10px;text-align:center;background:var(--etc);border:1px solid var(--line)}
+.b b{display:block;font-size:17px;line-height:1.3}.b span{display:block;font-size:14px;line-height:1.4}
+.u{background:var(--use);color:var(--useink);border-color:var(--use)}.a{background:var(--alt);color:var(--altink);border-color:var(--alt)}
+.link{display:flex;justify-content:space-around;font-size:14px;color:var(--sub);padding:8px 0;text-align:center}
+.hub{max-width:320px;margin:auto;border-width:2px;border-color:var(--ink)}
+.flow{display:flex;align-items:stretch;gap:8px}.flow .b{flex:1;display:flex;flex-direction:column;justify-content:center}.flow em{font-style:normal;font-size:20px;align-self:center;color:var(--sub)}
+.lane{margin-top:12px}.lane h3 small{font-weight:400;color:var(--sub);font-size:14px;margin-left:6px}
+.wide{margin-top:4px;padding:16px}
+.down{text-align:center;font-size:22px;line-height:1;color:var(--sub);padding:10px 0}
+h4{font-size:15px;margin:18px 0 8px;font-weight:500;color:var(--sub)}
+footer{margin-top:36px;font-size:14px;color:var(--sub)}
+@media(max-width:640px){.two{grid-template-columns:1fr}.pc3{grid-auto-flow:row}.flow{flex-direction:column;gap:4px}.flow em{transform:rotate(90deg)}.link.top{display:none}}
+</style></head><body><main>
+<h1>모비 모델 관계도</h1>
+<div class="key"><span><i style="background:var(--use)"></i>평소에 쓰는 모델</span><span><i style="background:var(--alt)"></i>끊기면 대신하는 모델</span><span><i style="background:var(--etc)"></i>모델이 아닌 것</span></div>
+
+<section id="all">
+<h2 style="margin-top:0">전체 구조</h2>
+<p>PC와 인터넷은 빌려 쓰고, 오린은 끊겨도 혼자 움직인다.</p>
+<div class="two">
+<div class="panel"><h3>센터 PC</h3><div class="row"><div class="b u"><b>Gemma 4 E4B</b><span>VLM</span><span>대화, 화면 보기</span></div><div class="b u"><b>Whisper</b><span>STT</span><span>말 알아듣기</span></div></div></div>
+<div class="panel"><h3>인터넷 (API)</h3><div class="row"><div class="b u"><b>Typecast</b><span>TTS API</span><span>모비 목소리</span></div><div class="b"><b>Open-Meteo</b><span>날씨 API</span><span>날씨 정보</span></div></div></div>
+</div>
+<div class="link top"><span>↕ 랜선</span><span>↕ 인터넷선</span></div><div class="down" style="padding:4px 0" aria-hidden="true"></div>
+<div class="b hub"><b>공유기</b><span>PC, 인터넷, 오린이 만나는 곳</span></div>
+<div class="link"><span>↕ 와이파이</span></div>
+<div class="panel"><h3>오린 (모비 안)</h3>
+<div class="flow"><div class="b u"><b>카메라 모델 4개</b><span>비전 모델</span><span>얼굴, 표정, 낙상</span></div><em>→</em><div class="b u"><b>STORM</b><span>월드모델</span><span>행동 6개 중 고르기</span></div><em>→</em><div class="b"><b>안전 규칙</b><span>코드 (조건문)</span><span>위험하면 바꾸기</span></div><em>→</em><div class="b"><b>모비 반응</b><span>LCD, 서보</span><span>표정, 몸짓</span></div></div>
+<h4>끊기면 대신하는 모델</h4>
+<div class="row pc3"><div class="b a"><b>Kanana 1.3B</b><span>LLM</span><span>Gemma 대신 대화</span></div><div class="b a"><b>SenseVoice</b><span>STT</span><span>Whisper 대신 듣기</span></div><div class="b a"><b>Supertonic 3</b><span>TTS</span><span>Typecast 대신 말하기</span></div></div>
+</div></section>
+
+<section id="camera">
+<h2>카메라 모델</h2>
+<p>카메라 한 대의 영상으로 네 가지를 본다. 얼굴과 낙상은 오린이, 행동과 장면은 PC의 Gemma가, 표정은 둘이 함께 맡는다.</p>
+<div class="b hub"><b>D435 카메라</b><span>색 영상 + 거리(Depth)</span></div>
+<div class="down" aria-hidden="true">↓</div>
+<div class="panel lane"><h3>얼굴<small>오린에서</small></h3><div class="flow"><div class="b u"><b>YuNet</b><span>얼굴 찾기</span></div><em>→</em><div class="b u"><b>SFace</b><span>누구인지 비교</span></div><em>→</em><div class="b"><b>결과</b><span>등록한 사람인지, 모르는 사람인지</span></div></div></div>
+<div class="panel lane"><h3>표정<small>오린과 PC가 함께</small></h3><div class="flow"><div class="b u"><b>Gemma</b><span>표정 5번 보고 다수결</span></div><em>→</em><div class="b u"><b>HSEmotion</b><span>평소 표정과 비교해 확인</span></div><em>→</em><div class="b"><b>결과</b><span>슬픔과 화남은 둘이 맞아야 인정</span></div></div></div>
+<div class="panel lane"><h3>낙상<small>오린에서</small></h3><div class="flow"><div class="b u"><b>YOLO11n-pose</b><span>관절 17개 찾기</span></div><em>→</em><div class="b"><b>낙상 규칙</b><span>코드: 기울기, 속도, 거리</span></div><em>→</em><div class="b"><b>결과</b><span>낙상 의심, 낙상 확정</span></div></div></div>
+<div class="panel lane"><h3>행동과 장면<small>PC에서</small></h3><div class="flow"><div class="b u"><b>Gemma</b><span>사진 보고 답하기</span></div><em>→</em><div class="b"><b>결과</b><span>아래 60칸 중 16칸을 채운다</span></div></div></div>
+<div class="down" aria-hidden="true">↓</div>
+<style>.sum{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:baseline;font-size:22px;font-weight:700;margin:0 0 14px}.sum span{font-size:16px;font-weight:400}.cr{padding:10px 0;border-top:1px solid var(--line)}.cr b{font-size:16px;margin-right:8px}.cr span{font-size:14px;color:var(--sub)}.cells{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}.cells i{width:22px;height:22px;border-radius:5px;background:var(--orin)}.cells.g i{background:var(--use)}:root{--orin:light-dark(#0f8f86,#4fd1c5)}</style>
+<div class="panel" id="cells60"><h3>월드모델이 받는 60칸</h3>
+<div class="sum">16 <span>Gemma가 채움</span> + 44 <span>오린이 채움</span> = 60</div>
+<div class="two"><div><h3>Gemma가 채우는 16칸</h3>
+<div class="cr"><div><b>행동 9칸</b><span>웃기, 손 흔들기, 졸기 등</span></div><div class="cells g" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div>
+<div class="cr"><div><b>사람 4칸</b><span>사람들 사이, 진짜 낙상인지, 모비에게 관심, 옷차림</span></div><div class="cells g" aria-hidden="true"><i></i><i></i><i></i><i></i></div></div>
+<div class="cr"><div><b>주변 3칸</b><span>분위기, 바닥 위험, 방 종류</span></div><div class="cells g" aria-hidden="true"><i></i><i></i><i></i></div></div>
+</div><div><h3>오린이 채우는 44칸</h3>
+<div class="cr"><div><b>사람과 표정 10칸</b><span>있는지, 거리, 방향, 누구인지, 표정</span></div><div class="cells o" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div>
+<div class="cr"><div><b>낙상 4칸</b><span>의심, 확정, 기울기, 시간</span></div><div class="cells o" aria-hidden="true"><i></i><i></i><i></i><i></i></div></div>
+<div class="cr"><div><b>움직임과 장애물 9칸</b><span>바퀴, 목, 라이다 거리</span></div><div class="cells o" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div>
+<div class="cr"><div><b>터치 4칸</b><span>머리, 몸, 쓰다듬기, 두드리기</span></div><div class="cells o" aria-hidden="true"><i></i><i></i><i></i><i></i></div></div>
+<div class="cr"><div><b>대화와 소리 8칸</b><span>말하는 중, 좋은 말, 큰 소리</span></div><div class="cells o" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div>
+<div class="cr"><div><b>모비 마음 8칸</b><span>기쁨, 걱정, 친밀도, 경계심</span></div><div class="cells o" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div>
+<div class="cr"><div><b>Gemma 답이 새것인지 1칸</b><span>답을 받은 뒤 지난 시간</span></div><div class="cells o" aria-hidden="true"><i></i></div></div>
+</div></div></div>
+<div class="down" aria-hidden="true">↓</div>
+<div class="b u wide"><b>STORM (월드모델)</b><span>60칸을 한꺼번에 보고 행동 6개 중 하나를 고른다</span></div>
+<h4>PC와 끊기면</h4>
+<div class="two"><div class="panel"><h3>그대로 된다</h3>누구인지 알아보기, 낙상 감지</div><div class="panel"><h3>안 된다</h3>행동과 장면 보기. 표정은 Gemma가 확인하지 못해 "모름"이 된다</div></div>
+</section>
+<footer>2026년 12월 31일, AI 브랜치 dac57c5 코드 기준</footer>
+</main></body></html>

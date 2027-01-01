@@ -10,6 +10,7 @@ __pycache__/
 # AI 모델 (받는 방법은 models/README.md)
 models/*
 !models/README.md
+!models/images/
 
 # 데이터셋, rosbag
 *.bag

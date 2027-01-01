@@ -1,0 +1,15 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>care_servo</name>
+  <version>0.1.0</version>
+  <description>Mobi neck and arm STS3215 servo node and test tool (C++)</description>
+  <maintainer email="239015533+pjoong4@users.noreply.github.com">pjoong4</maintainer>
+  <license>MIT</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <depend>care_interfaces</depend>
+  <depend>rclcpp</depend>
+  <depend>sensor_msgs</depend>
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

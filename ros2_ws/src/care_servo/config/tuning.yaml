@@ -1,0 +1,49 @@
+# 로봇을 만들면서 바꾸는 숫자. 저장하고 servo_node나 emotion_test를 다시 켜면 적용된다. 다시 빌드하지 않는다.
+
+joints:
+  # speed: 최고 속도 (도/초, 120까지). 어떤 동작도 이보다 빠르게 하지 않는다
+  # torque: 사람을 쳐다보거나 제자리로 돌아올 때의 토크 제한 (%, 80까지). 동작 중에는 motions.yaml의 torque를 쓴다
+  left_arm_pitch:  {speed: 120, torque: 60}     # 어깨 앞뒤
+  left_arm_roll:   {speed: 105, torque: 60}     # 어깨 옆으로 벌림
+  right_arm_pitch: {speed: 120, torque: 60}
+  right_arm_roll:  {speed: 105, torque: 60}
+  neck_pan:        {speed: 70, torque: 45}      # 도리도리
+  neck_tilt:       {speed: 60, torque: 45}      # 끄덕끄덕
+
+# 멈춰 있는 관절의 토크 제한 (%). 1~10. 처지거나 밀리면 15%로 올려 버틴다
+hold_limit: 5
+
+# 한 줄에 달린 서보의 토크 제한 합 (%, 100까지). 넘으면 움직이는 관절끼리 나눠 쓰고, 모자라는 구간은 천천히 한다.
+# 그 줄이 막혔을 때 전류 [계산값, 미실측] = 2.7A x 합 x 1.15:  60%면 1.9A, 75%면 2.3A, 100%면 3.1A
+# 26AWG 기준 2A를 지키려면 60 이하로 둔다.
+# 서보 4대가 달린 줄은 쉬는 3대가 15%를 쓰므로 75면 한 관절이 60%까지, 60이면 45%까지 쓴다
+line_limit: 60
+# 모든 줄의 합 (%, 160까지). 150%면 같은 식으로 4.7A (어댑터 5A)
+total_limit: 150
+
+# 토크 제한 1%로 낼 수 있는 속도 (도/초). 서보 1대를 부하 없이 재니 12%에서 32도/초였고, 거기서 10% 낮게 잡았다
+speed_per_percent: 2.4
+
+# 감정(/robot/expression의 face)마다 할 동작. 동작의 각도, 횟수, 빠르기, 토크는 motions.yaml에 있다.
+# instead_of: 그 감정과 함께 온 gesture가 이것이면 motion으로 바꿔 한다 (여러 개는 빈칸으로 구분). 다른 gesture면 온 그대로 한다.
+#   예: happy와 flap이 오면 happy 동작, happy와 nod가 오면 nod
+# gesture가 비어 있으면 언제나 motion을 한다. none은 instead_of에 적은 감정만 움직인다.
+# happy, worried는 손을 대고 있거나 쓰러짐 대응 중에 none으로 오므로 none을 넣지 않았다
+emotions:
+  neutral:      {motion: none, instead_of: none}
+  happy:        {motion: happy, instead_of: flap}
+  excited:      {motion: excited, instead_of: flap}
+  love:         {motion: love, instead_of: flap}
+  surprised:    {motion: surprised, instead_of: flap}
+  sad:          {motion: sad, instead_of: droop}
+  cry:          {motion: cry, instead_of: droop}
+  worried:      {motion: worried, instead_of: droop}
+  wink:         {motion: wink, instead_of: wave}
+  playful:      {motion: playful, instead_of: wave}
+  confused:     {motion: confused, instead_of: nod}
+  sleepy:       {motion: sleepy, instead_of: none}
+  working_hard: {motion: working_hard, instead_of: none}
+  angry:        {motion: angry, instead_of: none}
+  silly:        {motion: silly, instead_of: none}
+  smirk:        {motion: smirk, instead_of: none}
+  cool:         {motion: cool, instead_of: none}

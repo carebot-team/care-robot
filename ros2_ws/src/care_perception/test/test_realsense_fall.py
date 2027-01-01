@@ -11,6 +11,7 @@ from std_msgs.msg import Header  # noqa: E402
 
 from care_interfaces.msg import FallEvent, RobotAction  # noqa: E402
 from care_perception import realsense_fall  # noqa: E402
+from care_perception.fall_watch import UNMEASURED_CONFIDENCE  # noqa: E402
 
 ORIN = Path(__file__).resolve().parents[4] / "AI/orin"
 STAND = dict(center_y=0.45, box_ratio=0.4, torso_angle=5.0, fall_like=False, depth_y_m=0.0)
@@ -31,9 +32,8 @@ def watch(monkeypatch):
     now, events = [100.0], []
     monkeypatch.setattr(realsense_fall, "time", SimpleNamespace(monotonic=lambda: now[0]))
     node = realsense_fall.RealSenseFall.__new__(realsense_fall.RealSenseFall)
-    node.processor = SimpleNamespace(tracker=tracker, dismiss_fall_alert=tracker.dismiss_fall_alert)
-    node.last_fall_evidence = node.last_depth_evidence = float("-inf")
-    node.last_level = node.down_since = None
+    node.processor = SimpleNamespace(tracker=tracker, dismiss_fall_alert=lambda key=None: tracker.dismiss_fall_alert())
+    node.watches = {}
     node.get_logger = lambda: SimpleNamespace(info=lambda text: None)
     sure = []
 
@@ -41,27 +41,27 @@ def watch(monkeypatch):
         events.append(level)
         if level == FallEvent.CONFIRMED:
             sure.append(confidence)
-        node.last_level = level
 
     node.publish_event = publish
 
-    def see(posture, seconds):
+    def see(posture, seconds, crowded=False):
         """그 자세로 seconds초 동안 10fps로 보인다."""
         for _ in range(round(seconds * 10)):
             now[0] += 0.1
             metrics = FallMetrics(wide=False, tilted=False, low=False, depth_x_m=0.0, depth_m=2.0, **posture)
             state, _, motion = tracker.update(metrics, now[0])
-            node.handle_status(Header(), dict(motion, state=state, people=1, depth_x_m=0.0,
-                                              fall_like=posture["fall_like"],
-                                              depth_y_m=posture["depth_y_m"], depth_m=2.0))
+            node.handle_persons(Header(), {"persons": [dict(
+                motion, key=1, visible=True, crowded=crowded, state=state, depth_x_m=0.0,
+                fall_like=posture["fall_like"], depth_y_m=posture["depth_y_m"], depth_m=2.0)]})
 
     def gone(seconds):
         """화면에 사람이 안 보인다."""
         for _ in range(round(seconds * 10)):
             now[0] += 0.1
             state, _, motion = tracker.update(None, now[0])
-            node.handle_status(Header(), dict(motion, state=state, people=0, fall_like=False, depth_x_m=None,
-                                              depth_y_m=None, depth_m=None))
+            node.handle_persons(Header(), {"persons": [dict(
+                motion, key=1, visible=False, crowded=False, state=state, fall_like=False, depth_x_m=None,
+                depth_y_m=None, depth_m=None)]})
 
     see(STAND, 3)
     return SimpleNamespace(gone=gone, node=node, see=see, sure=sure, falls=lambda: events.count(FallEvent.CONFIRMED))
@@ -82,7 +82,7 @@ def test_fall_without_distance_only_asks(watch):
     watch.see(dict(LIE, depth_y_m=None), 4)
     assert watch.sure == []
     watch.see(dict(LIE, depth_y_m=None), 3)
-    assert watch.sure == [realsense_fall.UNMEASURED_CONFIDENCE]
+    assert watch.sure == [UNMEASURED_CONFIDENCE]
 
 
 def test_bending_down_is_not_a_fall(watch):
@@ -102,7 +102,13 @@ def test_falling_out_of_view_is_still_asked(watch):
     watch.see(dict(STAND, depth_y_m=None), 3)
     watch.see(dict(LIE, depth_y_m=None), 2)
     watch.gone(4)
-    assert watch.sure == [realsense_fall.UNMEASURED_CONFIDENCE]
+    assert watch.sure == [UNMEASURED_CONFIDENCE]
+
+
+def test_fall_while_overlapping_someone_only_asks(watch):
+    """두 사람이 겹쳐 보이면 관절과 거리가 섞일 수 있어 가족에게 바로 알리지 않고 묻기만 한다."""
+    watch.see(LIE, 7, crowded=True)
+    assert watch.sure == [UNMEASURED_CONFIDENCE]
 
 
 def test_measured_fall_alerts(watch):

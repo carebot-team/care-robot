@@ -42,6 +42,7 @@ def generate_launch_description():
         for key in ("runtime_dir", "python_site_packages", "color_topic", "depth_topic", "info_topic", "vlm_url")
     }
     people["use_vlm"] = ParameterValue(LaunchConfiguration("use_vlm"), value_type=bool)
+    people["multi_person"] = ParameterValue(LaunchConfiguration("multi_person"), value_type=bool)
     talk = {
         key: ParameterValue(LaunchConfiguration(key), value_type=str)
         for key in ("python_site_packages", "whisper_model")
@@ -69,6 +70,8 @@ def generate_launch_description():
         DeclareLaunchArgument("info_topic", default_value="/camera/camera/color/camera_info"),
         DeclareLaunchArgument("people", default_value="true"),
         DeclareLaunchArgument("use_vlm", default_value="true"),
+        # 보이는 사람마다 얼굴·표정을 따로 본다. false면 가장 큰 얼굴 하나만 본다 (낙상은 늘 사람마다 본다)
+        DeclareLaunchArgument("multi_person", default_value="true"),
         # 장면 판단: PC의 Gemma 4 E4B (start-mobi-ros-pc.cmd가 Orin 18081 → PC 8081로 터널)
         DeclareLaunchArgument("vlm_url", default_value="http://127.0.0.1:18081/v1/chat/completions"),
         DeclareLaunchArgument("conversation", default_value="true"),

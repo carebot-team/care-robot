@@ -658,6 +658,10 @@ class PolicyRuntimeAdapter:
         # Update per-person intimacy & familiarity dynamically (acquaintance time & rude intrusive approach check!)
         intimacy, p_fam = self.aggregator.get_person_memory(pid, face_match_conf=conf)
         prev_rec = self._last_person_dist.get(pid)
+        if pid == "unknown" and len(people) > 1:
+            # Two strangers share the name "unknown": switching between them would look like one rushing in
+            self._last_person_dist.pop(pid, None)
+            prev_rec = None
         if prev_rec is not None:
             dt_p = max(0.02, now_sec - prev_rec[1])
             closing_mps = (prev_rec[0] - dist_m) / dt_p
@@ -678,7 +682,8 @@ class PolicyRuntimeAdapter:
             intimacy, p_fam, _ = self.aggregator.record_social_interaction(
                 pid, "calm_presence", intensity=1.0, dt=0.1
             )
-        self._last_person_dist[pid] = (dist_m, now_sec)
+        if pid != "unknown" or len(people) == 1:
+            self._last_person_dist[pid] = (dist_m, now_sec)
         self.aggregator.emotion.intimacy = intimacy
         self.aggregator.emotion.person_familiarity = p_fam
 

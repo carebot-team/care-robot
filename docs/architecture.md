@@ -126,7 +126,8 @@ care-robot/
   - `/audio/doa`: interaction → navigation(`sound_turn`), 정책 노드. 로봇에게 한 말의 방향 `{"bearing_rad", "kind": "voice"|"help"}`
   - 두 토픽의 `bearing_rad`는 로봇 정면이 0, 왼쪽이 +이고, 방향을 모르면 넣지 않거나 보내지 않는다
   - `/perception/gemma_context`: perception(`people_tracker`) → 정책 노드. Gemma가 본 방, 분위기, 태도, 위험물, 자세 등. 새로 판단할 때마다 한 번 (형식은 `rl_training/README.md` 7장). 지금 정책 노드는 5Hz로 오는 `/perception/scene_context`를 받으면 이 값을 덮어쓴다
-  - `/perception/posture`: perception(`realsense_fall`) → 정책 노드. 상체 기울기 `{"torso_angle_deg": 0~90}`, 한 명일 때 5Hz. 정책 노드에 받는 코드는 아직 없다
+  - `/perception/posture`: perception(`realsense_fall`) → 정책 노드. 상체 기울기 `{"torso_angle_deg": 0~90}`, 5Hz. 한 명일 때와, 여러 명이면 낙상을 알린 사람의 것만. 정책 노드에 받는 코드는 아직 없다
+  - `/perception/tracks`: perception(`realsense_fall`) → perception(`people_tracker`). 몸마다 붙인 번호 `{"stamp", "people": [{"id", "box", "head", "position", "score", "age", "mixed_ago"}]}`
   - `/rl/shadow_decision`: 정책 노드가 발행한다
 - 정책 노드가 10Hz로 보내는 숫자 토픽도 약속 v1에 없다. 자세한 내용은 `rl_training/README.md` 3.3에 있다.
   - `/robot/neck_target` (`sensor_msgs/JointState`): 정책 노드 → hardware. 목 목표 각도. 받는 코드는 아직 없다
@@ -193,7 +194,7 @@ care-robot/
 | `AI/orin/` 코드 | 불러 쓰는 노드 | 내보내는 토픽 |
 |---|---|---|
 | face_emotion, face_identity | care_perception `people_tracker` | `/perception/people` |
-| pose_fall_runtime | care_perception `realsense_fall` | `/perception/fall` |
+| pose_fall_runtime, person_mot | care_perception `realsense_fall` | `/perception/fall`, `/perception/tracks` |
 | Listener(STT), Speaker(TTS), LLM 호출, memory_store, 날씨·시간·약 답변 | care_interaction `conversation` | `/interaction/state`, `/interaction/heard` |
 | 먼저 말 걸기 시점(opener) 판단 | 1차 통합까지는 care_interaction 안에 둔다. 이후 care_emotion의 `greet`로 옮길지 AI 담당과 감정 담당이 정한다 | |
 

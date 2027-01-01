@@ -74,3 +74,12 @@ def test_praise_after_an_insult_shows_a_happy_face(faces):
 def test_motors_stay_off_while_tilted(faces):
     commands = faces(lambda a, t: a.ingest_body_event(t, "tilted"))
     assert all(c.stop_wheels and not c.servo_torque_enable for c in commands)
+
+
+def test_two_strangers_taking_turns_as_the_closest_is_not_rushing_in(onnx_path):
+    """Both are "unknown". The distance jumping between them is not one person coming at the robot."""
+    adapter = PolicyRuntimeAdapter(onnx_path, shadow_mode=False)
+    near, far = (dict(PERSON, person_id="unknown", id_confidence=0.0, x=0.0, y=0.0, z=z) for z in (0.6, 2.0))
+    for tick in range(10):
+        adapter.ingest_person_array(1.0 + tick * 0.2, "camera", [far, near] if tick % 2 else [far, dict(far, x=0.5)])
+    assert adapter._last_crowding_sec < 0.0

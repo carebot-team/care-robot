@@ -29,7 +29,7 @@ PC와 끊기면 누구인지 알아보기와 낙상 감지는 그대로 되고, 
 | 1 | 대화·시각 | [Gemma 4 E4B IT](../AI/gemma/README.md) | 한국어 질문에 답하고 장면 속 사람·행동·물체 관계를 설명 | Windows PC · Q4_K_M + Q LoRA |
 | 2 | 음성 인식 | [Whisper small](../AI/pc/stt_server.py) | 마이크 음성을 한국어 텍스트로 변환 | Orin 마이크 → PC의 faster-whisper |
 | 3 | 음성 합성 | [Typecast SSFM v30](../AI/gemma/voice/orin_peer.py) | 답변을 음성으로 합성 | Orin에서 외부 API 호출 후 스피커 재생 |
-| 4 | 신체 관측 | [YOLO11n-Pose](../AI/orin/pose_tensorrt_test.py) | 사람과 관절 위치를 검출해 [낙상 판단](../AI/orin/pose_fall_runtime.py)에 제공 | Orin · TensorRT |
+| 4 | 신체 관측 | [YOLO11n-Pose](../AI/orin/pose_tensorrt_test.py) | 사람과 관절 위치를 검출해 [사람 번호 붙이기(MOT)](../AI/orin/person_mot.py)와 [낙상 판단](../AI/orin/pose_fall_runtime.py)에 제공 | Orin · TensorRT |
 | 5 | 얼굴 검출 | [YuNet](../AI/orin/face_identity.py) | 화면에서 얼굴 영역과 특징점 검출 | Orin · OpenCV |
 | 6 | 인물 식별 | [SFace](../AI/orin/face_identity.py) | 얼굴 특징을 등록된 프로필과 비교 | Orin · OpenCV |
 | 7 | 표정 인식 | [HSEmotion](../AI/orin/face_emotion.py) | 얼굴 이미지에서 표정별 점수 추정 | Orin · `enet_b0_8_va_mtl` |

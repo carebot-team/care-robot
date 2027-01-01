@@ -269,7 +269,7 @@ def test_node_reports_a_slow_fall(gemma, tmp_path, monkeypatch):
     from care_perception import realsense_fall
 
     status = dict(people=2, state="NORMAL", depth_x_m=None, depth_y_m=None, depth_m=None, rapid_motion=False, depth_confirmed=False, depth_valid=True,
-                  lying=[{"box": BOX, "position": FLOOR}])
+                  torso_angle=None, persons=[], lying=[{"box": BOX, "position": FLOOR}])
     runtime = ModuleType("pose_fall_runtime")
     runtime.FallPoseProcessor = lambda engine: SimpleNamespace(
         process_bgr=lambda image, **_: (image, status), close=lambda: None, tracker=None)

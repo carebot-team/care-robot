@@ -63,7 +63,12 @@ def _biggest_face(img):
     _, faces = _det.detect(img)
     if faces is None or len(faces) == 0:
         return None
-    x, y, bw, bh = max(faces, key=lambda f: f[2] * f[3])[:4]      # 제일 큰 얼굴 (가까운 사람)
+    return _cut(img, max(faces, key=lambda f: f[2] * f[3])[:4])   # 제일 큰 얼굴 (가까운 사람)
+
+
+def _cut(img, box):
+    h, w = img.shape[:2]
+    x, y, bw, bh = box
     mx, my = bw * MARGIN, bh * MARGIN
     x0, y0 = int(max(0, x - mx)), int(max(0, y - my))
     x1, y1 = int(min(w, x + bw + mx)), int(min(h, y + bh + my))
@@ -77,7 +82,16 @@ def analyze(jpeg_bytes):
     img = cv2.imdecode(np.frombuffer(jpeg_bytes, np.uint8), cv2.IMREAD_COLOR)
     if img is None:
         return None
-    face = _biggest_face(img)
+    return _scores(_biggest_face(img))
+
+
+def analyze_face(img, box):
+    """이미 찾은 얼굴 하나의 표정. img: BGR 그림, box: (x, y, 너비, 높이)"""
+    _load()
+    return _scores(_cut(img, box))
+
+
+def _scores(face):
     if face is None:
         return None
     emotion, scores = _fer.predict_emotions(face, logits=False)

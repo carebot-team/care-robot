@@ -79,13 +79,17 @@ class FaceIdentity:
             return next(iter(self.profiles.values()))["name"]
         return f"{len(self.profiles)}명"
 
-    def _biggest_face(self, image):
+    def all_faces(self, image):
+        """찾은 얼굴 전부 (큰 얼굴부터)"""
         height, width = image.shape[:2]
         self.detector.setInputSize((width, height))
         _, faces = self.detector.detect(image)
-        if faces is None or len(faces) == 0:
-            return None
-        return max(faces, key=lambda face: float(face[2] * face[3]))
+        if faces is None:
+            return []
+        return sorted(faces, key=lambda face: -float(face[2] * face[3]))
+
+    def _biggest_face(self, image):
+        return next(iter(self.all_faces(image)), None)
 
     def embedding_from_image(self, image):
         face = self._biggest_face(image)

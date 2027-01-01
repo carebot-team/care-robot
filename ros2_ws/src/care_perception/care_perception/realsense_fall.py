@@ -16,11 +16,8 @@ from sensor_msgs.msg import CameraInfo, Image
 from std_msgs.msg import String
 
 from care_interfaces.msg import FallEvent, InteractionState, Person, RobotAction
+from care_perception.fall_watch import CONFIRMED, FallWatch, fall_position
 from care_perception.lying_check import LyingCheck, ask_gemma
-
-STAY_DOWN_S = 5.0             # 거리를 못 잰 낙상은 이만큼 누워 있을 때만 알림 (숙였다 일어나는 것과 구분)
-ROSE_S = 1.0                  # 이만큼 누운 자세가 아니면 일어난 것으로 봄
-UNMEASURED_CONFIDENCE = 0.6   # 떨어진 거리를 재지 못한 낙상 (fall_response의 ALERT_CONFIDENCE보다 낮고, 누운 이유를 모를 때의 0.5보다 높게)
 
 
 def read_image(np, message, dtype, channels=1):
@@ -63,11 +60,7 @@ class RealSenseFall(Node):
 
         self.np = np
         self.processor = FallPoseProcessor(Path(self.get_parameter("engine").value).expanduser())
-        self.last_fall_evidence = float("-inf")
-        self.last_depth_evidence = float("-inf")
-        self.down_since = None        # 거리를 못 잰 낙상이 진짜인지 지켜보기 시작한 때
-        self.down_at = 0.0            # 마지막으로 누운 자세로 보인 때
-        self.last_level = None
+        self.watches = {}             # 사람마다 낙상을 언제 알릴지
         self.camera_info = None
         self.last_warning = float("-inf")
         self.lying = None
@@ -91,6 +84,7 @@ class RealSenseFall(Node):
                 QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self.publisher = self.create_publisher(FallEvent, "/perception/fall", 10)
         self.posture = self.create_publisher(String, "/perception/posture", 1)
+        self.tracks = self.create_publisher(String, "/perception/tracks", 1)
         self.next_posture_at = 0.0
         self.create_subscription(RobotAction, "/emotion/action", self.on_action, 10)
         self.create_subscription(
@@ -112,9 +106,8 @@ class RealSenseFall(Node):
         """괜찮다고 하면 15초 경고 유지를 풀어, 그사이 다시 쓰러져도 새 낙상으로 알린다."""
         if action.type == RobotAction.FALL_OK:
             self.processor.dismiss_fall_alert()
-            self.down_since = None
-            self.last_fall_evidence = self.last_depth_evidence = float("-inf")
-            self.last_level = None
+            for watch in self.watches.values():
+                watch.reset()
 
     def on_info(self, info):
         self.camera_info = info
@@ -154,22 +147,28 @@ class RealSenseFall(Node):
                 self.get_logger().warning(f"D435 프레임 처리 오류 · {error}")
                 self.last_warning = now
             return
-        self.handle_status(color.header, status)
+        self.handle_persons(color.header, status)
+        self.publish_tracks(color.header, status)
         self.publish_posture(status)
         if self.lying is not None:
             self.check_lying(color.header, status, image)
 
     def publish_posture(self, status):
-        """상체 기울기(0도 똑바로, 90도 누움)를 5Hz로 보낸다. 한 명일 때만 누구 것인지 알 수 있다."""
+        """상체 기울기(0도 똑바로, 90도 누움)를 5Hz로 보낸다. 여러 명이면 낙상을 알린 사람 것만 보낸다."""
         now = time.monotonic()
-        if now < self.next_posture_at or status["people"] != 1 or status["torso_angle"] is None:
+        angle = status["torso_angle"]
+        if status["people"] != 1:
+            fallen = [p["torso_angle"] for p in status["persons"]
+                      if p["key"] in self.watches and self.watches[p["key"]].last_level == CONFIRMED]
+            angle = fallen[0] if len(fallen) == 1 else None
+        if now < self.next_posture_at or angle is None:
             return
         self.next_posture_at = now + 0.2
-        self.posture.publish(String(data=json.dumps({"torso_angle_deg": round(status["torso_angle"], 1)})))
+        self.posture.publish(String(data=json.dumps({"torso_angle_deg": round(angle, 1)})))
 
     def check_lying(self, header, status, image):
         now = time.monotonic()
-        if self.last_level == FallEvent.CONFIRMED:
+        if any(watch.last_level == CONFIRMED for watch in self.watches.values()):
             self.lying.handled(now)
         self.lying_header = header
         self.lying.step(now, status["people"], status["lying"],
@@ -179,68 +178,34 @@ class RealSenseFall(Node):
     def report_lying(self, position, confidence):
         self.publish_event(self.lying_header, position, FallEvent.CONFIRMED, confidence)
 
-    def watch_down(self, header, status, now):
-        """거리를 못 잰 낙상을 지켜본다. 계속 지켜보거나 여기서 끝냈으면 True"""
-        measured = status["rapid_motion"] and status["depth_confirmed"]
-        if status["people"] > 1 or measured:   # 거리로 확인되면 기다리지 않고 바로 알린다
-            self.down_since = None
-            return False
-        # 사람이 안 보이면 화면 아래로 쓰러졌을 수 있어 일어났다고 보지 않는다
-        if status["people"] == 1:
-            if status["fall_like"]:
-                self.down_at = now
-            elif now - self.down_at > ROSE_S:
-                self.get_logger().info(f"낙상 아님 · {now - self.down_since:.1f}초 만에 일어남")
-                self.down_since = None
-                self.last_fall_evidence = self.last_depth_evidence = float("-inf")
-                self.processor.dismiss_fall_alert()
-                return True
-        if now - self.down_since >= STAY_DOWN_S:
-            self.down_since = None
-            position = self.fall_position(status)
-            self.publish_event(header, position, FallEvent.SUSPECT)
-            self.publish_event(header, position, FallEvent.CONFIRMED, UNMEASURED_CONFIDENCE)
-        return True
-
-    @staticmethod
-    def fall_position(status):
-        position = (status["depth_x_m"], status["depth_y_m"], status["depth_m"])
-        if not all(value is not None and math.isfinite(value) for value in position) or position[2] <= 0:
-            return (math.nan, math.nan, math.nan)
-        return position
-
-    def handle_status(self, header, status):
+    def handle_persons(self, header, status):
+        """사람마다 따로 낙상을 본다. 한 사람이 서 있어도 다른 사람의 낙상을 알린다."""
         now = time.monotonic()
-        if self.down_since is not None and self.watch_down(header, status, now):
-            return
-        if status["people"] != 1:
-            self.last_fall_evidence = self.last_depth_evidence = float("-inf")
-            if status["state"] != "FALL SUSPECT":
-                self.last_level = None
-            return
+        for person in status["persons"]:
+            watch = self.watches.get(person["key"])
+            if watch is None:
+                watch = self.watches[person["key"]] = FallWatch(self.processor.tracker.fall_hold_seconds, self.get_logger().info)
+            events, dismiss = watch.step(person, now)
+            if dismiss:
+                self.processor.dismiss_fall_alert(person["key"])
+            for level, confidence in events:
+                self.publish_event(header, fall_position(person), level, confidence)
+        keys = {person["key"] for person in status["persons"]}
+        self.watches = {key: watch for key, watch in self.watches.items() if key in keys}
 
-        if status["rapid_motion"] and (status["depth_confirmed"] or not status["depth_valid"]):
-            self.last_fall_evidence = now
-            if status["depth_confirmed"]:
-                self.last_depth_evidence = now
-        if status["state"] != "FALL SUSPECT":
-            self.last_level = None
-            return
-        if self.last_level == FallEvent.CONFIRMED:
-            return
-        position = self.fall_position(status)
-        duration = self.processor.tracker.fall_hold_seconds + 0.6
-        confirmed = now - self.last_fall_evidence <= duration
-        if confirmed and now - self.last_depth_evidence > duration:
-            # 카메라에 가까우면 골반이 화면 밖이라 거리를 못 재고, 몸을 숙이기만 해도 낙상처럼 보인다.
-            # 거리로 확인하지 못한 낙상은 계속 누워 있는지 지켜본 뒤 안부만 묻고, 가족에게는 알리지 않게 신뢰도를 낮춘다.
-            self.down_since = now - self.processor.tracker.fall_hold_seconds
-            self.down_at = now
-            return
-        if self.last_level is None:
-            self.publish_event(header, position, FallEvent.SUSPECT)
-        if confirmed:
-            self.publish_event(header, position, FallEvent.CONFIRMED)
+    def publish_tracks(self, header, status):
+        """사람마다 붙인 번호. people_tracker가 같은 프레임의 얼굴과 묶는다."""
+        def place(person):
+            position = fall_position(person)
+            return [round(v, 2) for v in position] if math.isfinite(position[2]) else None
+
+        people = [{
+            "id": p["id"], "position": place(p), "box": [round(v, 1) for v in p["box"]],
+            "head": p["head"] and [round(v, 1) for v in p["head"]],
+            "score": round(p["score"], 2), "age": round(p["age"], 1), "mixed_ago": round(p["mixed_ago"], 2),
+        } for p in status["persons"] if p["visible"]]
+        stamp = header.stamp.sec + header.stamp.nanosec * 1e-9
+        self.tracks.publish(String(data=json.dumps({"stamp": stamp, "people": people})))
 
     def publish_event(self, header, position, level, confidence=1.0):
         event = FallEvent()
@@ -249,9 +214,8 @@ class RealSenseFall(Node):
         event.level = level
         event.position.x, event.position.y, event.position.z = position
         # The tracker provides rule evidence, with no calibrated probability.
-        event.confidence = confidence if level == FallEvent.CONFIRMED else 0.5
+        event.confidence = confidence
         self.publisher.publish(event)
-        self.last_level = level
         self.get_logger().info(f"D435 낙상 이벤트 · {level} · 깊이 {position[2]:.2f}m · 신뢰도 {event.confidence:.2f}")
 
 

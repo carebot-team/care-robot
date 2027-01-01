@@ -129,8 +129,8 @@ care-robot/
   - `/perception/posture`: perception(`realsense_fall`) → 정책 노드. 상체 기울기 `{"torso_angle_deg": 0~90}`, 한 명일 때 5Hz. 정책 노드에 받는 코드는 아직 없다
   - `/rl/shadow_decision`: 정책 노드가 발행한다
 - 정책 노드가 10Hz로 보내는 숫자 토픽도 약속 v1에 없다. 자세한 내용은 `rl_training/README.md` 3.3에 있다.
-  - `/robot/neck_target` (`sensor_msgs/JointState`): 정책 노드 → hardware(`servo_node`). 목 목표 각도
-  - `/emotion/approach_distance` (`std_msgs/Float32`): 정책 노드 → navigation(`person_approach`). 사람 앞에 멈출 거리(m)
+  - `/robot/neck_target` (`sensor_msgs/JointState`): 정책 노드 → hardware. 목 목표 각도. 받는 코드는 아직 없다
+  - `/emotion/approach_distance` (`std_msgs/Float32`): 정책 노드 → navigation. 사람 앞에 멈출 거리(m). 받는 코드는 아직 없다
   - `/joint_states`는 정책 노드도 받아 실제 목 각도를 쓴다
   - Gazebo 시뮬레이터에서만 쓰는 토픽은 이 목록에 넣지 않았다
 

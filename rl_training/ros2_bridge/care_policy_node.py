@@ -1368,7 +1368,7 @@ class CarePolicyNode(Node):  # pragma: no cover - requires ROS 2 Jazzy + care_in
         self.adapter.ingest_neck(self._now_sec(), list(msg.name), list(msg.position))
 
     def _publish_neck_and_distance(self, cmd: RobotCommand, now_sec: float, stamp: Any) -> None:
-        """Continuous values (refined by TD-MPC2, limited by SafetyShield) for servo_node and person_approach."""
+        """Continuous values (refined by TD-MPC2, limited by SafetyShield) for the servo and navigation nodes."""
         self.pub_distance.publish(Float32(data=float(max(cmd.target_dist_m, MIN_APPROACH_DIST_M))))
         # The target is a small step from the real angle, so it means nothing while that angle is unknown
         if self._send_neck and cmd.servo_torque_enable and self.adapter.neck_known(now_sec):

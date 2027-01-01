@@ -58,7 +58,6 @@ SEARCH_PERIOD = 8.0     # 한 번 왕복하는 시간 (초)
 SEARCH_TILT = 15.0      # 찾을 때는 조금 아래를 봄 (쓰러진 사람)
 FOLLOW_GAIN = 0.5       # 쳐다보기: 한 번에 오차의 몇 배만큼 따라갈지 (흔들림 방지)
 FOLLOW_DEADBAND = 2.0   # 이보다 작은 오차는 무시 (도)
-NECK_TARGET_KEEP = 0.5  # 정책 노드가 보낸 목 각도를 쓰는 시간 (초). 끊기면 원래 hold, search로 돌아감
 MAX_DT = 0.1            # 한 번에 계산하는 시간 상한 (초). Orin이 잠깐 멈췄다 돌아와도 크게 꺾이지 않게
 
 
@@ -137,7 +136,6 @@ class Motion:
         self.held_name = "none"                   # held를 만든 몸짓 이름
         self.pose = {}                            # 지금 몸짓이 정한 자세 (목은 차이값)
         self.search_start = 0.0
-        self.neck_target_until = -math.inf        # 정책 노드의 목 각도를 따르는 중이면 그 끝 시각
 
     # ---- 명령 ----
     def set_gesture(self, name, now):
@@ -161,14 +159,11 @@ class Motion:
             # hold면 그 자리에 멈추고, search면 그 방향에서 훑기를 시작한다
             self.gaze = {n: clamp(n, self.current[n] - self.pose.get(n, 0.0)) for n in NECK}
         if mode == "search" and self.gaze_mode != "search":
-            self.sweep_from_here(now)
+            # 지금 고개 방향에서 훑기를 시작해 갑자기 꺾이지 않게 한다
+            start = math.asin(max(-1.0, min(1.0, self.gaze[NECK_PAN] / SEARCH_PAN)))
+            self.search_start = now - start * SEARCH_PERIOD / (2 * math.pi)
         self.gaze_mode = mode
         return True
-
-    def sweep_from_here(self, now):
-        """지금 고개 방향에서 훑기를 시작해 갑자기 꺾이지 않게 한다."""
-        start = math.asin(max(-1.0, min(1.0, self.gaze[NECK_PAN] / SEARCH_PAN)))
-        self.search_start = now - start * SEARCH_PERIOD / (2 * math.pi)
 
     def see(self, error):
         """쳐다보기 모드에서 사람 방향 오차(look_error 결과)를 받아 시선을 옮긴다."""
@@ -181,20 +176,9 @@ class Motion:
             if abs(diff) > FOLLOW_DEADBAND:
                 self.gaze[name] = clamp(name, self.gaze[name] + FOLLOW_GAIN * diff)
 
-    def aim(self, pan, tilt, now):
-        """정책 노드(/robot/neck_target)가 정한 목 각도(도)를 따른다. 쳐다보기(follow)는 사람 위치로 직접 하므로 쓰지 않는다."""
-        if self.gaze_mode == "follow" or not (math.isfinite(pan) and math.isfinite(tilt)):
-            return
-        self.neck_target_until = now + NECK_TARGET_KEEP
-        for name, value in zip(NECK, (pan, tilt)):
-            # 목표는 지금 머리 각도(몸짓 포함)에서 조금 옮긴 값이라 see()처럼 몸짓의 차이값을 뺀다
-            self.gaze[name] = clamp(name, value - self.pose.get(name, 0.0))
-
     # ---- 계산 ----
     def target(self, now):
-        if self.gaze_mode == "search" and now < self.neck_target_until:
-            self.sweep_from_here(now)   # 끊기면 보던 방향에서 이어서 훑는다
-        elif self.gaze_mode == "search":
+        if self.gaze_mode == "search":
             phase = 2 * math.pi * (now - self.search_start) / SEARCH_PERIOD
             self.gaze = {NECK_PAN: SEARCH_PAN * math.sin(phase), NECK_TILT: SEARCH_TILT}
 

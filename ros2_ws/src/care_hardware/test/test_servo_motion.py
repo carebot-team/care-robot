@@ -214,35 +214,3 @@ def test_bad_speed_rejected():
         except ValueError:
             continue
         raise AssertionError(f"max_speed={bad}를 받아들임")
-
-
-def test_neck_target_moves_hold_and_search_but_not_follow():
-    for mode in ("hold", "search"):
-        motion = Motion()
-        motion.set_gaze(mode, 0.0)
-        for i in range(20):
-            motion.aim(20.0, -10.0, i * 0.1)
-            pose, _ = run(motion, i * 0.1, 0.1)
-        assert abs(pose[NECK_PAN] - 20) < 1 and abs(pose[NECK_TILT] + 10) < 1, mode
-    motion = Motion()
-    motion.set_gaze("follow", 0.0)
-    motion.aim(20.0, 0.0, 0.0)
-    assert run(motion, 0.0, 0.4)[0][NECK_PAN] == 0
-
-
-def test_search_sweeps_again_when_the_neck_target_stops():
-    motion = Motion()
-    motion.set_gaze("search", 0.0)
-    for i in range(10):
-        motion.aim(30.0, 0.0, i * 0.1)
-        run(motion, i * 0.1, 0.1)
-    pose, peak = run(motion, 1.0, 9.0)
-    assert peak[NECK_PAN][0] < -45 and peak[NECK_PAN][1] > 45
-
-
-def test_neck_target_is_clamped_and_ignores_nan():
-    motion = Motion()
-    motion.aim(200.0, 200.0, 0.0)
-    assert motion.gaze[NECK_PAN] == LIMITS[NECK_PAN][1] and motion.gaze[NECK_TILT] == LIMITS[NECK_TILT][1]
-    motion.aim(math.nan, 0.0, 0.1)
-    assert motion.gaze[NECK_PAN] == LIMITS[NECK_PAN][1]

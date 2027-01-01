@@ -155,10 +155,11 @@ rl_training\.venv\Scripts\python.exe rl_training\export\export_onnx.py --with-td
 
 | 토픽 | 내용 | 받는 쪽 |
 |---|---|---|
-| `/robot/neck_target` (`sensor_msgs/JointState`, 10Hz) | `neck_pan_joint`, `neck_tilt_joint` 목표 각도(rad). 부호는 서보 기준(왼쪽 +, 아래 +) | `servo_node`. 시선이 `hold`, `search`일 때 따름. `follow`는 지금처럼 사람을 직접 쳐다봄 |
-| `/emotion/approach_distance` (`std_msgs/Float32`, 10Hz) | 다가갈 때 사람 앞에 멈출 거리(m), 0.7 이상 | `person_approach`. 0.7~1.5m 안에서 씀 |
+| `/robot/neck_target` (`sensor_msgs/JointState`, 10Hz) | `neck_pan_joint`, `neck_tilt_joint` 목표 각도(rad). 부호는 서보 기준(왼쪽 +, 아래 +) | 서보 노드 (받는 코드는 아직 없음) |
+| `/emotion/approach_distance` (`std_msgs/Float32`, 10Hz) | 다가갈 때 사람 앞에 멈출 거리(m), 0.7 이상 | 주행 노드 (받는 코드는 아직 없음) |
 
-- 둘 다 끊기면(목 0.5초, 거리 1초) 받는 쪽은 원래대로 움직입니다. 낙상 대응 중에는 보내지 않습니다.
+- 정책 노드는 보내기만 합니다. 받는 코드가 생기기 전까지 로봇의 목과 거리는 지금과 똑같이 움직입니다.
+- 낙상 대응 중에는 보내지 않습니다. 받는 쪽은 값이 끊기면 원래 동작으로 돌아가야 합니다.
 - 정책 노드는 `/joint_states`로 실제 목 각도를 받습니다. 서보 노드가 꺼져 있으면 목 각도를 보내지 않습니다.
 - 목 각도만 끄려면 정책 노드를 `-p send_neck:=false`로 켭니다.
 

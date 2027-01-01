@@ -20,7 +20,6 @@ ros2 run care_hardware servo_node --ros-args -p use_mock:=false -p port:=/dev/tt
 |---|---|
 | `/robot/expression` (`Expression`, transient_local) | `gesture`: none, nod, shake, wave, flap, droop / `gaze`: follow, search, hold / `target_person_id` |
 | `/perception/people` (`PersonArray`) | 쳐다보기(follow)일 때 사람 위치. `target_person_id`가 있으면 그 사람만 보고, 안 보이면 지금 방향을 유지. 비었으면 가장 가까운 사람 |
-| `/robot/neck_target` (`sensor_msgs/JointState`) | 정책 노드가 정한 목 각도(rad). 시선이 hold, search일 때 따르고, 0.5초 끊기면 원래대로 움직임 |
 
 | 보내는 토픽 | 내용 |
 |---|---|

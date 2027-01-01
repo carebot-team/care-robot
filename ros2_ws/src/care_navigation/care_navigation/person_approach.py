@@ -13,6 +13,7 @@ from rclpy.clock import Clock, ClockType
 from rclpy.node import Node
 from rclpy.signals import SignalHandlerOptions
 from rclpy.time import Time
+from std_msgs.msg import Float32
 from tf2_geometry_msgs import do_transform_point
 from tf2_ros import Buffer, TransformException, TransformListener
 
@@ -25,6 +26,7 @@ class Approach:
     position: PointStamped
     accepted_at: float
     accepted_ros_ns: int
+    standoff: float
     target: object = None
     send_future: object = None
     handle: object = None
@@ -33,6 +35,13 @@ class Approach:
     cancel_reason: str = ""
     cancel_started_at: float = 0.0
     reported: bool = False
+
+
+def pick_standoff(default, asked, age):
+    """정책 노드가 방금(1초 안) 보낸 거리면 그 거리, 아니면 기본 거리. 0.7~1.5m를 벗어나지 않는다."""
+    if asked is None or age > 1.0 or not math.isfinite(asked):
+        return default
+    return min(max(asked, 0.7), 1.5)
 
 
 def goal_xy(robot_x, robot_y, person_x, person_y, standoff):
@@ -66,11 +75,13 @@ class PersonApproach(Node):
 
         self.active = None
         self.last_action_id = 0
+        self.asked = (None, 0.0)    # (정책 노드가 바라는 거리 m, 받은 시각)
         self.transforms = Buffer(node=self)
         self.tf_listener = TransformListener(self.transforms, self)
         self.nav = ActionClient(self, NavigateToPose, "navigate_to_pose")
         self.results = self.create_publisher(NavigationResult, "/navigation/result", 10)
         self.create_subscription(RobotAction, "/emotion/action", self.on_action, 10)
+        self.create_subscription(Float32, "/emotion/approach_distance", self.on_distance, 1)
         self.create_timer(0.15, self.tick, clock=Clock(clock_type=ClockType.STEADY_TIME))
 
     def report(self, action_id, status, detail):
@@ -87,6 +98,9 @@ class PersonApproach(Node):
         if not session.reported:
             self.report(session.action_id, status, detail)
         self.active = None
+
+    def on_distance(self, message):
+        self.asked = (message.data, time.monotonic())
 
     def on_action(self, action):
         if action.type == RobotAction.STOP and self.active is not None:
@@ -123,7 +137,9 @@ class PersonApproach(Node):
             self.report(action.action_id, NavigationResult.FAILED, "유효한 최신 사람 위치가 없습니다.")
             return
 
-        self.active = Approach(action.action_id, position, time.monotonic(), now_ros_ns)
+        asked, asked_at = self.asked
+        standoff = pick_standoff(self.standoff, asked, time.monotonic() - asked_at)
+        self.active = Approach(action.action_id, position, time.monotonic(), now_ros_ns, standoff)
 
     def robot_position(self):
         transform = self.transforms.lookup_transform(self.map_frame, self.base_frame, Time())
@@ -159,8 +175,8 @@ class PersonApproach(Node):
         except TransformException:
             return
 
-        distance, x, y, yaw = goal_xy(robot.x, robot.y, target.x, target.y, self.standoff)
-        if distance <= self.standoff + self.tolerance:
+        distance, x, y, yaw = goal_xy(robot.x, robot.y, target.x, target.y, session.standoff)
+        if distance <= session.standoff + self.tolerance:
             self.finish(session, NavigationResult.SUCCEEDED, "사람 앞의 정지 거리 안에 있습니다.")
             return
 
@@ -173,7 +189,7 @@ class PersonApproach(Node):
         goal.pose.pose.orientation.w = math.cos(yaw / 2)
         session.target = target
         session.send_future = self.nav.send_goal_async(goal)
-        self.get_logger().info(f"Nav2 목적지 · ({x:.2f}, {y:.2f}) · 사람과 {self.standoff:.2f}m 간격")
+        self.get_logger().info(f"Nav2 목적지 · ({x:.2f}, {y:.2f}) · 사람과 {session.standoff:.2f}m 간격")
 
     def check_result(self, session):
         reply = session.result_future.result()
@@ -194,7 +210,7 @@ class PersonApproach(Node):
             self.finish(session, NavigationResult.FAILED, "도착 위치를 확인할 TF가 없습니다.")
             return
         distance = math.hypot(robot.x - session.target.x, robot.y - session.target.y)
-        if abs(distance - self.standoff) <= self.tolerance:
+        if abs(distance - session.standoff) <= self.tolerance:
             self.finish(session, NavigationResult.SUCCEEDED, f"사람 앞 {distance:.2f}m에 도착했습니다.")
         else:
             self.finish(session, NavigationResult.FAILED, f"사람까지 {distance:.2f}m, 정지 거리 범위 밖입니다.")

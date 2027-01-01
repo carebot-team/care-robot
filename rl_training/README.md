@@ -148,7 +148,19 @@ rl_training\.venv\Scripts\python.exe rl_training\export\export_onnx.py --with-td
 - 로봇에서는 `care_policy_node`의 `onnx_path`만 이 파일로 바꿉니다. STORM만 든 파일도 그대로 쓸 수 있습니다.
 - `tdmpc2_blend`로 TD-MPC2 비율을 정합니다. `0.0`이면 STORM 값 그대로, `1.0`이면 TD-MPC2 값만 쓰고, 정하지 않으면 학습 때 비율을 씁니다. `0.0`이어도 계산은 하므로 CPU를 아끼려면 STORM만 든 파일을 씁니다.
 - `/rl/shadow_decision`의 `tdmpc2_change`에서 TD-MPC2가 바꾼 양을 볼 수 있습니다.
-- 지금 노드가 밖으로 보내는 값은 속도 제한과 표정·몸짓입니다. 목 각도, 거리, 팔 6축 표현 동작은 아직 보내지 않습니다.
+- 노드를 켤 때 로그의 `device`가 `CUDAExecutionProvider`면 GPU, `CPUExecutionProvider`면 CPU로 계산합니다. `onnxruntime-gpu`가 있으면 GPU를 먼저 쓰고, 없으면 CPU로 돕니다.
+- TD-MPC2가 배우는 팔 표현 동작(`expressive_motion.py`)은 아직 로봇에 보내지 않습니다. 팔은 지금처럼 몸짓 이름으로 움직입니다.
+
+#### 정책 노드가 보내는 목 각도와 거리
+
+| 토픽 | 내용 | 받는 쪽 |
+|---|---|---|
+| `/robot/neck_target` (`sensor_msgs/JointState`, 10Hz) | `neck_pan_joint`, `neck_tilt_joint` 목표 각도(rad). 부호는 서보 기준(왼쪽 +, 아래 +) | `servo_node`. 시선이 `hold`, `search`일 때 따름. `follow`는 지금처럼 사람을 직접 쳐다봄 |
+| `/emotion/approach_distance` (`std_msgs/Float32`, 10Hz) | 다가갈 때 사람 앞에 멈출 거리(m), 0.7 이상 | `person_approach`. 0.7~1.5m 안에서 씀 |
+
+- 둘 다 끊기면(목 0.5초, 거리 1초) 받는 쪽은 원래대로 움직입니다. 낙상 대응 중에는 보내지 않습니다.
+- 정책 노드는 `/joint_states`로 실제 목 각도를 받습니다. 서보 노드가 꺼져 있으면 목 각도를 보내지 않습니다.
+- 목 각도만 끄려면 정책 노드를 `-p send_neck:=false`로 켭니다.
 
 ---
 

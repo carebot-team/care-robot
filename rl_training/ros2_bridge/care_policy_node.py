@@ -77,8 +77,8 @@ try:  # Guard ROS 2 & care_interfaces imports so Windows unit tests run cleanly
     from nav_msgs.msg import Odometry
     from rclpy.node import Node
     from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy
-    from sensor_msgs.msg import LaserScan
-    from std_msgs.msg import String
+    from sensor_msgs.msg import JointState, LaserScan
+    from std_msgs.msg import Float32, String
 
     try:
         from nav2_msgs.msg import SpeedLimit
@@ -96,6 +96,12 @@ except ImportError:  # pragma: no cover - Windows host without rclpy
     SpeedLimit = None  # type: ignore[assignment]
     Node = object  # type: ignore[misc, assignment]
 
+
+# care_hardware/servo_motion.py joints. Yaw + is left on both sides, but + tilt looks DOWN there and UP in the policy
+NECK_PAN_JOINT = "neck_pan_joint"
+NECK_TILT_JOINT = "neck_tilt_joint"
+# person_approach.py never stops closer than this
+MIN_APPROACH_DIST_M = 0.7
 
 # Official Expression.msg / care_hardware/servo_motion.py gesture vocabulary (6 gestures)
 ROS_EXPRESSION_GESTURES = frozenset({"none", "nod", "shake", "wave", "flap", "droop"})
@@ -350,6 +356,7 @@ class PolicyRuntimeAdapter:
     # Face recognition also misses someone for a few seconds with the face in view (seen in the Orin log: 3-8 s)
     MISSED_FACE_KEEP_SEC = 10.0
     SAME_PLACE_M = 0.5
+    NECK_STATE_SEC = 0.5  # /joint_states comes at 30 Hz
     REACTION_HOLD_SEC = 6.0  # how long a touch, words or a tilt shows on the face (touch_rules.py: 3-8 s)
 
     def __init__(
@@ -385,13 +392,14 @@ class PolicyRuntimeAdapter:
         self._contempt_sec = -1000.0
         self._usual_valence = UsualValence()
         self._last_known: tuple[str, float, float] | None = None  # (person_id, recognized at, still in view at)
-        self._last_place: tuple[float, float] | None = None  # (x, z) in the camera frame
+        self._last_place: tuple[float, float] | None = None  # (x, z) with the head turned forward
         self.shadow_mode = shadow_mode
         self.log_dir = log_dir
 
         avail = ort.get_available_providers()
         chosen = providers or (
-            ["CUDAExecutionProvider", "CPUExecutionProvider"]
+            # Take only the GPU memory it needs: on the Orin the GPU shares memory with everything else
+            [("CUDAExecutionProvider", {"arena_extend_strategy": "kSameAsRequested"}), "CPUExecutionProvider"]
             if "CUDAExecutionProvider" in avail
             else ["CPUExecutionProvider"]
         )
@@ -440,6 +448,7 @@ class PolicyRuntimeAdapter:
         self._hurt: dict[str, tuple[float, float]] = {}  # person_id -> (intimacy, trust) before the first insult
         self._scene_context: tuple[float, str, str] | None = None  # (stamp, person_id, action)
         self._torso: tuple[float, float] | None = None  # (stamp, torso angle in deg from the pose model)
+        self._neck_sec: float = -1000.0  # when /joint_states last had the neck
         self._posture: tuple[float, str] | None = None  # (stamp, "standing"/"sitting"/"lying" from Gemma)
         self._transitions: dict[str, list[np.ndarray | float]] = {
             "obs": [],
@@ -510,7 +519,9 @@ class PolicyRuntimeAdapter:
             return people
         person = people[0]
         pid, conf = str(person.get("person_id", "unknown")), float(person.get("id_confidence", 0.0))
-        place = (float(person.get("x", 0.0)), float(person.get("z", 5.0)))
+        x, z, yaw = float(person.get("x", 0.0)), float(person.get("z", 5.0)), self._neck_yaw(now_sec)
+        # Seen from the body, so turning the head does not look like the person moved
+        place = (x * math.cos(yaw) - z * math.sin(yaw), x * math.sin(yaw) + z * math.cos(yaw))
         faceless = not all(map(math.isfinite, place))  # people_tracker sends NaN without a face
         moved = 0.0 if faceless or self._last_place is None else math.dist(place, self._last_place)
         if not faceless:
@@ -563,6 +574,8 @@ class PolicyRuntimeAdapter:
         primary = min(people, key=_rank)
         px, py, pz = float(primary.get("x", 0.0)), float(primary.get("y", 0.0)), float(primary.get("z", 5.0))
         dist_m, bearing_rad = camera_optical_to_polar(px, py, pz)
+        # The camera turns with the head. The policy was trained on the direction seen from the body.
+        bearing_rad += self._neck_yaw(now_sec)
         pid = str(primary.get("person_id", "unknown"))
         conf = float(primary.get("id_confidence", 0.0))
         face_visible = bool(primary.get("face_visible", conf >= 0.45 or pid == "unknown"))
@@ -693,6 +706,23 @@ class PolicyRuntimeAdapter:
                 depth_grid=prev.depth_grid,
             )
         )
+
+    def ingest_neck(self, now_sec: float, names: list[str], positions: list[float]) -> None:
+        """Ingest the real neck angles from `/joint_states` (the wheels use the same topic, so look up by name)."""
+        joints = dict(zip(names, positions))
+        pan, tilt = joints.get(NECK_PAN_JOINT), joints.get(NECK_TILT_JOINT)
+        if pan is None or tilt is None or not (np.isfinite(pan) and np.isfinite(tilt)):
+            return
+        self._neck_sec = now_sec
+        self.aggregator.emotion.neck_yaw_rad = float(pan)
+        self.aggregator.emotion.neck_pitch_rad = -float(tilt)
+
+    def neck_known(self, now_sec: float) -> bool:
+        """True while the servo node reports the neck angle. Without it the head is taken as facing forward."""
+        return now_sec - self._neck_sec <= self.NECK_STATE_SEC
+
+    def _neck_yaw(self, now_sec: float) -> float:
+        return self.aggregator.emotion.neck_yaw_rad if self.neck_known(now_sec) else 0.0
 
     def ingest_posture(self, now_sec: float, torso_angle_deg: float) -> None:
         """Ingest `/perception/posture` (5 Hz torso tilt: 0 = upright, 90 = lying) for obs[9]."""
@@ -1107,6 +1137,8 @@ class PolicyRuntimeAdapter:
         """Run one 10 Hz whiteboard snapshot -> ONNX inference -> SafetyShield cycle."""
         self._tick_count += 1
         self._expire_stale_fall(now_sec)
+        if not self.neck_known(now_sec):
+            self.aggregator.emotion.neck_yaw_rad = self.aggregator.emotion.neck_pitch_rad = 0.0
         self.aggregator.expire_loud_sound(now_sec)
         # Keep since_last_chat_min & caution dynamics fresh continuously
         self.aggregator.mic.since_last_chat_min = max(0.0, (now_sec - self._last_chat_time_sec) / 60.0)
@@ -1222,6 +1254,7 @@ class CarePolicyNode(Node):  # pragma: no cover - requires ROS 2 Jazzy + care_in
         self.declare_parameter("onnx_threads", 2)
         # TD-MPC2's share of the continuous values: 0.0 off .. 1.0 full, negative = the value saved in the file
         self.declare_parameter("tdmpc2_blend", -1.0)
+        self.declare_parameter("send_neck", True)  # False: the servo node keeps deciding where to look on its own
         self.declare_parameter("scan_topic", "/scan")
 
         onnx_path = Path(str(self.get_parameter("onnx_path").value))
@@ -1269,6 +1302,12 @@ class CarePolicyNode(Node):  # pragma: no cover - requires ROS 2 Jazzy + care_in
         self.pub_expression = self.create_publisher(Expression, "/robot/expression", state_qos)
         self.create_subscription(Expression, "/robot/expression", self._on_expression, 10)
         self.pub_action = self.create_publisher(RobotAction, "/emotion/action", 10)
+        # Neck angles (rad, servo directions) and how far from the person to stop. Sent every tick, so a receiver
+        # that stops hearing them for a moment goes back to its own behaviour.
+        self.pub_neck = self.create_publisher(JointState, "/robot/neck_target", 1)
+        self.pub_distance = self.create_publisher(Float32, "/emotion/approach_distance", 1)
+        self.create_subscription(JointState, "/joint_states", self._on_joints, 10)
+        self._send_neck = bool(self.get_parameter("send_neck").value)
         self.pub_shadow = self.create_publisher(String, "/rl/shadow_decision", 10)
         self.pub_speed_limit = (
             self.create_publisher(SpeedLimit, "/speed_limit", 10) if HAS_NAV2_SPEED_LIMIT else None
@@ -1284,6 +1323,7 @@ class CarePolicyNode(Node):  # pragma: no cover - requires ROS 2 Jazzy + care_in
         self.get_logger().info(
             f"CarePolicyNode started (care_interfaces v1 | shadow_mode={shadow_mode} | "
             f"delegate_confirmed_fall={delegate_fall} | onnx={onnx_path} | "
+            f"device={self.adapter.session.get_providers()[0]} | "
             f"tdmpc2={f'{self.adapter.tdmpc2_blend:.2f}' if self.adapter.has_tdmpc2 else 'none'})"
         )
 
@@ -1323,6 +1363,20 @@ class CarePolicyNode(Node):  # pragma: no cover - requires ROS 2 Jazzy + care_in
             return
         if isinstance(payload, dict):
             self.adapter.ingest_scene_context(self._now_sec(), payload)
+
+    def _on_joints(self, msg: Any) -> None:
+        self.adapter.ingest_neck(self._now_sec(), list(msg.name), list(msg.position))
+
+    def _publish_neck_and_distance(self, cmd: RobotCommand, now_sec: float, stamp: Any) -> None:
+        """Continuous values (refined by TD-MPC2, limited by SafetyShield) for servo_node and person_approach."""
+        self.pub_distance.publish(Float32(data=float(max(cmd.target_dist_m, MIN_APPROACH_DIST_M))))
+        # The target is a small step from the real angle, so it means nothing while that angle is unknown
+        if self._send_neck and cmd.servo_torque_enable and self.adapter.neck_known(now_sec):
+            neck = JointState()
+            neck.header.stamp = stamp
+            neck.name = [NECK_PAN_JOINT, NECK_TILT_JOINT]
+            neck.position = [float(cmd.neck_yaw_rad), -float(cmd.neck_pitch_rad)]
+            self.pub_neck.publish(neck)
 
     def _on_posture(self, msg: Any) -> None:
         try:
@@ -1428,6 +1482,8 @@ class CarePolicyNode(Node):  # pragma: no cover - requires ROS 2 Jazzy + care_in
                 "gaze": cmd.robot_gaze,
                 "motion_style": cmd.motion_style,
                 "speed_scale": round(cmd.speed_scale, 2),
+                "approach_distance_m": round(cmd.target_dist_m, 2),
+                "neck_deg": [round(math.degrees(cmd.neck_yaw_rad), 1), round(math.degrees(cmd.neck_pitch_rad), 1)],
                 # dist, neck yaw, neck pitch, expressiveness, speed: final minus STORM's own values
                 "tdmpc2_change": [round(float(v), 3) for v in self.adapter.tdmpc2_change],
                 "activity_confidence": round(cmd.activity_confidence, 2),
@@ -1451,6 +1507,8 @@ class CarePolicyNode(Node):  # pragma: no cover - requires ROS 2 Jazzy + care_in
             return
         if self.adapter.shadow_mode:
             return
+
+        self._publish_neck_and_distance(cmd, now_sec, stamp)
 
         # 0) Optional Nav2 /speed_limit modulation (percentage of max speed for cautious/eager style)
         if self.pub_speed_limit is not None:

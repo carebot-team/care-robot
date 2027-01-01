@@ -162,6 +162,7 @@ def node(monkeypatch):
         shadow_mode=False, step=lambda now: node.cmd, aggregator=SimpleNamespace(camera=camera, emotion=emotion),
         tdmpc2_change=(0.0,) * 5,
     )
+    node._publish_neck_and_distance = lambda cmd, now, stamp: None
     node._now_sec = lambda: node.now
     node.get_logger = lambda: SimpleNamespace(info=lambda text: None)
     node.get_clock = lambda: SimpleNamespace(now=lambda: SimpleNamespace(to_msg=lambda: None))

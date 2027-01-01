@@ -128,6 +128,10 @@ care-robot/
   - `/perception/gemma_context`: perception(`people_tracker`) → 정책 노드. Gemma가 본 방, 분위기, 태도, 위험물, 자세 등. 새로 판단할 때마다 한 번 (형식은 `rl_training/README.md` 7장). 지금 정책 노드는 5Hz로 오는 `/perception/scene_context`를 받으면 이 값을 덮어쓴다
   - `/perception/posture`: perception(`realsense_fall`) → 정책 노드. 상체 기울기 `{"torso_angle_deg": 0~90}`, 한 명일 때 5Hz. 정책 노드에 받는 코드는 아직 없다
   - `/rl/shadow_decision`: 정책 노드가 발행한다
+- 정책 노드가 10Hz로 보내는 숫자 토픽도 약속 v1에 없다. 자세한 내용은 `rl_training/README.md` 3.3에 있다.
+  - `/robot/neck_target` (`sensor_msgs/JointState`): 정책 노드 → hardware(`servo_node`). 목 목표 각도
+  - `/emotion/approach_distance` (`std_msgs/Float32`): 정책 노드 → navigation(`person_approach`). 사람 앞에 멈출 거리(m)
+  - `/joint_states`는 정책 노드도 받아 실제 목 각도를 쓴다
   - Gazebo 시뮬레이터에서만 쓰는 토픽은 이 목록에 넣지 않았다
 
 ### 4.3 메시지 요약

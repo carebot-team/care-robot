@@ -18,7 +18,7 @@ from sensor_msgs.msg import JointState
 
 from care_interfaces.msg import Expression, PersonArray
 
-from care_hardware.servo_motion import JOINTS, Motion, look_error, pick_person
+from care_hardware.servo_motion import JOINTS, NECK, Motion, look_error, pick_person
 
 
 class MockServos:
@@ -63,6 +63,7 @@ class ServoNode(Node):
         expression_qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.create_subscription(Expression, "/robot/expression", self.on_expression, expression_qos)
         self.create_subscription(PersonArray, "/perception/people", self.on_people, 10)
+        self.create_subscription(JointState, "/robot/neck_target", self.on_neck_target, 1)
         self.joint_pub = self.create_publisher(JointState, "/joint_states", 10)
 
         self.last_tick = time.monotonic()
@@ -93,6 +94,12 @@ class ServoNode(Node):
         position = pick_person(people, self.target_person, msg.header.frame_id)
         if position is not None:
             self.motion.see(look_error(position, msg.header.frame_id))
+
+    def on_neck_target(self, msg):
+        """정책 노드(월드모델)가 정한 목 각도. 이름은 JOINTS와 같고 단위는 rad."""
+        joints = dict(zip(msg.name, msg.position))
+        if all(name in joints for name in NECK):
+            self.motion.aim(*(math.degrees(joints[name]) for name in NECK), time.monotonic())
 
     def tick(self):
         now = time.monotonic()

@@ -7,6 +7,7 @@ import math
 
 SUSPECT, CONFIRMED = "suspect", "confirmed"     # FallEvent.SUSPECT, FallEvent.CONFIRMED와 같음
 STAY_DOWN_S = 5.0             # 거리를 못 잰 낙상은 이만큼 누워 있을 때만 알림 (숙였다 일어나는 것과 구분)
+LYING_DEG = 60.0              # fall_response의 LYING_DEG와 같음
 ROSE_S = 1.0                  # 이만큼 누운 자세가 아니면 일어난 것으로 봄
 UNMEASURED_CONFIDENCE = 0.6   # 떨어진 거리를 재지 못한 낙상 (fall_response의 ALERT_CONFIDENCE보다 낮고, 누운 이유를 모를 때의 0.5보다 높게)
 
@@ -16,6 +17,21 @@ def fall_position(status):
     if not all(value is not None and math.isfinite(value) for value in position) or position[2] <= 0:
         return (math.nan, math.nan, math.nan)
     return position
+
+
+def fallen_angle(persons, key):
+    """여러 명이 보일 때 낙상을 알린 사람(key)의 상체 기울기. 모르면 None.
+
+    그 사람이 가려져 있으면 옆에 서 있는 사람의 자세를 대신 보내지 않는다. 일어난 것으로 잘못 보게 된다.
+    오래 가려져 번호가 새로 바뀌었으면 누워 있는 사람을 그 사람으로 본다.
+    """
+    if key is None:
+        return None
+    for person in persons:
+        if person["key"] == key:
+            return person["torso_angle"]
+    lying = [p["torso_angle"] for p in persons if p["torso_angle"] is not None and p["torso_angle"] >= LYING_DEG]
+    return max(lying, default=None)
 
 
 class FallWatch:

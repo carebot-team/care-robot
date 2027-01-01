@@ -33,7 +33,7 @@ def watch(monkeypatch):
     monkeypatch.setattr(realsense_fall, "time", SimpleNamespace(monotonic=lambda: now[0]))
     node = realsense_fall.RealSenseFall.__new__(realsense_fall.RealSenseFall)
     node.processor = SimpleNamespace(tracker=tracker, dismiss_fall_alert=lambda key=None: tracker.dismiss_fall_alert())
-    node.watches = {}
+    node.watches, node.fallen = {}, None
     node.get_logger = lambda: SimpleNamespace(info=lambda text: None)
     sure = []
 
@@ -106,7 +106,7 @@ def test_falling_out_of_view_is_still_asked(watch):
 
 
 def test_fall_while_overlapping_someone_only_asks(watch):
-    """두 사람이 겹쳐 보이면 관절과 거리가 섞일 수 있어 가족에게 바로 알리지 않고 묻기만 한다."""
+    """두 사람이 겹쳐 보이면 관절과 거리가 섞일 수 있어 확실한 낙상으로 보내지 않는다. 안부부터 묻게 한다."""
     watch.see(LIE, 7, crowded=True)
     assert watch.sure == [UNMEASURED_CONFIDENCE]
 

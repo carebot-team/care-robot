@@ -8,7 +8,7 @@ from types import ModuleType, SimpleNamespace
 
 import pytest
 
-from care_perception.fall_watch import CONFIRMED, FallWatch
+from care_perception.fall_watch import CONFIRMED, FallWatch, fallen_angle
 from care_perception.people_views import PeopleViews, match_bodies
 
 np = pytest.importorskip("numpy")
@@ -134,6 +134,16 @@ def test_two_people_standing_or_crossing_is_not_a_fall(camera):
     for step in range(40):
         camera.see([(150 + 7 * step, 440, 330, standing, 2.0), (420 - 7 * step, 420, 300, standing, 2.6)], 0.1)
     assert camera.confirmed() == []
+
+
+def test_posture_of_the_fallen_person_is_kept_until_the_end():
+    """안부에 대답이 없을 때 아직 누워 있는지 알아야 가족에게 알린다."""
+    helper, fallen = {"key": 1, "torso_angle": 5.0}, {"key": 2, "torso_angle": 85.0}
+    assert fallen_angle([helper, fallen], 2) == 85.0
+    assert fallen_angle([helper, dict(fallen, torso_angle=None)], 2) is None   # 가려짐. 서 있는 사람 것을 보내지 않는다
+    assert fallen_angle([helper, dict(fallen, key=9)], 2) == 85.0              # 번호가 새로 바뀜
+    assert fallen_angle([helper], 2) is None
+    assert fallen_angle([helper, fallen], None) is None
 
 
 # ---------- 얼굴 ----------

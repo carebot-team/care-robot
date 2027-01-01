@@ -16,7 +16,7 @@ from sensor_msgs.msg import CameraInfo, Image
 from std_msgs.msg import String
 
 from care_interfaces.msg import FallEvent, InteractionState, Person, RobotAction
-from care_perception.fall_watch import CONFIRMED, FallWatch, fall_position
+from care_perception.fall_watch import CONFIRMED, FallWatch, fall_position, fallen_angle
 from care_perception.lying_check import LyingCheck, ask_gemma
 
 
@@ -30,6 +30,7 @@ def read_image(np, message, dtype, channels=1):
         shape = (*shape, channels)
         strides = (message.step, channels * dtype.itemsize, dtype.itemsize)
     return np.ndarray(shape, dtype=dtype, buffer=message.data, strides=strides)
+FALLEN_S = 120.0              # 낙상을 알린 뒤 이만큼은 그 사람의 자세를 보낸다 (다가가기 60초 + 묻고 기다리기)
 
 
 class RealSenseFall(Node):
@@ -61,6 +62,7 @@ class RealSenseFall(Node):
         self.np = np
         self.processor = FallPoseProcessor(Path(self.get_parameter("engine").value).expanduser())
         self.watches = {}             # 사람마다 낙상을 언제 알릴지
+        self.fallen = None            # 마지막으로 낙상을 알린 (사람 key, 시각)
         self.camera_info = None
         self.last_warning = float("-inf")
         self.lying = None
@@ -106,6 +108,7 @@ class RealSenseFall(Node):
         """괜찮다고 하면 15초 경고 유지를 풀어, 그사이 다시 쓰러져도 새 낙상으로 알린다."""
         if action.type == RobotAction.FALL_OK:
             self.processor.dismiss_fall_alert()
+            self.fallen = None
             for watch in self.watches.values():
                 watch.reset()
 
@@ -154,13 +157,15 @@ class RealSenseFall(Node):
             self.check_lying(color.header, status, image)
 
     def publish_posture(self, status):
-        """상체 기울기(0도 똑바로, 90도 누움)를 5Hz로 보낸다. 여러 명이면 낙상을 알린 사람 것만 보낸다."""
+        """상체 기울기(0도 똑바로, 90도 누움)를 5Hz로 보낸다. 여러 명이면 낙상을 알린 사람 것만 보낸다.
+
+        안부를 묻고 대답이 없을 때 fall_response가 아직 누워 있는지 보는 값이라, 대응이 끝날 때까지 끊기면 안 된다.
+        """
         now = time.monotonic()
-        angle = status["torso_angle"]
-        if status["people"] != 1:
-            fallen = [p["torso_angle"] for p in status["persons"]
-                      if p["key"] in self.watches and self.watches[p["key"]].last_level == CONFIRMED]
-            angle = fallen[0] if len(fallen) == 1 else None
+        if self.fallen is not None and now - self.fallen[1] > FALLEN_S:
+            self.fallen = None
+        several = status["people"] > 1 or len(status["persons"]) > 1
+        angle = fallen_angle(status["persons"], self.fallen and self.fallen[0]) if several else status["torso_angle"]
         if now < self.next_posture_at or angle is None:
             return
         self.next_posture_at = now + 0.2
@@ -190,6 +195,8 @@ class RealSenseFall(Node):
                 self.processor.dismiss_fall_alert(person["key"])
             for level, confidence in events:
                 self.publish_event(header, fall_position(person), level, confidence)
+                if level == CONFIRMED:
+                    self.fallen = (person["key"], now)
         keys = {person["key"] for person in status["persons"]}
         self.watches = {key: watch for key, watch in self.watches.items() if key in keys}
 

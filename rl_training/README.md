@@ -135,6 +135,21 @@ rl_training\.venv\Scripts\python.exe rl_training\scripts\eval_storm.py `
 rl_training\.venv\Scripts\tensorboard.exe --logdir rl_training\runs
 ```
 
+#### STORM과 TD-MPC2를 함께 내보내기
+
+`--auto-export-onnx`는 STORM만 내보냅니다. TD-MPC2까지 로봇에서 쓰려면 같은 체크포인트를 `--with-tdmpc2`로 내보냅니다. TD-MPC2 없이 학습한 체크포인트(`--no-tdmpc2`)는 오류가 납니다.
+
+```powershell
+rl_training\.venv\Scripts\python.exe rl_training\export\export_onnx.py --with-tdmpc2 `
+  --checkpoint rl_training\checkpoints\storm_4070s_best.pt --output rl_training\checkpoints\storm_tdmpc2.onnx
+```
+
+- STORM이 행동 6개 중 하나를 고르고, TD-MPC2가 거리·목 좌우·목 상하·표현 세기·속도 5개 값을 다듬습니다. 마지막에는 그대로 `SafetyShield`를 거칩니다.
+- 로봇에서는 `care_policy_node`의 `onnx_path`만 이 파일로 바꿉니다. STORM만 든 파일도 그대로 쓸 수 있습니다.
+- `tdmpc2_blend`로 TD-MPC2 비율을 정합니다. `0.0`이면 STORM 값 그대로, `1.0`이면 TD-MPC2 값만 쓰고, 정하지 않으면 학습 때 비율을 씁니다. `0.0`이어도 계산은 하므로 CPU를 아끼려면 STORM만 든 파일을 씁니다.
+- `/rl/shadow_decision`의 `tdmpc2_change`에서 TD-MPC2가 바꾼 양을 볼 수 있습니다.
+- 지금 노드가 밖으로 보내는 값은 속도 제한과 표정·몸짓입니다. 목 각도, 거리, 팔 6축 표현 동작은 아직 보내지 않습니다.
+
 ---
 
 ## 4. 3D Gazebo Harmonic + ROS 2 Jazzy 실시간 시뮬레이션 (WSL2 Ubuntu 24.04)

@@ -38,6 +38,7 @@ from rl_training.common.schema import (
     DEPTH_GRID_SIZE,
     ESP32_FACES,
     GEMMA_SCHEMA_VERSION,
+    NUM_INTENTS,
     QWEN_SCENE_ACTIONS,
     TOTAL_ACTION_DIM,
     CameraPerceptionPacket,
@@ -359,6 +360,7 @@ class PolicyRuntimeAdapter:
         log_dir: Path | None = None,
         providers: list[str] | None = None,
         num_threads: int = 2,
+        tdmpc2_blend: float | None = None,
     ) -> None:
         self.aggregator = StateAggregator()
         self.shield = SafetyShield(delegate_confirmed_fall=delegate_confirmed_fall)
@@ -414,6 +416,15 @@ class PolicyRuntimeAdapter:
             self.prev_prior_logits = np.zeros((1, int(p_shape[1]), int(p_shape[2])), dtype=np.float32)
         else:
             self.prev_prior_logits = np.zeros((1, 16, 16), dtype=np.float32)
+
+        # Only files exported with --with-tdmpc2 have these inputs; a STORM-only file runs as before
+        self.has_tdmpc2 = "mppi_noise" in self.input_names
+        self.tdmpc2_blend = 0.0
+        self.tdmpc2_change = np.zeros(TOTAL_ACTION_DIM - NUM_INTENTS, dtype=np.float32)  # what it changed last tick
+        if self.has_tdmpc2:
+            trained_blend = float(self.session.get_modelmeta().custom_metadata_map.get("mppi_blend", 0.0))
+            self.tdmpc2_blend = float(np.clip(trained_blend if tdmpc2_blend is None else tdmpc2_blend, 0.0, 1.0))
+            self._mppi_rng = np.random.default_rng()
 
         self.prev_action = np.zeros((TOTAL_ACTION_DIM,), dtype=np.float32)
         self.token_history = np.zeros((1, self.context_len, self.d_model), dtype=np.float32)
@@ -1116,10 +1127,15 @@ class PolicyRuntimeAdapter:
             feed["prev_prior_logits"] = self.prev_prior_logits
         if self.use_depth_cnn:
             feed["depth_grid"] = depth_grid[None, :, :, :]
+        if self.has_tdmpc2:
+            feed["mppi_noise"] = self._mppi_rng.standard_normal(self.input_names["mppi_noise"], dtype=np.float32)
+            feed["mppi_blend"] = np.array([self.tdmpc2_blend], dtype=np.float32)
 
         outputs = self.session.run(None, feed)
         raw_action = np.asarray(outputs[0][0], dtype=np.float32)
         self.token_history = np.asarray(outputs[1], dtype=np.float32)
+        if self.has_tdmpc2:
+            self.tdmpc2_change = (raw_action - np.asarray(outputs[4][0], dtype=np.float32))[NUM_INTENTS:]
         if len(outputs) >= 4:
             self.prev_prior_logits = np.asarray(outputs[2], dtype=np.float32)
             raw_surprise = float(np.asarray(outputs[3]).reshape(-1)[0])
@@ -1204,6 +1220,8 @@ class CarePolicyNode(Node):  # pragma: no cover - requires ROS 2 Jazzy + care_in
         self.declare_parameter("rlpd_log_dir", "logs/rlpd")
         self.declare_parameter("tick_hz", 10.0)
         self.declare_parameter("onnx_threads", 2)
+        # TD-MPC2's share of the continuous values: 0.0 off .. 1.0 full, negative = the value saved in the file
+        self.declare_parameter("tdmpc2_blend", -1.0)
         self.declare_parameter("scan_topic", "/scan")
 
         onnx_path = Path(str(self.get_parameter("onnx_path").value))
@@ -1212,6 +1230,7 @@ class CarePolicyNode(Node):  # pragma: no cover - requires ROS 2 Jazzy + care_in
         log_dir = Path(str(self.get_parameter("rlpd_log_dir").value))
         tick_hz = float(self.get_parameter("tick_hz").value)
         scan_topic = str(self.get_parameter("scan_topic").value)
+        tdmpc2_blend = float(self.get_parameter("tdmpc2_blend").value)
 
         self.adapter = PolicyRuntimeAdapter(
             onnx_path=onnx_path,
@@ -1219,6 +1238,7 @@ class CarePolicyNode(Node):  # pragma: no cover - requires ROS 2 Jazzy + care_in
             delegate_confirmed_fall=delegate_fall,
             log_dir=log_dir,
             num_threads=int(self.get_parameter("onnx_threads").value),
+            tdmpc2_blend=None if tdmpc2_blend < 0.0 else tdmpc2_blend,
         )
 
         # Exact QoS per docs/architecture.md 4.2 (default depth=10; transient_local ONLY for expression & interaction/state)
@@ -1263,7 +1283,8 @@ class CarePolicyNode(Node):  # pragma: no cover - requires ROS 2 Jazzy + care_in
         self.create_timer(1.0 / tick_hz, self._on_tick)
         self.get_logger().info(
             f"CarePolicyNode started (care_interfaces v1 | shadow_mode={shadow_mode} | "
-            f"delegate_confirmed_fall={delegate_fall} | onnx={onnx_path})"
+            f"delegate_confirmed_fall={delegate_fall} | onnx={onnx_path} | "
+            f"tdmpc2={f'{self.adapter.tdmpc2_blend:.2f}' if self.adapter.has_tdmpc2 else 'none'})"
         )
 
     def _now_sec(self) -> float:
@@ -1407,6 +1428,8 @@ class CarePolicyNode(Node):  # pragma: no cover - requires ROS 2 Jazzy + care_in
                 "gaze": cmd.robot_gaze,
                 "motion_style": cmd.motion_style,
                 "speed_scale": round(cmd.speed_scale, 2),
+                # dist, neck yaw, neck pitch, expressiveness, speed: final minus STORM's own values
+                "tdmpc2_change": [round(float(v), 3) for v in self.adapter.tdmpc2_change],
                 "activity_confidence": round(cmd.activity_confidence, 2),
                 "hesitation_pause": cmd.hesitation_pause,
                 "tremble_intensity": round(cmd.tremble_intensity, 2),

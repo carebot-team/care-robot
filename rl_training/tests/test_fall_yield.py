@@ -159,7 +159,8 @@ def node(monkeypatch):
     )
     emotion = SimpleNamespace(caution=0.0, env_familiarity=1.0, wm_surprise=0.0, intimacy=0.5)
     node.adapter = SimpleNamespace(
-        shadow_mode=False, step=lambda now: node.cmd, aggregator=SimpleNamespace(camera=camera, emotion=emotion)
+        shadow_mode=False, step=lambda now: node.cmd, aggregator=SimpleNamespace(camera=camera, emotion=emotion),
+        tdmpc2_change=(0.0,) * 5,
     )
     node._now_sec = lambda: node.now
     node.get_logger = lambda: SimpleNamespace(info=lambda text: None)

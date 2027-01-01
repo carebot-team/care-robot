@@ -23,13 +23,15 @@ from typing import Any
 
 import numpy as np
 import torch
+import torch.nn as nn
 import torch.nn.functional as F
 
-from rl_training.common.schema import CONT_ACTION_DIM, NUM_INTENTS, STATE_DIM, TOTAL_ACTION_DIM
+from rl_training.common.schema import CONT_ACTION_DIM, NUM_INTENTS, STATE_DIM, TOTAL_ACTION_DIM, HighLevelIntent
 from rl_training.world_model.expressive_motion import ExpressiveMotionOutput, ExpressiveStyleScheduler
 from rl_training.world_model.storm import (
     StormActorCritic,
     StormConfig,
+    StormDeployPolicy,
     StormWorldModel,
     load_storm_checkpoint,
 )
@@ -67,6 +69,18 @@ def extract_intent_onehot(actions: torch.Tensor) -> torch.Tensor:
     """Convert raw 11D action tensor's first 6 intent scores into clean one-hot (..., 6)."""
     idx = actions[..., :NUM_INTENTS].argmax(dim=-1)
     return F.one_hot(idx, num_classes=NUM_INTENTS).to(dtype=actions.dtype)
+
+
+def safety_caution_scale(state: torch.Tensor, intent_onehot: torch.Tensor) -> torch.Tensor:
+    """Safe-MPPI safety weight multiplier (B,) from the robot's current caution (obs[47]).
+
+    NEVER amplifies stranger-caution drag when RL is checking a fall or fall_prob/worry is high!
+    """
+    caution = torch.clamp(state[:, 47], 0.0, 1.0)
+    urgent = (
+        (intent_onehot[:, HighLevelIntent.CHECK_FALL_AROUND] > 0.5) | (state[:, 8] >= 0.45) | (state[:, 28] >= 0.65)
+    )
+    return torch.where(urgent, torch.ones_like(caution), 1.0 + 1.5 * caution)
 
 
 def load_tdmpc2_checkpoint(
@@ -212,13 +226,7 @@ class HybridStormTDMPC2:
         if self.planner is not None and blend > 1e-4:
             storm_cont = act_t[:, NUM_INTENTS:]
             prev_cont = prev_action[:, NUM_INTENTS:]
-            # Adapt safety penalty dynamically from robot's current caution (obs[47]),
-            # but NEVER amplify stranger-caution drag when RL is checking a fall or fall_prob/worry is high!
-            caution_now = float(torch.clamp(state[0, 47], 0.0, 1.0).item())
-            fall_prob_now = float(torch.clamp(state[0, 8], 0.0, 1.0).item())
-            worry_now = float(torch.clamp(state[0, 28], 0.0, 1.0).item())
-            is_check_fall = bool(int(act_t[0, :NUM_INTENTS].argmax().item()) == 4)
-            caution_scale = 1.0 if (is_check_fall or fall_prob_now >= 0.45 or worry_now >= 0.65) else (1.0 + 1.5 * caution_now)
+            caution_scale = safety_caution_scale(state, intent_oh)
             td_sdim = int(self.tdmpc2.cfg.state_dim) if self.tdmpc2 is not None else state.shape[-1]
             td_state = state[..., :td_sdim] if state.shape[-1] > td_sdim else state
             mppi_cont, td_info = self.planner.plan(
@@ -322,3 +330,51 @@ class HybridStormTDMPC2:
                 maturity = min(1.0, max(0.0, td_upd / 200.0))
                 eff_blend = float(td_cfg.mppi_blend) * maturity
         return cls(wm, ac, td_model, mppi_blend=eff_blend, use_safe_mppi=use_safe_mppi), storm_cfg, td_cfg
+
+
+class HybridDeployPolicy(nn.Module):
+    """STORM + TD-MPC2 in one static-shape graph for ONNX deployment on Jetson Orin.
+
+    STORM picks the intent and a continuous proposal, TD-MPC2 Safe-MPPI refines the 5 continuous values.
+    Same tick as `HybridStormTDMPC2.act(deterministic=True)` without the expressive motion actor.
+    `mppi_blend` is an input, so the robot can lower TD-MPC2's share or turn it off (0.0) without a new file.
+    """
+
+    def __init__(self, wm: StormWorldModel, ac: StormActorCritic, tdmpc2: TDMPC2WorldModel) -> None:
+        super().__init__()
+        self.storm = StormDeployPolicy(wm, ac)
+        self.tdmpc2 = tdmpc2
+        self.planner = SafeMPPIPlanner(tdmpc2)
+
+    def noise_shape(self) -> tuple[int, int, int, int, int]:
+        cfg = self.tdmpc2.cfg
+        return (cfg.num_iterations, 1, cfg.num_samples, cfg.horizon, cfg.action_dim)
+
+    def forward(
+        self,
+        state: torch.Tensor,
+        prev_action: torch.Tensor,
+        token_history: torch.Tensor,
+        prev_prior_logits: torch.Tensor,
+        mppi_noise: torch.Tensor,
+        mppi_blend: torch.Tensor,
+        depth_grid: torch.Tensor | None = None,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Return (raw_action, next_history, next_prior_logits, wm_surprise, storm_action)."""
+        storm_action, next_history, wm_surprise, h_t, z_flat = self.storm.choose_action(
+            state, prev_action, token_history, prev_prior_logits, depth_grid
+        )
+        intent = extract_intent_onehot(storm_action)
+        storm_cont = storm_action[:, NUM_INTENTS:]
+        planned = self.planner.plan(
+            state[:, : self.tdmpc2.cfg.state_dim],
+            intent=intent,
+            storm_prior_action=storm_cont,
+            prev_action=prev_action[:, NUM_INTENTS:],
+            caution_scale=safety_caution_scale(state, intent),
+            noise=mppi_noise,
+        )
+        cont = torch.clamp((1.0 - mppi_blend) * storm_cont + mppi_blend * planned, -1.0, 1.0)
+        raw_action = torch.cat([storm_action[:, :NUM_INTENTS], cont], dim=-1)
+        # STORM predicts the next state from the action that is really executed
+        return raw_action, next_history, self.storm.next_prior(h_t, z_flat, raw_action), wm_surprise, storm_action

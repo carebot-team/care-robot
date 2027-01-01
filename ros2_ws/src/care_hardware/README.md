@@ -23,7 +23,7 @@ ros2 run care_hardware servo_node --ros-args -p use_mock:=false -p port:=/dev/tt
 
 | 보내는 토픽 | 내용 |
 |---|---|
-| `/joint_states` (`sensor_msgs/JointState`, 30Hz) | 관절 6개 각도(rad)·속도. URDF가 생기면 RViz에서 목·팔이 움직이는 것을 볼 수 있음 |
+| `/joint_states` (`sensor_msgs/JointState`, 30Hz) | 관절 6개 각도(rad)·속도. URDF가 생기면 RViz에서 목·팔이 움직이는 것을 볼 수 있음. 가짜 서보면 `header.frame_id`가 `mock_servo` |
 
 가짜 서보는 모터 대신 각도만 계산해서, 움직이는 동안 1초마다 로그에 찍습니다. 속도 제한(기본 120°/s)도 실제처럼 적용합니다.
 

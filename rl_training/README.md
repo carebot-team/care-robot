@@ -160,7 +160,7 @@ rl_training\.venv\Scripts\python.exe rl_training\export\export_onnx.py --with-td
 
 - 정책 노드는 보내기만 합니다. 받는 코드가 생기기 전까지 로봇의 목과 거리는 지금과 똑같이 움직입니다.
 - 낙상 대응 중에는 보내지 않습니다. 받는 쪽은 값이 끊기면 원래 동작으로 돌아가야 합니다.
-- 정책 노드는 `/joint_states`로 실제 목 각도를 받습니다. 서보 노드가 꺼져 있으면 목 각도를 보내지 않습니다.
+- 정책 노드는 `/joint_states`로 실제 목 각도를 받습니다. 서보 노드가 꺼져 있거나 가짜 서보(`use_mock:=true`)면 정면을 보는 것으로 치고, 목 각도를 보내지 않습니다.
 - 목 각도만 끄려면 정책 노드를 `-p send_neck:=false`로 켭니다.
 
 ---

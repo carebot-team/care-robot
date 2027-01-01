@@ -131,7 +131,7 @@ care-robot/
 - 정책 노드가 10Hz로 보내는 숫자 토픽도 약속 v1에 없다. 자세한 내용은 `rl_training/README.md` 3.3에 있다.
   - `/robot/neck_target` (`sensor_msgs/JointState`): 정책 노드 → hardware. 목 목표 각도. 받는 코드는 아직 없다
   - `/emotion/approach_distance` (`std_msgs/Float32`): 정책 노드 → navigation. 사람 앞에 멈출 거리(m). 받는 코드는 아직 없다
-  - `/joint_states`는 정책 노드도 받아 실제 목 각도를 쓴다
+  - `/joint_states`는 정책 노드도 받아 실제 목 각도를 쓴다. 가짜 서보가 보낸 것(`header.frame_id`가 `mock_servo`)은 쓰지 않는다
   - Gazebo 시뮬레이터에서만 쓰는 토픽은 이 목록에 넣지 않았다
 
 ### 4.3 메시지 요약

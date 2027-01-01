@@ -49,6 +49,8 @@ class ServoNode(Node):
         self.declare_parameter("log_every_s", 1.0)
 
         use_mock = self.get_parameter("use_mock").value
+        # 가짜 각도는 카메라가 실제로 돈 것이 아니므로, 받는 쪽이 구분하게 /joint_states의 frame_id로 알린다
+        self.joint_frame = "mock_servo" if use_mock else ""
         rate = self.get_parameter("rate_hz").value
         if not rate > 0:
             raise ValueError(f"rate_hz는 0보다 커야 합니다 (받은 값 {rate})")
@@ -102,6 +104,7 @@ class ServoNode(Node):
 
         state = JointState()
         state.header.stamp = self.get_clock().now().to_msg()
+        state.header.frame_id = self.joint_frame
         state.name = list(JOINTS)
         state.position = [math.radians(positions[n]) for n in JOINTS]
         state.velocity = [math.radians(velocity[n]) for n in JOINTS]

@@ -78,6 +78,24 @@ def test_without_servos_the_head_is_forward(robot):
     assert not robot.adapter.neck_known(robot.now + 1.0)
 
 
+def test_mock_servo_angles_are_not_taken_as_the_real_neck(robot):
+    """The mock servo only calculates: the camera still looks forward, so its angle must not move the person."""
+    node = SimpleNamespace(adapter=robot.adapter, _now_sec=lambda: 100.0)
+    msg = SimpleNamespace(header=SimpleNamespace(frame_id="mock_servo"), name=[NECK_PAN, NECK_TILT], position=[1.0, 0.0])
+    person = {"person_id": "elder", "id_confidence": 0.9, "x": 0.0, "y": 0.0, "z": 1.5}
+    for frame, known, bearing in (("mock_servo", False, 0.0), ("", True, 1.0)):
+        msg.header.frame_id = frame
+        CarePolicyNode._on_joints(node, msg)
+        robot.adapter.ingest_person_array(100.0, CAMERA, [person])
+        assert robot.adapter.neck_known(100.0) is known
+        assert robot.adapter.aggregator.camera.bearing_rad == pytest.approx(bearing)
+
+
+def test_servo_node_uses_the_same_mock_mark():
+    source = (ROOT / "ros2_ws/src/care_hardware/care_hardware/servo_node.py").read_text(encoding="utf-8")
+    assert f'"{care_policy_node.MOCK_SERVO_FRAME}" if use_mock' in source
+
+
 def test_messages(monkeypatch):
     monkeypatch.setattr(care_policy_node, "JointState", lambda: SimpleNamespace(header=SimpleNamespace()), raising=False)
     monkeypatch.setattr(care_policy_node, "Float32", lambda data: data, raising=False)

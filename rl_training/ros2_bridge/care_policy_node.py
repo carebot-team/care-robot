@@ -100,6 +100,8 @@ except ImportError:  # pragma: no cover - Windows host without rclpy
 # care_hardware/servo_motion.py joints. Yaw + is left on both sides, but + tilt looks DOWN there and UP in the policy
 NECK_PAN_JOINT = "neck_pan_joint"
 NECK_TILT_JOINT = "neck_tilt_joint"
+# servo_node puts this in /joint_states header.frame_id when it has no motors: the camera did not really turn
+MOCK_SERVO_FRAME = "mock_servo"
 # person_approach.py never stops closer than this
 MIN_APPROACH_DIST_M = 0.7
 
@@ -1365,6 +1367,8 @@ class CarePolicyNode(Node):  # pragma: no cover - requires ROS 2 Jazzy + care_in
             self.adapter.ingest_scene_context(self._now_sec(), payload)
 
     def _on_joints(self, msg: Any) -> None:
+        if msg.header.frame_id == MOCK_SERVO_FRAME:
+            return
         self.adapter.ingest_neck(self._now_sec(), list(msg.name), list(msg.position))
 
     def _publish_neck_and_distance(self, cmd: RobotCommand, now_sec: float, stamp: Any) -> None:

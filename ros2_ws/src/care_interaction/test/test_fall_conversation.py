@@ -113,6 +113,10 @@ def robot(tmp_path, monkeypatch):
         actions = results
         executor = spinner
 
+        def show_face(self):
+            """얼굴이 보여야 인사하므로, 인사 시험에서는 얼굴이 보인다고 한다"""
+            talker.wait_to_know = lambda: (talker.observation(), True)
+
         def detect_fall(self, *script, position=float("nan"), confidence=1.0):
             self.rt.script.extend(script)
             until(lambda: falls.get_subscription_count() and talker.count_publishers("/emotion/action"))
@@ -251,6 +255,7 @@ def test_emergency_is_heard_without_call(robot):
 
 
 def test_greeting_can_be_answered_without_call(robot):
+    robot.show_face()
     robot.node.on_action(RobotAction(type=RobotAction.GREET))
     until(lambda: robot.rt.said)
     hear(robot, "안녕")
@@ -327,6 +332,7 @@ def test_greet_is_not_repeated_right_after_opener(robot):
 
 
 def test_opener_is_not_repeated_right_after_greet(robot):
+    robot.show_face()
     robot.rt.SAME_OPENER_GAP = 300
     robot.node.set_parameters([Parameter("proactive", value=True)])
     robot.node.on_action(GREET)
@@ -365,6 +371,7 @@ def test_no_opener_while_approaching_fallen_person(robot):
 
 
 def test_no_opener_after_help_until_alert_ends(robot, monkeypatch):
+    robot.show_face()
     monkeypatch.setattr(talk, "FALL_ALERT_S", 1.0)
     robot.detect_fall((0.1, "도와줘"))
     until(lambda: talk.FALL_HELP_TEXT in robot.rt.said)

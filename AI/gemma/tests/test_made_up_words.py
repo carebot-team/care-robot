@@ -41,6 +41,27 @@ class MadeUpWords(unittest.TestCase):
         for text in ("잠시 후에 올게", "잠시만", "잠시 쉬자"):
             self.assertFalse(made_up_caption(text), text)
 
+    def test_unsure_words_are_dropped(self):              # 1/2 아무 말도 안 했는데 "김희인님"
+        import voice_vision_chat_whisper as ww
+
+        class Recorder:
+            def __init__(self, mode):
+                pass
+            _start_recorder = _record_utterance = _stop_recorder = lambda self: None
+
+        class Engine:
+            def transcribe(self, audio, hint=None):
+                self.sure, text = audio
+                return text
+        engine = Engine()
+        runtime = SimpleNamespace(Listener=Recorder, make_line=lambda *a, **k: "", EMERGENCY=(), REPLY_MODE="slm")
+        hear = ww.install_whisper(runtime, engine)
+        for sure, text, kept in ((-1.4, "김희인님.", False), (-1.3, "잘생겼어.", False), (-0.73, "도와줘.", True), (-0.5, "음.", True), (-0.55, "두둑 깼긴 해도.", True),
+                                 (None, "김희인님.", True), (-1.8, "살려줘", True), (-1.8, "아파", True), (-2.0, "모비야", True)):
+            self.assertEqual(bool(hear((sure, text))), kept, (sure, text))
+        engine.keep_unsure = lambda: True                 # 넘어지신 뒤의 작은 대답
+        self.assertTrue(hear((-1.4, "괜찮아")))
+
     def test_talking_about_the_news_is_kept(self):
         for text in ("감사합니다", "MBC 뉴스 틀어 줘", "오늘 뉴스 뭐 나왔어?", "뉴스 봤어?", "나는 김성현입니다", "좋아요",
                      "이 노래 좋아요", "다음에 또 만나요", "자막 좀 키워 줘", "뉴스 보고 싶어"):

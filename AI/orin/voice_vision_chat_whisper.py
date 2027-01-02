@@ -312,6 +312,12 @@ def made_up_loop(text):
     return False
 
 
+# Whisper가 스스로 매긴 확신(avg_logprob)이 이보다 낮으면 소음에서 지어낸 말로 보고 버린다. 1/2에 쟀다:
+# 또렷한 말과 일부러 흐린 말 40개는 모두 -0.73 이상, 멀리서 웅성거리는 소리로 지어낸 말 5개는 모두 -1.31 이하였다
+# (가빈이 아무 말도 안 했는데 "김희인님"에 대답했다)
+LOW_SURE = -1.0
+KEEP_HEARD = re.compile(r"모비|도와|살려|아파|넘어|쓰러|못 ?일어|숨|119|일일구")      # 놓치면 안 되는 말은 확신이 낮아도 듣는다
+
 STT_MAX_SAMPLES = 16000 * 12
 STT_MAX_NEW_TOKENS = 128    # 12초 안에 할 수 있는 말보다 넉넉한 길이. 지어낸 말을 오래 받아쓰지 않게 끊는다
 STT_MAX_HINT_CHARS = 512
@@ -355,6 +361,8 @@ class BackupEar:
 class WhisperEngine:
     model = None        # 이 기기에서 돌리는 모델. 외부 STT만 쓰면 없음
     ear = None          # 끊겼을 때 쓸 가벼운 받아쓰기
+    sure = None         # 방금 받아쓴 말의 확신. 모르면 None
+    keep_unsure = staticmethod(lambda: False)      # 확신이 낮아도 들어야 할 때인지 (넘어지신 뒤). 대화 노드가 넣는다
 
     def __init__(self, model, *, remote_url=None, log_transcript=True, cpu_threads=0, device="cpu"):
         self.remote_url = (os.environ.get("STT_URL", "") if remote_url is None else remote_url).strip()
@@ -407,13 +415,17 @@ class WhisperEngine:
 
     def transcribe(self, audio, hint=None):
         started = time.monotonic()
+        self.sure = None
         remote = bool(self.remote_url) and (self.model is None and self.ear is None or self.remote_alive())
         text = self.transcribe_remotely(audio, hint or listening_hint()) if remote else None
         if text and not hint and only_hint(text):
+            sure = self.sure
             plain = self.transcribe_remotely(audio, PLAIN_HINT)
             if plain is not None and likeness(text, unslur(plain)) < HINT_ALIKE:
                 print("  [Whisper] 힌트에서 지어낸 말로 보고 힌트 없이 다시 받아씀", flush=True)
                 text = plain
+            else:
+                self.sure = sure
         if text is None:                       # 외부가 없거나 끊김
             remote = False
             text = self.transcribe_with_ear(audio) if self.ear else None
@@ -440,6 +452,8 @@ class WhisperEngine:
             temperature=0.0, condition_on_previous_text=False,
             without_timestamps=True, vad_filter=False, initial_prompt=hint, **self.limit,
         )
+        segments = list(segments)
+        self.sure = min((segment.avg_logprob for segment in segments), default=None)
         return " ".join(segment.text.strip() for segment in segments).strip()
 
     def transcribe_remotely(self, audio, hint):
@@ -459,6 +473,8 @@ class WhisperEngine:
                 result = json.loads(response.read(65536))
             if not isinstance(result, dict) or not isinstance(result.get("text"), str):
                 raise ValueError("외부 STT 응답에 텍스트가 없습니다.")
+            sure = result.get("sure")         # 예전 PC 서버는 보내지 않는다
+            self.sure = float(sure) if isinstance(sure, (int, float)) else None
             return result["text"].strip()
         except (OSError, ValueError) as error:
             now = time.monotonic()
@@ -492,6 +508,11 @@ def install_whisper(runtime, engine, audio_only=False, accept=None):
         text = unslur(short_laugh(text))
         if text and (made_up_loop(text) or made_up_caption(text) or echoed_hint(text)) and not emergency_text(text):
             print("  [Whisper] 소음에서 지어낸 말로 보고 버림", flush=True)
+            return ""
+        sure = getattr(engine, "sure", None)
+        if text and sure is not None and sure < LOW_SURE and not emergency_text(text) and not KEEP_HEARD.search(text) \
+                and not getattr(engine, "keep_unsure", lambda: False)():
+            print(f"  [Whisper] 확신이 낮아 버림 ({sure:.2f})", flush=True)
             return ""
         return accept(text, emergency_text(text)) if accept and text else text
 

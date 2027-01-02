@@ -156,7 +156,7 @@ class SttHandler(BaseHTTPRequestHandler):
             print(f"[STT] 받아쓰기 실패 · {type(error).__name__}", flush=True)
             self.send_json(500, {"error": "Transcription failed"})
             return
-        self.send_json(200, {"text": text})
+        self.send_json(200, {"text": text, "sure": getattr(self.server.engine, "sure", None)})
 
     def log_message(self, *_):
         pass

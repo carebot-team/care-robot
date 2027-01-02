@@ -103,7 +103,9 @@ class Conversation(Node):
         # 부르지 않은 말은 내용을 로그에 남기지 않는다
         engine = whisper.WhisperEngine(model, log_transcript="time" if self.gate.enabled else True)
         self.remember_asked = getattr(whisper, "remember_asked", lambda line: None)
+        engine.keep_unsure = lambda: self.gate.fall_reply or self.quiet_after_fall()      # 넘어지신 분의 작은 소리는 버리지 않는다
         whisper.install_whisper(self.rt, engine, accept=self.accept_voice)
+        self.stt_engine = engine
 
         rt = self.rt
         rt.memory_store.DB_FILE = str(runtime / rt.MEMORY_DB)
@@ -620,7 +622,8 @@ class Conversation(Node):
                 if not user_text:
                     continue
                 if self.gate.enabled:
-                    self.get_logger().info(f"들은 말 · {user_text}")
+                    sure = getattr(getattr(self, "stt_engine", None), "sure", None)
+                    self.get_logger().info(f"들은 말 · {user_text}" + ("" if sure is None else f" · 확신 {sure:.2f}"))
                 # 기다리는 동안 다른 노드의 CHECK_ON이 와도 낙상 노드가 대답을 받게, 기다리는 번호마다 보낸다
                 for reply_id in (sorted(self.check_ids | {action_id}) if fall_check else [action_id]):
                     self.publish_heard(user_text, reply_id)

@@ -468,6 +468,26 @@ def test_new_person_is_greeted_right_after_someone_known(robot, monkeypatch):
     assert len(robot.rt.said) == 2
 
 
+def test_new_face_is_asked_who_they_are(robot, monkeypatch):
+    """1/2 처음 보는 얼굴이 분명하면 일찍 여쭙고, 자리를 비우지 않고 사람이 바뀌어도 여쭌다."""
+    monkeypatch.setattr(talk, "STRANGER_SURE_S", 0.4)
+    monkeypatch.setattr(talk, "SWAP_QUIET_S", 0.5)
+    robot.rt.SAME_OPENER_GAP = robot.rt.PROACTIVE_COOLDOWN = robot.rt.QUIET_AFTER_TALK = 300
+    who, sure = ["ga_bin"], [False]
+    monkeypatch.setattr(robot.rt, "current_user_id", lambda st: who[0] if st else None)
+    robot.node.observation = lambda: {"present": True, "emotion": "neutral", "action": "none", "face": {"visible": True, "stranger": sure[0]}}
+    robot.node.set_parameters([Parameter("proactive", value=True)])
+    robot.node.people.came_at = time.time()
+    hear(robot, "모비야, 몇 시야?")
+    who[0] = None                                          # 아는 분이 고개를 돌려 잠깐 모르는 얼굴이 됐다
+    time.sleep(1.0)
+    assert len(robot.rt.said) == 1
+    sure[0] = True                                         # 정말 다른 분으로 바뀌었다
+    until(lambda: len(robot.rt.said) == 2, timeout=3)
+    time.sleep(1.0)
+    assert len(robot.rt.said) == 2                         # 한 번만 여쭌다
+
+
 def test_only_the_front_and_the_caller_are_heard(robot):
     """1/2 "정면 소리만 인식하게". 옆에서 부르셨으면 그쪽 말도 이어 듣는다."""
     def say(text, degrees):

@@ -49,6 +49,8 @@ EMOTION_MAX_AGE_S = 3.0
 FALL_RESULTS = (RobotAction.FALL_OK, RobotAction.FALL_HELP, RobotAction.FALL_URGENT, RobotAction.FALL_NO_RESPONSE)
 GREET_AGAIN_S = 3600.0   # 아는 분은 마지막으로 본 지 이만큼 지나야 다시 인사 (화장실에 다녀오신 정도로는 하지 않게)
 STRANGER_KNOW_S = 8.0    # 오신 지 이만큼 지나도 모르는 얼굴이면 처음 온 분으로 본다 (아는 얼굴을 확정하는 데 5~7초 걸린다)
+STRANGER_SURE_S = 5.0    # 처음 보는 얼굴이 분명하면 이만큼만 지나도 누구신지 여쭌다
+SWAP_QUIET_S = 3.0       # 앞사람과 이야기하던 중에 바뀌었으면 말이 끝나고 이만큼 조용할 때
 STARTING_KNOW_S = 30.0   # 막 켰을 때는 아는 얼굴을 확정하는 데 더 걸린다 (1/2 27초). 켜고 1분 동안은 이만큼 기다린다
 GREET_KNOW_S = 3.0       # 인사하기 전에 누구인지 알아볼 때까지 기다리는 시간 (켜자마자 아는 분께 처음 뵌 것처럼 인사하지 않게)
 FALL_OK_TEXT = "다행이에요. 불편한 곳이 생기면 바로 말씀해 주세요."
@@ -322,11 +324,11 @@ class Conversation(Node):
             st = self.observation()
             visible = bool(st and st["present"] and st["face"]["visible"])
             looks, seen = looks + 1, seen + visible
-            if (st is None or not st["present"] or (visible and self.rt.current_user_id(st))
+            if (st is None or not st["present"] or (visible and (self.rt.current_user_id(st) or st["face"].get("stranger")))
                     or time.monotonic() >= until
                     or not self.actions.empty() or self.stop_event.is_set()):
                 long_enough = time.monotonic() >= until and seen >= 0.7 * looks
-                return st, visible and (bool(self.rt.current_user_id(st)) or long_enough)
+                return st, visible and (bool(self.rt.current_user_id(st)) or long_enough or st["face"].get("stranger", False))
             if looks == 1 and not visible:
                 return st, False              # 기다리는 동안 말을 놓치지 않게, 얼굴이 보일 때만 기다린다
             time.sleep(0.1)
@@ -430,6 +432,9 @@ class Conversation(Node):
                 last_greeted[rt.current_user_id(st)] = time.time()
             else:
                 last_by_key["stranger"] = time.time()
+
+        def is_stranger(st):
+            return bool(st and rt.current_user_id(st) is None and (st.get("face") or {}).get("stranger"))
 
         def met_stranger_lately(st):
             """모르는 분께 방금 인사했는지. 아는 분께 한 인사와 따로 센다 (1/2 가빈에게 인사한 뒤 5분 동안 새로 온 분께 인사하지 않았다)"""
@@ -538,7 +543,8 @@ class Conversation(Node):
                         pending = None         # 오셔서 벌써 이야기를 나눴다
                     elif not opener_ok("appear") or (
                             not rt.current_user_id(st_now) and now - self.people.came_at < (
-                                STARTING_KNOW_S if time.monotonic() - self.started_at < 60 else STRANGER_KNOW_S)):
+                                STRANGER_SURE_S if is_stranger(st_now)
+                                else STARTING_KNOW_S if time.monotonic() - self.started_at < 60 else STRANGER_KNOW_S)):
                         with self.people.lock:
                             self.people.pending = self.people.pending or pending   # 아직 이르면 잊지 않고 조금 뒤에 인사한다
                         pending = None
@@ -562,12 +568,18 @@ class Conversation(Node):
                         pending = None
                     else:
                         pending = ("appear", st_now)
+                # 자리를 비우지 않고 아는 분에서 처음 보는 분으로 바뀌었다 (1/2 "얘가 안 물어보네?"). 이야기 중이면 말이 끊긴 틈에 여쭌다
+                swapped = (not pending and not fall_quiet and not checking and self.get_parameter("proactive").value and is_stranger(st_now)
+                           and st_now["present"] and not met_stranger_lately(st_now)
+                           and now - self.people.came_at >= STRANGER_SURE_S and now - max(last_talk, last_opener) > SWAP_QUIET_S)
+                if swapped:
+                    pending = ("appear", st_now)
                 worry = bool(pending) and pending[0] in WORRY_WAIT_S
                 if worry and st_now and pending[0] not in (st_now["action"], st_now["emotion"]):
                     pending, worry = None, False   # 말하거나 듣는 동안 가렸다가 이미 손을 떼셨다
                 worry_now = (worry and now - max(last_talk, last_opener) > WORRY_WAIT_S[pending[0]]
                              and now - last_by_key.get(pending[0], 0.0) >= rt.SAME_OPENER_GAP)
-                if pending and (worry_now or not worry and opener_ok(pending[0])):
+                if pending and (worry_now or swapped or not worry and opener_ok(pending[0])):
                     reason, st = pending
                     if reason == "appear":
                         greeted(st)

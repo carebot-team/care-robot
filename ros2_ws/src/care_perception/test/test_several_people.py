@@ -9,7 +9,7 @@ from types import ModuleType, SimpleNamespace
 import pytest
 
 from care_perception.fall_watch import CONFIRMED, FallWatch, fallen_angle
-from care_perception.people_views import PeopleViews, match_bodies
+from care_perception.people_views import PeopleViews, PersonView, match_bodies
 
 np = pytest.importorskip("numpy")
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "AI/orin"))
@@ -18,6 +18,23 @@ from person_mot import PersonMot, drop_duplicates  # noqa: E402
 ORIN = Path(__file__).resolve().parents[4] / "AI/orin"
 W, H = 640, 480
 RED, BLUE, NAVY = (0.0, 0.0, 200.0), (200.0, 0.0, 0.0), (60.0, 30.0, 30.0)
+
+
+# ---------- 처음 보는 얼굴 ----------
+def test_stranger_needs_clear_faces_in_a_row():
+    view = PersonView()
+    for _ in range(3):
+        view.look(0.12, 0.94)
+    assert not view.is_stranger()
+    view.look(0.55, 0.94)                 # 아는 얼굴과 닮았으면 처음부터 다시 센다
+    for _ in range(10):
+        view.look(0.20, 0.80)             # 가리거나 돌린 얼굴은 세지 않는다
+    assert not view.is_stranger()
+    for _ in range(4):
+        view.look(0.12, 0.94)
+    assert view.is_stranger()
+    view.look(0.70, 0.94)
+    assert not view.is_stranger()
 
 
 # ---------- 번호 ----------

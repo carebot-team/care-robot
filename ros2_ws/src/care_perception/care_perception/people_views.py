@@ -9,7 +9,7 @@ from collections import deque
 import math
 
 from care_perception.people_utils import (
-    JUDGMENT_KEEP, CoverEnd, FaceBaseline, FaceDisplay, FaceVote, IdentityVote,
+    CLEAR_DETECT_SCORE, JUDGMENT_KEEP, CoverEnd, FaceBaseline, FaceDisplay, FaceVote, IdentityVote,
 )
 
 MAX_PEOPLE = 3
@@ -23,6 +23,9 @@ FACE_WIDTH_M = (0.09, 0.25)   # 사진·TV 속 얼굴을 사람으로 세지 않
 GONE_S = 1.0              # 대표가 아닌 사람이 이만큼 안 보이면 나간 것으로 본다
 FORGET_S = 3.0
 NOWHERE = (math.nan, math.nan, math.nan)
+# 등록된 누구와도 닮지 않은 또렷한 얼굴이 이만큼 이어지면(1초에 한 번) 처음 보는 분이다.
+# 아는 얼굴은 보일 때 0.6~0.88이고, 가리거나 고개를 돌리면 얼굴 찾기 점수도 함께 떨어져서 세지 않는다
+STRANGER_LIKENESS, STRANGER_VOTES = 0.30, 4
 
 
 class PersonView:
@@ -35,6 +38,7 @@ class PersonView:
         self.face_vote, self.face_label = FaceVote(), ""
         self.cover_end = CoverEnd()
         self.likeness, self.known_at = None, float("-inf")   # 등록된 얼굴과 닮은 정도, 아는 얼굴로 마지막으로 보인 시각
+        self.strange = 0                 # 아무도 닮지 않은 또렷한 얼굴이 이어진 횟수
         self.judgments = deque(maxlen=JUDGMENT_KEEP)
         self.present_at = float("-inf")  # 사람이 있다고 마지막으로 확인한 시각 (얼굴 또는 Gemma 다수결)
         self.face_box, self.face_at = None, float("-inf")
@@ -55,6 +59,16 @@ class PersonView:
                     self.votes.clear()
                     self.doubt, self.others_face = False, 0
         return self.votes.add(raw)
+
+    def look(self, likeness, detected):
+        """또렷한 얼굴 한 장의 닮은 정도를 센다. 흐린 얼굴은 세지도 지우지도 않는다"""
+        if likeness >= STRANGER_LIKENESS:
+            self.strange = 0
+        elif detected >= CLEAR_DETECT_SCORE:
+            self.strange += 1
+
+    def is_stranger(self):
+        return self.strange >= STRANGER_VOTES
 
     def seen_at(self):
         return max(self.face_at, self.body_at)

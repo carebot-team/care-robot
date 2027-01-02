@@ -231,6 +231,10 @@ class PeopleTracker(Node):
                 view.last_vote_at = time.monotonic()
                 if embedding is not None:
                     view.vote(self.identity.compare_embedding(embedding))
+                    was = view.is_stranger()
+                    view.look(view.likeness, float(face["raw"][14]))
+                    if main and view.is_stranger() and not was:
+                        self.get_logger().info(f"처음 보는 얼굴 · 닮은 정도 {view.likeness:.2f}")
                     if multi:
                         self.views.remember(view)
                 elif view.body_at != now:    # 같은 번호의 몸이 보이면 뒤돌아 있어도 이름을 잊지 않는다
@@ -239,11 +243,11 @@ class PeopleTracker(Node):
         return people, jpeg, image
 
     def known_as(self, view):
-        """얼굴로 확정한 (person_id, 확신도)"""
+        """얼굴로 확정한 (person_id, 확신도). 모르는 분의 확신도는 처음 보는 얼굴이 분명하면 1, 아직 모르면 0이다"""
         stable = view.votes.stable if self.identity.profile_count else None
         if stable and stable["matched"]:
             return stable["user_id"], id_confidence(stable["score"])
-        return Person.UNKNOWN_ID, 0.0
+        return Person.UNKNOWN_ID, 1.0 if view.is_stranger() else 0.0
 
     def face_person(self, image, view, face, color):
         person_id, confidence = self.known_as(view)

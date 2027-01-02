@@ -104,7 +104,8 @@ class PeopleState:
         if first and first["person_id"] != self.unknown_id:
             identity = {"matched": True, "user_id": first["person_id"], "name": first["person_id"],
                         "score": first["id_confidence"]}
-        st["face"] = {"state": self.baseline.state, "identity": identity, "visible": bool(first and face_found(first))}
+        st["face"] = {"state": self.baseline.state, "identity": identity, "visible": bool(first and face_found(first)),
+                      "stranger": bool(first and identity is None and first["id_confidence"] >= 0.5)}      # 처음 보는 얼굴이 분명한지
         st["trend"] = self.trend_summary(list(self.timeline))
         return st
 

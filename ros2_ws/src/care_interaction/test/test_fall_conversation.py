@@ -419,6 +419,20 @@ def test_help_face_is_kept_then_released(robot, other, monkeypatch):
     assert other.shown[-1] == ("sleepy", "hold")
 
 
+def test_help_face_stays_while_still_lying(robot, other, monkeypatch):
+    """일어난 분께는 짧게, 계속 누워 계시면 더 오래 걱정 표정을 짓는다."""
+    monkeypatch.setattr(fall_response, "ALERT_HOLD_S", 0.5)
+    lying = [True]
+    monkeypatch.setattr(robot.response, "still_lying", lambda: lying[0])
+    robot.detect_fall((0.1, "도와줘"))
+    until(lambda: talk.FALL_HELP_TEXT in robot.rt.said)
+    time.sleep(1.5)
+    other.show("happy")
+    assert other.shown[-1] == ("worried", "follow")
+    lying[0] = False
+    until(lambda: other.shown[-1] == ("neutral", "hold"))
+
+
 def test_direction_is_sent_only_for_words_meant_for_the_robot(robot):
     sent = []
     robot.node.doa_pub.publish = lambda m: sent.append(talk.json.loads(m.data))

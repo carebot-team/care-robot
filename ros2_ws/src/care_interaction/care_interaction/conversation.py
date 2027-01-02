@@ -56,7 +56,7 @@ WAKE_TEXT = "네, 말씀하세요."
 SAME_WAY_RAD = math.radians(60)   # 보이는 사람과 이만큼 안에서 난 말은 그 사람의 말로 봄
 FALL_RESULT_WAIT_S = 1.0    # 낙상 대답을 보낸 뒤 care_emotion의 판정을 기다리는 시간
 FALL_CHECK_MAX_S = 60.0     # 안부를 물은 뒤 이 시간 동안 판정이 없으면(감정 노드 멈춤 등) 일반 대화로 돌아감
-FALL_ALERT_S = 120.0        # 도움 필요·무응답 뒤 먼저 말 걸지 않는 시간 (care_emotion이 걱정 표정을 지키는 시간과 같음)
+FALL_ALERT_S = 120.0        # 도움 필요·무응답 뒤 먼저 말 걸지 않는 시간 (걱정 표정은 care_emotion이 더 일찍 푼다)
 GREET_MAX_AGE_S = 10.0      # 듣거나 말하느라 이보다 늦어진 인사 요청은 버림
 
 

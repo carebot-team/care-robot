@@ -12,7 +12,7 @@ check_reply=False(Gazebo): 말하기가 끝나면 바로 되돌림 (대답은 fa
 가족 알림은 첫 번째에 대답이 없을 때 먼저 보내고 다시 묻는다. 그 뒤 괜찮다고 하시면 괜찮다는 알림을 이어서 보낸다.
   지금은 notify_family가 로그만 남긴다. 실제 전송을 넣을 때는 이 함수만 바꾼다 (오래 걸리면 다른 스레드에서).
 
-낙상 대응 중과 도움 필요·무응답 뒤 ALERT_HOLD_S 동안 다른 노드가 표정을 바꾸면 걱정 표정을 다시 보낸다.
+낙상 대응 중과 도움 필요·무응답 뒤 ALERT_HOLD_S 동안(계속 누워 있으면 LYING_HOLD_S까지) 다른 노드가 표정을 바꾸면 걱정 표정을 다시 보낸다.
 """
 
 import json
@@ -37,7 +37,8 @@ ASK_ONLY_CONFIDENCE = 0.5   # 누운 이유를 모름(자는 사람일 수 있�
 LYING_DEG = 60.0         # 상체가 이만큼 기울면 누운 자세 (pose_fall_runtime의 torso_angle과 같음)
 LYING_WINDOW_S = 3.0     # 최근 이 시간 동안의 자세로 판단
 LYING_MIN_SAMPLES = 5    # 자세는 1초에 5번 온다
-ALERT_HOLD_S = 120.0   # 도움 필요·무응답 뒤 걱정 표정을 지키는 시간 (touch_emotion의 fall_pause_s와 같음)
+ALERT_HOLD_S = 30.0    # 도움 필요·무응답 뒤 걱정 표정을 지키는 시간. 일어난 분께 2분은 너무 길었다 (1/2)
+LYING_HOLD_S = 120.0   # 계속 누워 계시면 걱정 표정을 지키는 최대 시간. 이 안에 "괜찮아"라고 하시면 가족에게 다시 알린다
 
 
 class FallResponse(Node):
@@ -66,6 +67,7 @@ class FallResponse(Node):
         self.sure = True                 # 무응답이면 가족에게 알릴 낙상인지
         self.alert = None                # 지켜야 할 표정 (face, gesture, gaze, target_person_id)
         self.alert_until = 0.0
+        self.ok_until = 0.0
         self.notified = False            # 이번 낙상으로 가족 알림을 보냈고 아직 괜찮다고 알리지 않았는지
         self.create_subscription(Expression, "/robot/expression", self.on_expression, state_qos)
         self.create_subscription(Utterance, "/interaction/heard", self.on_heard, 10)
@@ -89,7 +91,7 @@ class FallResponse(Node):
         """낙상 대응 중에 다른 노드가 표정을 바꾸면 걱정 표정으로 되돌린다. 우리가 보낸 것은 같은 값이라 걸러진다."""
         if self.alert is None or (msg.face, msg.gesture, msg.gaze, msg.target_person_id) == self.alert:
             return
-        if self.phase == "idle" and time.monotonic() >= self.alert_until:
+        if self.phase == "idle" and not self.holding_alert():
             self.alert = None
             return
         self.get_logger().info(f"낙상 대응 중 · 다른 노드의 표정({msg.face}) 대신 걱정 표정 유지")
@@ -192,9 +194,9 @@ class FallResponse(Node):
     def on_heard(self, utterance):
         if self.phase == "idle":
             # 대응이 끝난 뒤라도 걱정 표정을 지키는 동안 괜찮다고 하시면 풀고 다시 알린다
-            if self.notified and time.monotonic() < self.alert_until and classify(utterance.text) == "ok":
+            if self.notified and time.monotonic() < self.ok_until and classify(utterance.text) == "ok":
                 self.notify_ok(f"\"{utterance.text}\"")
-                self.alert_until = 0.0      # check_timeout이 곧 걱정 표정을 놓는다
+                self.alert_until = self.ok_until = 0.0      # check_timeout이 곧 걱정 표정을 놓는다
                 self.publish_action(RobotAction.FALL_OK)
             return
         # 녹음과 받아쓰기가 끝나기 전에 시간이 지나 다시 묻는 중이어도, 같은 낙상의 대답이면 쓴다
@@ -231,6 +233,11 @@ class FallResponse(Node):
         recent = [lying for at, lying in self.postures if now - at <= LYING_WINDOW_S]
         return len(recent) >= LYING_MIN_SAMPLES and sum(recent) >= 0.7 * len(recent)
 
+    def holding_alert(self):
+        """대응이 끝난 뒤 걱정 표정을 아직 지킬지. 계속 누워 계시면 LYING_HOLD_S까지 지킨다"""
+        now = time.monotonic()
+        return now < self.alert_until or (now < self.ok_until and self.still_lying())
+
     def on_touch(self, touch):
         """확실하지 않은 낙상은 로봇 머리를 만지면 괜찮은 것으로 본다. 거리로 확인한 낙상은 대답으로만 끝낸다."""
         if self.phase == "idle" or self.sure or touch.part != Touch.HEAD:
@@ -243,7 +250,7 @@ class FallResponse(Node):
         self.finish()
 
     def check_timeout(self):
-        if self.phase == "idle" and self.alert is not None and time.monotonic() >= self.alert_until:
+        if self.phase == "idle" and self.alert is not None and not self.holding_alert():
             # 다른 노드는 표정이 바뀔 때만 보내므로, 걱정 표정을 놓았다고 알려야 자기 표정을 다시 보낸다
             self.alert = None
             self.publish_expression("neutral", Expression.GAZE_HOLD)
@@ -281,6 +288,7 @@ class FallResponse(Node):
         self.person_id = ""
         if keep_alert:
             self.alert_until = time.monotonic() + ALERT_HOLD_S
+            self.ok_until = time.monotonic() + LYING_HOLD_S
         else:
             self.alert = None
             self.publish_expression("neutral", Expression.GAZE_HOLD)

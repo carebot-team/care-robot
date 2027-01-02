@@ -834,13 +834,17 @@ class StateTracker:
         return {"present": present, "emotion": emotion, "action": action, "event": self.event}
 
 
+# 사진 한 장으로는 손을 모은 것과 박수를, 팔짱과 안은 것을 구분하기 어렵다. 안 친 박수에 "박수 치시네요!"라고 했다 (1/2)
+NO_FIRST_WORD = ("clap", "hug")
+
+
 def opener_key(prev, cur):
     """상태 변화 → 먼저 말 걸 이유 (없으면 None)"""
     if cur is None or not cur["present"]:
         return None
     if prev is None or not prev["present"]:
         return "appear"
-    if cur["action"] != prev["action"] and cur["action"] in OPENERS:
+    if cur["action"] != prev["action"] and cur["action"] in OPENERS and cur["action"] not in NO_FIRST_WORD:
         return cur["action"]
     if cur["emotion"] != prev["emotion"] and cur["emotion"] in OPENERS:
         return cur["emotion"]

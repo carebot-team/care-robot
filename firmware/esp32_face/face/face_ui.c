@@ -11,8 +11,8 @@
 #include "robot_eyes.h"
 
 /* 배터리 부족 알림 — 가끔 지친 얼굴과 큰 배터리를 보여 주고 원래 표정으로 돌아온다 */
-#define ALERT_SHOW_MS   4000  /* 한 번 보여 주는 시간 */
-#define ALERT_PERIOD_MS 30000 /* 알림이 끝나고 다음 알림까지 */
+#define ALERT_SHOW_MS   5000  /* 한 번 보여 주는 시간 */
+#define ALERT_PERIOD_MS 10000 /* 알림이 끝나고 다음 알림까지 */
 #define ALERT_SETTLE_MS 3000  /* 표정이 막 바뀌었으면 이만큼은 그 표정을 보여 준다 */
 #define ALERT_TICK_MS   100
 

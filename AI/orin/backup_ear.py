@@ -6,6 +6,7 @@ Orin CPU의 Whisper small은 짧은 말에도 4.6초가 걸려(12/31 실측) 대
 """
 
 import base64
+import ctypes
 import json
 from pathlib import Path
 import re
@@ -19,6 +20,9 @@ RATE = 16000
 
 
 def load():
+    libc = ctypes.CDLL("libc.so.6")    # 모델을 읽을 때 잠깐 쓴 메모리를 쥐고 있지 않고 바로 돌려준다 (80MB 줄어듦)
+    libc.mallopt(-3, 65536)            # M_MMAP_THRESHOLD
+    libc.mallopt(-1, 131072)           # M_TRIM_THRESHOLD
     import sherpa_onnx
     ear = sherpa_onnx.OfflineRecognizer.from_sense_voice(
         model=str(MODEL / "model.int8.onnx"), tokens=str(MODEL / "tokens.txt"), language="ko", use_itn=True, num_threads=4)

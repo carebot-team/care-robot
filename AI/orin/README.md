@@ -180,6 +180,7 @@ python3 AI/gemma/experiments/type_talk.py --backup    # PC와 끊긴 것처럼 O
 | `orin/weather.py` | 날씨 질문을 해석하고 Open-Meteo 결과를 로봇이 읽을 수 있는 문장으로 정리합니다. |
 | `orin/pose_fall_runtime.py` | YOLO 관절 결과의 위치·각도·변화 속도로 자세와 낙상 의심 상태를 판단합니다. 공통 앱은 RGB 영상을 이 모듈에 전달해 관리자 화면에 상태를 표시합니다. |
 | `orin/person_mot.py` | YOLO가 찾은 몸에 사람마다 번호를 붙여 이어 줍니다(MOT). 낙상을 사람마다 따로 보고, 얼굴과 이름을 묶는 데 씁니다. 모델은 더 쓰지 않습니다. |
+| `orin/pose_onnx.py` | 낙상용 자세 모델을 TensorRT 대신 CPU로 돌립니다. 메모리가 모자랄 때 `~/mobi.sh engine:=$HOME/models/yolo11n-pose-320.onnx`로 켭니다. Orin에서 속도는 아직 재지 않았습니다. |
 | `orin/pose_tensorrt_test.py` | TensorRT 엔진을 로드하고 이미지 전처리, 관절 결과 해석, 화면 그리기를 제공합니다. 파일 이름에 `test`가 있지만 `orin/pose_fall_runtime.py`가 직접 가져다 쓰므로 낙상 기능에 필요합니다. |
 
 #### 선택 기능과 문제 확인

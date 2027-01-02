@@ -164,3 +164,40 @@ def test_person_lying_behind_a_standing_visitor_is_listed(monkeypatch):
     seen[:] = [visitor, sitting]
     assert processor.process_bgr(image, **frame)[1]["lying"] == []
     monkeypatch.delitem(sys.modules, "pose_fall_runtime")
+
+
+def test_onnx_model_runs_on_cpu_without_tensorrt(monkeypatch):
+    """메모리가 모자라 .onnx로 켜면 TensorRT를 부르지 않고 CPU로 돌린다."""
+    np, cv2 = pytest.importorskip("numpy"), pytest.importorskip("cv2")
+    used = {}
+
+    class Session:
+        def __init__(self, path, options, providers):
+            used["providers"] = providers
+
+        def get_inputs(self):
+            return [SimpleNamespace(name="images", shape=[1, 3, 320, 320])]
+
+        def get_outputs(self):
+            return [SimpleNamespace(shape=used["shape"])]
+
+        def run(self, outputs, feed):
+            assert feed["images"].shape == (1, 3, 320, 320)
+            return [np.zeros((1, 56, 2100), "f4")]
+
+    ort = ModuleType("onnxruntime")
+    ort.SessionOptions = lambda: SimpleNamespace(add_session_config_entry=lambda key, value: None)
+    ort.InferenceSession = Session
+    monkeypatch.setitem(sys.modules, "onnxruntime", ort)
+    monkeypatch.setitem(sys.modules, "tensorrt", None)          # 부르면 ImportError
+    for name in ("pose_tensorrt_test", "pose_fall_runtime", "pose_onnx"):
+        monkeypatch.delitem(sys.modules, name, raising=False)
+    monkeypatch.syspath_prepend(str(ORIN))
+    from pose_fall_runtime import FallPoseProcessor
+
+    used["shape"] = [1, 56, 8400]
+    with pytest.raises(RuntimeError):                            # 다른 크기로 만든 모델
+        FallPoseProcessor("pose.onnx")
+    used["shape"] = [1, 56, 2100]
+    _, result = FallPoseProcessor("pose.onnx").process_bgr(np.zeros((480, 640, 3), "u1"))
+    assert used["providers"] == ["CPUExecutionProvider"] and result["persons"] == []

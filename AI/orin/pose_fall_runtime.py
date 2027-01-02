@@ -575,7 +575,11 @@ class FallPoseProcessor:
         clear_hold: float = 1.0,
         missing_reset: float = 2.0,
     ) -> None:
-        self.pose = TensorRTPose(Path(engine_path))
+        if Path(engine_path).suffix == ".onnx":
+            from pose_onnx import OnnxPose
+            self.pose = OnnxPose(Path(engine_path))
+        else:
+            self.pose = TensorRTPose(Path(engine_path))
         self.confidence = confidence
         self.iou = iou
         self.keypoint_confidence = keypoint_confidence

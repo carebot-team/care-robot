@@ -25,8 +25,9 @@ if (( $(available) < need )); then
 fi
 (
     echo 1000 >/proc/self/oom_score_adj     # 메모리가 갑자기 바닥나면 리눅스가 낙상 감지 말고 이 모델부터 끄게 한다
-    # lazy-mode: 큰 표(2.7GB)를 메모리에 올리지 않고 저장장치에서 필요한 줄만 읽는다. 기본값은 4GB가 넘는 표에만 켜져서 직접 켠다
-    exec "$server" -m "$model" --load-mode mmap --lazy-mode on --mmproj "$eyes" --image-max-tokens 140 -c 2048 -np 1 -ngl 99 -b 256 -ub 128 --cache-ram 0 --jinja --host 127.0.0.1 --port "$port"
+    # lazy-mode: 큰 표(2.2GB)를 메모리에 올리지 않고 저장장치에서 필요한 줄만 읽는다. 기본값은 4GB가 넘는 표에만 켜져서 직접 켠다
+    # fit off: 남은 메모리를 보고 설정을 스스로 바꾸지 않게 한다 (Orin Nano에서 메모리가 남아도 켜다가 죽은 사례가 있다)
+    exec "$server" -m "$model" --load-mode mmap --lazy-mode on --fit off --mmproj "$eyes" --image-max-tokens 140 -c 2048 -np 1 -ngl 99 -b 256 -ub 128 --cache-ram 0 --jinja --host 127.0.0.1 --port "$port"
 ) >"$HOME/mobi_backup.log" 2>&1 &
 pid=$!
 trap 'kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null' EXIT

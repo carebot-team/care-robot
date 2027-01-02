@@ -10,9 +10,10 @@ from pathlib import Path
 import re
 import secrets
 import tempfile
+import sys
 import threading
 import time
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -304,10 +305,15 @@ class _Server(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
 
+    def handle_error(self, request, client_address):
+        if not isinstance(sys.exc_info()[1], ConnectionError):     # 탭을 닫아서 끊긴 것은 오류가 아니다
+            super().handle_error(request, client_address)
+
 
 def _handler_for(state):
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
+        disable_nagle_algorithm = True   # 머리말과 본문을 따로 보낼 때 본문이 최대 40ms씩 늦지 않게
 
         def log_message(self, *_):
             return
@@ -339,7 +345,7 @@ def _handler_for(state):
             if parsed.path in ("/frame.jpg", "/stream.mjpg") and not self._local_dashboard():
                 return self.send_error(403)
             if parsed.path == "/frame.jpg":
-                return self._frame()
+                return self._frame(parse_qs(parsed.query).get("after", ["0"])[0])
             if parsed.path == "/stream.mjpg":
                 return self._stream()
             path = "index.html" if parsed.path == "/" else parsed.path.lstrip("/")
@@ -388,22 +394,27 @@ def _handler_for(state):
             except Exception as e:
                 return self._json({"ok": False, "error": f"{type(e).__name__}: {e}"}, 500)
 
-        def _frame(self):
-            """브라우저가 처리할 수 있을 때 가장 최신 JPEG 한 장만 반환."""
+        def _frame(self, after):
+            """가장 최신 JPEG 한 장만 반환. after를 주면 그 번호보다 새 사진이 올 때까지 최대 1초 기다린다."""
+            after = int(after) if after.isdecimal() else 0
             with state.frame_ready:
-                if state.frame is None:
-                    state.frame_ready.wait(timeout=1.0)
+                if after > state.frame_number + 30:     # 모비를 다시 켜기 전의 번호
+                    after = 0
+                state.frame_ready.wait_for(lambda: state.frame is not None and state.frame_number > after, timeout=1.0)
                 frame = state.frame
                 frame_number = state.frame_number
             if not frame:
                 return self.send_error(503)   # 상태 줄에는 한글을 넣을 수 없다 (latin-1)
-            self.send_response(200)
-            self.send_header("Content-Type", "image/jpeg")
-            self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
-            self.send_header("Content-Length", str(len(frame)))
-            self.send_header("X-Frame-Number", str(frame_number))
-            self.end_headers()
-            self.wfile.write(frame)
+            try:
+                self.send_response(200)
+                self.send_header("Content-Type", "image/jpeg")
+                self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
+                self.send_header("Content-Length", str(len(frame)))
+                self.send_header("X-Frame-Number", str(frame_number))
+                self.end_headers()
+                self.wfile.write(frame)
+            except (BrokenPipeError, ConnectionResetError):     # 그사이 탭을 닫거나 영상을 숨김
+                self.close_connection = True
 
         def _stream(self):
             self.send_response(200)

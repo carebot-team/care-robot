@@ -8,9 +8,12 @@ let adminPin = "";
 let adminSubmitHandler = null;
 let refreshRunning = false;
 let videoEnabled = true;
-let frameLoading = false;
-let frameTimer = null;
-const FRAME_DELAY_MS = 30;  // 서버가 초당 15장까지 준비함. 느린 브라우저는 완료 후 다음 장을 받아 밀린 프레임이 쌓이지 않음
+let videoSession = null;     // 영상을 보는 동안의 AbortController
+let framesAsked = 0;         // 달라고 해 두고 아직 받지 못한 사진 수
+let lastAsked = 0;
+let lastShown = 0;
+const FRAMES_AHEAD = 3;
+const RESTARTED = 30;        // 사진 번호가 이보다 많이 줄면 모비를 다시 켠 것
 const emotionKo = {
   happy: "기쁨", sad: "슬픔", angry: "화남", surprised: "놀람",
   neutral: "평온", unknown: "판단 중"
@@ -30,7 +33,8 @@ function poseClass(state) {
 }
 
 function text(id, value, fallback = "--") {
-  $(id).textContent = value === null || value === undefined || value === "" ? fallback : value;
+  const shown = String(value === null || value === undefined || value === "" ? fallback : value);
+  if ($(id).textContent !== shown) $(id).textContent = shown;   // 같은 글자를 다시 쓰면 화면과 마우스 모양이 깜빡일 수 있다
 }
 function number(value) {
   return Number.isFinite(value) ? value.toFixed(2) : "--";
@@ -40,8 +44,7 @@ function service(id, online) {
 }
 
 function applyCameraView() {
-  const image = document.querySelector("#videoWrap img");
-  image.style.transform = `scale(${cameraZoom}) scaleX(${cameraMirrored ? -1 : 1})`;
+  $("cameraFeed").style.transform = `scale(${cameraZoom}) scaleX(${cameraMirrored ? -1 : 1})`;
   $("mirrorBtn").textContent = cameraMirrored ? "거울 모드" : "원본 방향";
   $("mirrorBtn").classList.toggle("active", cameraMirrored);
   $("mirrorBtn").setAttribute("aria-pressed", String(cameraMirrored));
@@ -66,39 +69,52 @@ async function refresh() {
   }
 }
 
-function scheduleFrame(delay = FRAME_DELAY_MS) {
-  if (frameTimer !== null) clearTimeout(frameTimer);
-  frameTimer = setTimeout(loadNextFrame, delay);
-}
-
-function loadNextFrame() {
-  frameTimer = null;
-  if (!videoEnabled || document.hidden || frameLoading) return;
-  const image = $("cameraFeed");
-  frameLoading = true;
-  const finish = (delay) => {
-    image.onload = null;
-    image.onerror = null;
-    frameLoading = false;
-    if (videoEnabled && !document.hidden) scheduleFrame(delay);
-  };
-  image.onload = () => finish(FRAME_DELAY_MS);
-  image.onerror = () => finish(500);
-  image.src = `/frame.jpg?t=${Date.now()}`;
+// 사진을 한 장씩 주고받으면 Wi-Fi가 조금만 느려도 오가는 시간만큼 끊긴다. 몇 장을 미리 달라고 해 두고,
+// 늦게 온 옛 사진은 버린다. 서버는 그때의 가장 새 사진을 주므로 밀린 사진이 쌓이지 않는다.
+async function requestFrame() {
+  const session = videoSession;
+  framesAsked += 1;
+  lastAsked = Math.max(lastAsked + 1, lastShown);
+  let wait = 0;
+  try {
+    const response = await fetch(`/frame.jpg?after=${lastAsked}`, {cache: "no-store", signal: session.signal});
+    if (!response.ok) throw new Error(response.status);
+    const number = Number(response.headers.get("X-Frame-Number"));
+    const picture = await createImageBitmap(await response.blob());
+    if (session === videoSession && (number > lastShown || number < lastShown - RESTARTED)) {
+      if (number < lastShown) lastAsked = number;      // 모비를 다시 켜서 번호가 처음부터 시작함
+      lastShown = number;
+      const canvas = $("cameraFeed");
+      if (canvas.width !== picture.width || canvas.height !== picture.height) {
+        canvas.width = picture.width;
+        canvas.height = picture.height;
+      }
+      canvas.getContext("2d").drawImage(picture, 0, 0);
+    }
+    picture.close();
+  } catch (_) {
+    wait = 500;
+  }
+  if (session !== videoSession) return;
+  if (wait) await new Promise(resolve => setTimeout(resolve, wait));
+  if (session !== videoSession) return;
+  framesAsked -= 1;
+  startVideoFrames();
 }
 
 function stopVideoFrames() {
-  if (frameTimer !== null) clearTimeout(frameTimer);
-  frameTimer = null;
-  const image = $("cameraFeed");
-  image.onload = null;
-  image.onerror = null;
-  image.removeAttribute("src");
-  frameLoading = false;
+  if (videoSession) videoSession.abort();
+  videoSession = null;
+  framesAsked = 0;
 }
 
 function startVideoFrames() {
-  if (latest?.video_available && videoEnabled && !document.hidden && !frameLoading && frameTimer === null) loadNextFrame();
+  if (!latest?.video_available || !videoEnabled || document.hidden) return;
+  if (!videoSession) {
+    videoSession = new AbortController();
+    lastAsked = lastShown;
+  }
+  while (framesAsked < FRAMES_AHEAD) requestFrame();
 }
 
 function render(data) {

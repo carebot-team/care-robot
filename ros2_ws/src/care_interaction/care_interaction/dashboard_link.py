@@ -64,7 +64,7 @@ def health(url, timeout=1.5):
         return False
 
 VIDEO_FPS = 15       # 카메라와 같은 속도
-VIDEO_QUALITY = 80   # 기본값 95보다 사진 한 장이 절반 이하라 Wi-Fi와 SSH 터널에서 덜 끊김
+VIDEO_QUALITY = 70   # 기본값 95보다 사진 한 장이 절반 이하라 Wi-Fi와 SSH 터널에서 덜 끊김
 
 
 class DashboardLink:

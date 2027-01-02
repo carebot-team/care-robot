@@ -183,6 +183,7 @@ python3 AI/gemma/experiments/type_talk.py --backup    # PC와 끊긴 것처럼 O
 | `orin/face_emotion.py` | 얼굴 검출과 HSEmotion 분류를 통해 표정과 변화 점수를 계산합니다. 대시보드의 현재 표정과 감정 그래프에 사용됩니다. |
 | `orin/guess_heard.py` | 받아쓴 말이 이상하면 소리가 비슷한 평소 말을 찾고, 앞 대화에 맞는 것을 대화 모델이 고르게 합니다. 위험한 말은 짐작하지 않습니다. |
 | `orin/memory_store.py` | SQLite에 사용자별 기억을 저장·조회합니다. 같은 기억의 중복 방지와 선제 대화에 사용할 기억 요약도 처리합니다. |
+| `orin/offices.py` | 지금 대통령과 국무총리 이름을 하루에 한 번 위키데이터에서 확인해 둡니다. 이름이 바뀌면 하루 뒤에도 같을 때만 믿습니다. |
 | `orin/weather.py` | 날씨 질문을 해석하고 Open-Meteo 결과를 로봇이 읽을 수 있는 문장으로 정리합니다. |
 | `orin/pose_fall_runtime.py` | YOLO 관절 결과의 위치·각도·변화 속도로 자세와 낙상 의심 상태를 판단합니다. 공통 앱은 RGB 영상을 이 모듈에 전달해 관리자 화면에 상태를 표시합니다. |
 | `orin/person_mot.py` | YOLO가 찾은 몸에 사람마다 번호를 붙여 이어 줍니다(MOT). 낙상을 사람마다 따로 보고, 얼굴과 이름을 묶는 데 씁니다. 모델은 더 쓰지 않습니다. |

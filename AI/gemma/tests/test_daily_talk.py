@@ -159,12 +159,11 @@ class DailyTalk(unittest.TestCase):
             self.assertRegex(self.reply(said), "천만에요|기뻐요", said)
 
     def test_who_holds_office_now(self):                 # 1/2 지난 대통령을 "현재 대통령"이라고 했다
-        for said, must in (("우리나라 대통령이 누구야?", "이재명"), ("대통령 누구야", "이재명"), ("대통령 이름이 뭐야?", "이재명"), ("지금 총리 이름이 뭐야", "한성숙"),
+        for said, must in (("우리나라 대통령이 누구야?", "이재명"), ("대통령 누구야", "이재명"), ("대통령 이름이 뭐야?", "이재명"), ("지금 총리 이름이 뭐야", "한성숙"), ("총리가 누구야?", "한성숙"),
                            ("아까 물어본 거 말고. 대통령이 누구야?", "이재명")):
-            with patch.object(rt, "datetime", wraps=rt.datetime) as clock:
-                clock.now.return_value = rt.datetime(2027, 1, 2)
+            with patch.object(rt.offices, "who", {"대통령": "이재명", "총리": "한성숙"}.get):
                 self.assertIn(must, self.reply(said, "현재 대통령은 아무개예요."), said)
-                clock.now.return_value = rt.datetime(2029, 1, 2)          # 날짜가 지나면 아는 척하지 않는다
+            with patch.object(rt.offices, "who", lambda office: None):         # 확인하지 못했으면 아는 척하지 않는다
                 self.assertIn("모르겠어요", self.reply(said, "현재 대통령은 아무개예요."), said)
         self.assertIn("모르겠어요", self.reply("서울 시장이 누구지?", "아무개예요."))
         for said in ("미국 대통령이 누구야?", "초대 대통령이 누구야?", "전 대통령이 누구야?", "세종대왕이 누구야?", "시장에서 누구 만났어", "시장 뭐 사러 가지"):

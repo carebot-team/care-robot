@@ -32,6 +32,7 @@ from statistics import fmean, median
 import base64
 
 import guess_heard              # 같은 폴더의 guess_heard.py (잘못 받아쓴 말 짐작)
+import offices                  # 같은 폴더의 offices.py (지금 대통령, 국무총리)
 import weather                  # 같은 폴더의 weather.py (Open-Meteo 날씨)
 import memory_store             # 같은 폴더의 memory_store.py (SQLite 기억: 관찰 기록 + 대화 기억)
 import urllib.error
@@ -1922,7 +1923,7 @@ def current_chest_breath_text(text):
 _MAYBE = r"(?:나|지|니|냐|던가|더라|는지)(?:요)?(?: ?(?:모르겠[가-힣]*|기억[^.?!]*|몰라))?"
 UNKNOWN_TALK = [(re.compile(said), lines) for said, lines in (
     # 바뀌는 자리는 모델이 배운 때의 사람을 지금이라고 말한다 (1/2 지난 대통령을 "현재 대통령"이라고 했다)
-    (r"(?:^|(?<!초대 )(?<!옛날 )(?<!전 ))(?:대통령|국무총리|총리|시장|도지사|구청장|국회의원|장관|국회의장|교황|국왕)(?:님)?(?:이|은|는)? ?(?:이름이? ?)?(?:지금 ?|요즘 ?|현재 ?)?(?:누구|누군|(?<=이름이 )뭐)",
+    (r"(?:^|(?<!초대 )(?<!옛날 )(?<!전 ))(?:대통령|국무총리|총리|시장|도지사|구청장|국회의원|장관|국회의장|교황|국왕)(?:님)?(?:이|가|은|는)? ?(?:이름이? ?)?(?:지금 ?|요즘 ?|현재 ?)?(?:누구|누군|(?<=이름이 )뭐)",
      ["그건 제가 잘 모르겠어요. 바뀌기도 하니까 뉴스에서 확인해 보시면 확실해요."]),
     (r"(?:가스|불|가스레인지|인덕션|다리미|전기장판|난로|히터)(?:을|를|은|는)? ?(?:불)?(?:을|은)? ?(?:내가 ?)?(?:껐|끄고 ?(?:왔|나왔)|잠갔|잠궜|뽑았)" + _MAYBE + r"\W*$",
      ["저는 볼 수 없어요. 지금 가서 불이 꺼졌는지, 밸브가 잠겼는지 눈으로 꼭 확인해 보세요."]),
@@ -1944,11 +1945,9 @@ MY_PAST = re.compile(r"(?:내가|나|난|제가) ?[^.?!]{0,8}?(?:뭐|뭘|무엇�
 NEVER_HEARD = ["그건 제가 못 들었어요. 기억나시는 것부터 천천히 말씀해 보세요.", "제가 그건 몰라요. 생각나시면 저한테 이야기해 주세요."]
 
 
-# 지금 자리에 있는 사람. 2027-01-02에 2027년 신년사 기사와 국무총리비서실 누리집에서 확인했다.
-# 바뀌면 이름과 날짜를 함께 고친다. 날짜가 지나면 옛 이름을 지금이라고 말하지 않고 모른다고 한다
-OFFICE_NOW = [(re.compile(r"대통령"), "지금 우리나라 대통령은 이재명 대통령이에요.", "2028-01-01"),
-              (re.compile(r"총리"), "지금 국무총리는 한성숙 총리예요.", "2027-07-01")]
-ASK_OFFICE = re.compile(r"(?:대통령|국무총리|총리)(?:님)?(?:이|은|는)? ?(?:이름이? ?|성함이? ?)?(?:지금 ?|요즘 ?|현재 ?)?(?:누구|누군|뭐|알아)")
+# 지금 자리에 있는 사람. offices.py가 하루에 한 번 인터넷에서 확인해 둔 이름으로 대답한다 (1/2 지난 대통령을 "현재 대통령"이라고 했다)
+OFFICE_LINES = [("대통령", "지금 우리나라 대통령은 {} 대통령이에요."), ("총리", "지금 국무총리는 {} 총리예요.")]
+ASK_OFFICE = re.compile(r"(?:대통령|국무총리|총리)(?:님)?(?:이|가|은|는)? ?(?:이름이? ?|성함이? ?)?(?:지금 ?|요즘 ?|현재 ?)?(?:누구|누군|뭐|알아)")
 OTHER_OFFICE = re.compile(r"미국|중국|일본|러시아|북한|프랑스|독일|영국|외국|다른 ?나라|초대|첫|옛날|예전|지난|전직|전 ?대통령|역대|다음|\d+ ?대|때|부인|아들|딸|되고|될")
 
 
@@ -1956,7 +1955,9 @@ def office_answer(text):
     """"대통령이 누구야?"에 확인해 둔 이름. 다른 나라나 지난 사람이면 None"""
     if not ASK_OFFICE.search(text or "") or OTHER_OFFICE.search(text):
         return None
-    return next((line for office, line, until in OFFICE_NOW if office.search(text) and datetime.now().isoformat() < until), None)
+    office, line = next((office, line) for office, line in OFFICE_LINES if office in text)
+    name = offices.who(office)
+    return line.format(name) if name else None
 
 
 def unknown_answer(text, history):
@@ -3976,6 +3977,7 @@ def slm_line(kind, st, user_text, history, fallback):
     user_id = current_user_id(st)
     if USE_WEATHER:
         weather.known_weather()               # 인사할 때 미리 받아 둔다
+        offices.refresh()
     if kind == "reply" and USE_MEMORY and user_id:
         try:
             saved = memory_store.capture(user_text, user_id=user_id)  # 사용자별 SQLite 기억

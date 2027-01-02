@@ -63,7 +63,7 @@ async function refresh() {
     startVideoFrames();
   } catch (_) {
     text("micStatus", "대시보드 연결 끊김");
-    ["gemmaDot", "typecastDot", "micDot"].forEach(id => service(id, false));
+    ["gemmaDot", "voiceDot", "micDot"].forEach(id => service(id, false));
   } finally {
     refreshRunning = false;
   }
@@ -163,9 +163,9 @@ function render(data) {
   text("fallStatus", data.fall_status, "");
   $("fallStatus").classList.toggle("hidden", !data.fall_status);
   service("gemmaDot", data.services.gemma);
-  service("typecastDot", data.services.typecast);
+  service("voiceDot", data.services.voice);
   service("micDot", data.mic_status !== "오류");
-  const allReady = data.services.gemma && data.services.typecast && data.mic_status !== "오류";
+  const allReady = data.services.gemma && data.services.voice && data.mic_status !== "오류";
   text("overallStatus", allReady ? "모든 시스템 정상" : "일부 시스템 확인 필요");
   $("overallStatus").classList.toggle("warning", !allReady);
   $("conversationBtn").textContent = data.conversation_enabled ? "대화 일시정지" : "대화 재개";
@@ -417,7 +417,7 @@ $("deleteMemoryBtn").onclick = openMemoryDelete;
 $("soundSettingsBtn").onclick = () => {
   openAdminModal("음량·말하기 속도",
     `<div class="form-field"><label for="volumeValue">음량 <strong id="volumeText">80%</strong></label><input id="volumeValue" type="range" min="0" max="100" value="80"></div>
-     <div class="form-field"><label for="tempoValue">말하기 속도 <strong id="tempoText">0.95</strong></label><input id="tempoValue" type="range" min="0.7" max="1.2" step="0.05" value="0.95"></div>`,
+     <div class="form-field"><label for="tempoValue">말하기 속도 <strong id="tempoText">0.92</strong></label><input id="tempoValue" type="range" min="0.7" max="1.2" step="0.01" value="0.92"></div>`,
     "설정 적용",
     async () => {
       await adminRequest("settings", {volume: Number($("volumeValue").value), tempo: Number($("tempoValue").value)});

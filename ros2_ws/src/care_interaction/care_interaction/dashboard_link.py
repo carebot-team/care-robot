@@ -98,7 +98,7 @@ class DashboardLink:
         )
         self.face_display_timer = node.create_timer(0.5, self.expire_face_display)
         self.state.memory_reader = lambda user_id: rt.memory_store.summary_line(user_id=user_id)
-        self.state.update_services(typecast=(rt.TTS_MODE == "typecast"))
+        self.state.update_services(voice=False)
         self.state.update_mic("대기 중")
         self.state.admin_handlers.update({
             "users": lambda payload: self.users(),
@@ -108,7 +108,7 @@ class DashboardLink:
             "delete_memory": lambda payload: rt.memory_store.trash_memory_item(
                 payload.get("user_id", ""), payload.get("table", ""), payload.get("id", 0)),
             "settings": lambda payload: mouth.set_settings(
-                payload.get("tempo", rt.TYPECAST_TEMPO), payload.get("volume", 80)),
+                payload.get("tempo", rt.TTS_TEMPO), payload.get("volume", 80)),
         })
         self.users()
         self.server.start()
@@ -178,7 +178,8 @@ class DashboardLink:
         # 장면 판단과 대화가 같은 Gemma 서버면 한 번만 확인. 주소를 따로 바꿨으면 둘 다 살아 있어야 정상
         urls = {url.split("/v1/")[0] + "/health" for url in (self.vlm_url, self.rt.SLM_URL)}
         while True:
-            self.state.update_services(gemma=all(health(url) for url in urls))
+            voice = getattr(self.mouth, "voice", None)
+            self.state.update_services(gemma=all(health(url) for url in urls), voice=bool(voice and voice.ready))
             time.sleep(30)
 
     # ---------- 토픽 → 화면 ----------

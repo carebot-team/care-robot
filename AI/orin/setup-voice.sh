@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# 인터넷이나 PC와 끊겼을 때 쓸 목소리(Supertonic 3 Sarah)와 받아쓰기(SenseVoice small)를 Orin에 설치한다. 한 번만 하면 된다. 소리는 재생하지 않는다.
-#   bash AI/orin/setup-backup-voice.sh
+# 모비의 목소리(Supertonic 3 Sarah)와 Orin 안에서 쓸 받아쓰기(SenseVoice small)를 설치한다. 한 번만 하면 된다. 소리는 재생하지 않는다.
+#   bash AI/orin/setup-voice.sh
 # ~/pyvenv는 건드리지 않고 ~/voicevenv에 따로 설치한다. 모델(139MB, 230MB)과 프로그램을 합쳐 약 0.5GB를 쓴다.
 set -euo pipefail
 
@@ -40,7 +40,7 @@ get_model "$name" "$url" "$sha" "목소리(123MB)"
 get_model "$ear" "$ear_url" "$ear_sha" "받아쓰기(156MB)"
 
 echo "소리 만들어 보기 (재생하지 않음)"
-"$HOME/voicevenv/bin/python" "$here/backup_voice.py" --test "$HOME/sarah.wav" \
+"$HOME/voicevenv/bin/python" "$here/sarah_voice.py" --test "$HOME/sarah.wav" \
     "네, 말씀하세요." "괜찮으세요? 다치거나 아픈 곳이 있나요?" "시장에서 장사하셨다니, 정말 정겹네요. 어떤 물건을 파셨어요?"
 echo "그 소리를 다시 받아써 보기"
 "$HOME/voicevenv/bin/python" "$here/backup_ear.py" --test "$HOME/sarah.wav"

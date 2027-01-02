@@ -8,7 +8,7 @@ voice_vision_chat.py — 상황을 보고 먼저 말을 걸고, 사람이 말하
 
 부품이 바뀌면 아래 "설정" 스위치만 바꾸면 됨.
   예) 센터 마이크 → XVF3800 : MIC_DEVICE 만 변경
-      글자 출력 → MeloTTS     : TTS_MODE 만 변경
+      글자 출력 → Sarah 목소리 : TTS_MODE 만 변경
       USB 웹캠  → RealSense   : CAMERA_MODE 만 변경
       VLM 대사 → 템플릿/sLM   : REPLY_MODE 만 변경
 """
@@ -52,15 +52,8 @@ SILENCE_RMS = 300            # mic 모드: 이보다 작은 소리는 '조용함
 RESPEAKER_SILENCE_RMS = 900  # ReSpeaker 음성 인식용 채널은 조용할 때도 100~500이 나와 기준을 높임 (12/28 Orin 실측)
 STT_LANGUAGE = "ko"          # Moonshine 한국어 tiny 모델
 
-TTS_MODE = "typecast"        # "print"(글자만) | "typecast"(클라우드, 인터넷 필요) | "melo" | "supertonic"
-TYPECAST_VOICE = "tc_6a7446c19f2d7dfed990a900"   # 은경 (청년 여성, 대화용)
-TYPECAST_MODEL = "ssfm-v30"
-TYPECAST_TEMPO = 0.95        # 말 속도
-TYPECAST_TIMEOUT = 8         # 이 시간(초) 안에 음성이 안 오면 글자만 출력
-MELO_DEVICE = "auto"         # melo: "cpu" | "cuda" | "auto"
-TTS_MODEL = "supertonic-2"   # supertonic-3은 31개 언어지만 한국어 발음이 영어식이라 2를 씀 (11/16 직접 들어 봄)
-TTS_VOICE = "F1"             # supertonic 목소리: F1~F5, M1~M5 (들어 보고 고르기)
-TTS_SPEED = 0.95             # 말 속도 0.7~2.0 (기본 1.05, 어르신용으로 조금 느리게)
+TTS_MODE = "sarah"           # "print"(글자만) | "sarah"(Orin 안에서 만드는 Supertonic 3 Sarah. 인터넷을 쓰지 않는다)
+TTS_TEMPO = 0.92             # 말 속도 0.7~1.2 (어르신용으로 조금 느리게). 관리 화면에서 바꿀 수 있다
 PLAY_CMD = ["pw-play"]       # 소리 재생 명령 (블루투스 헤드셋: pw-play 또는 paplay / 유선: aplay)
 
 VLM_MODEL = "Gemma 4 E4B IT Q4_K_M + Q LoRA (PC llama-server)"   # 화면 표시용 이름
@@ -495,39 +488,49 @@ class Listener:
 
 
 # ---------- 입: TTS + 스피커 ----------
-VOICE_RETRY_SEC = 30           # Typecast가 안 되면 이 시간(초) 동안은 기다리지 않고 바로 Orin 목소리로 말함
-VOICE_PYTHON = Path.home() / "voicevenv/bin/python"      # setup-backup-voice.sh가 만든다
+VOICE_PYTHON = Path.home() / "voicevenv/bin/python"      # setup-voice.sh가 만든다
+VOICE_RESTART_SEC = 5          # 목소리 프로그램이 꺼지면 이만큼(초) 간격으로 다시 켠다
 
 
-class BackupVoice:
-    """인터넷이 끊겼을 때 쓸 목소리(backup_voice.py, Supertonic Sarah). 설치하지 않았으면 쓰지 않는다"""
+class Voice:
+    """Orin 안에서 소리를 만드는 프로그램(sarah_voice.py, Supertonic 3 Sarah). 하나뿐인 목소리라 꺼지면 다시 켠다"""
 
     def __init__(self):
-        self.process, self.ready, self.lock = None, False, threading.Lock()
-        if os.environ.get("MOBI_BACKUP") != "0" and VOICE_PYTHON.exists():
-            threading.Thread(target=self.start, daemon=True).start()
+        self.process, self.ready, self.lock, self.started_at = None, False, threading.Lock(), float("-inf")
+        self.restart()
+
+    def restart(self):
+        """꺼져 있으면 뒤에서 켠다. 켜는 중이거나 방금 켰으면 그대로 둔다"""
+        if not VOICE_PYTHON.exists():
+            print("[목소리] 설치되지 않아 글자만 나옴 · bash AI/orin/setup-voice.sh")
+            return
+        if time.monotonic() - self.started_at < VOICE_RESTART_SEC:
+            return
+        self.started_at = time.monotonic()
+        threading.Thread(target=self.start, daemon=True).start()
 
     def start(self):
         try:
-            process = subprocess.Popen([str(VOICE_PYTHON), str(Path(__file__).resolve().with_name("backup_voice.py"))],
+            process = subprocess.Popen([str(VOICE_PYTHON), str(Path(__file__).resolve().with_name("sarah_voice.py"))],
                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
             self.process = process
             self.ready = bool(json.loads(process.stdout.readline() or "{}").get("ready"))
         except (OSError, ValueError) as error:
-            print(f"[예비 목소리] 켜지 못함 · {error}")
+            print(f"[목소리] 켜지 못함 · {error}")
             return
-        print("[예비 목소리] 준비됨 · 인터넷이 끊기면 씀" if self.ready else "[예비 목소리] 켜지 못함 · bash AI/orin/setup-backup-voice.sh로 확인하세요")
+        print("[목소리] 준비됨 (Sarah)" if self.ready else "[목소리] 켜지 못함 · bash AI/orin/setup-voice.sh로 확인하세요")
 
-    def make(self, text, timeout=12, slot=0):
+    def make(self, text, timeout=12, slot=0, tempo=TTS_TEMPO):
         """소리 파일. 만들지 못하면 None"""
         with self.lock:
             if not self.ready:
+                self.restart()
                 return None
-            wav = Path(tempfile.gettempdir()) / f"voice_chat_backup{slot}.wav"
-            stuck = threading.Timer(timeout, self.process.kill)      # 멈추면 끄고 다시는 기다리지 않는다
+            wav = Path(tempfile.gettempdir()) / f"mobi_voice{slot}.wav"
+            stuck = threading.Timer(timeout, self.process.kill)      # 멈추면 끄고 새로 켠다
             stuck.start()
             try:
-                self.process.stdin.write(json.dumps({"text": text, "wav": str(wav)}) + "\n")
+                self.process.stdin.write(json.dumps({"text": text, "wav": str(wav), "speed": tempo}) + "\n")
                 self.process.stdin.flush()
                 answer = json.loads(self.process.stdout.readline() or "null")
             except (OSError, ValueError):
@@ -536,10 +539,11 @@ class BackupVoice:
                 stuck.cancel()
             if answer is None:
                 self.ready = False
-                print("  [예비 목소리] 꺼짐")
+                print("  [목소리] 꺼져서 다시 켬")
+                self.restart()
                 return None
             if not answer.get("ok"):
-                print(f"  [예비 목소리 오류] {answer.get('error')}")
+                print(f"  [목소리 오류] {answer.get('error')}")
                 return None
             return wav
 
@@ -564,120 +568,51 @@ def split_punch(text):
 
 class Speaker:
     def __init__(self, mode):
-        self.mode = mode
-        self.tempo = TYPECAST_TEMPO
-        if mode == "melo":
-            from melo.api import TTS
-            self.tts = TTS(language="KR", device=MELO_DEVICE)
-            self.spk = self.tts.hps.data.spk2id["KR"]
-        elif mode == "supertonic":
-            import inspect
-            from supertonic import TTS
-            self.tts = TTS(model=TTS_MODEL, auto_download=True)
-            self.style = self.tts.get_voice_style(voice_name=TTS_VOICE)
-            params = inspect.signature(self.tts.synthesize).parameters   # 버전마다 옵션 이름이 다름
-            self.extra = next(({k: "ko"} for k in ("lang", "language") if k in params), {})
-            if "speed" in params:
-                self.extra["speed"] = TTS_SPEED
-        elif mode == "typecast":
-            self.key = os.environ.get("TYPECAST_API_KEY")
-            if not self.key:
-                raise SystemExit('TYPECAST_API_KEY 환경 변수가 없음 → export TYPECAST_API_KEY="키"')
-            self.down_until, self.backup = 0.0, BackupVoice()
-        elif mode != "print":
+        if mode not in ("print", "sarah"):
             raise ValueError(f"TTS_MODE 값 확인: {mode}")
+        self.mode, self.tempo = mode, TTS_TEMPO
+        self.voice = Voice() if mode == "sarah" else None
 
     def say(self, text):
         print(f"AI: {text}")
-        text, punch = split_punch(text) if self.mode == "typecast" else (text, "")
-        text, punch = spoken(text), spoken(punch)
-        if self.mode == "melo":
-            wav = Path(tempfile.gettempdir()) / "voice_chat_out.wav"
-            try:
-                self.tts.tts_to_file(text, self.spk, str(wav), speed=TTS_SPEED, quiet=True)
-                subprocess.run(PLAY_CMD + [str(wav)], check=True)
-            except Exception as e:            # 소리가 안 나도 대화는 계속 (글자는 이미 출력됨)
-                print(f"  [TTS 오류] {type(e).__name__}: {e}")
-        elif self.mode == "supertonic":
-            try:
-                wav = Path(tempfile.gettempdir()) / "voice_chat_out.wav"
-                audio, _ = self.tts.synthesize(text, voice_style=self.style, **self.extra)
-                self.tts.save_audio(audio, str(wav))
-                subprocess.run(PLAY_CMD + [str(wav)], check=True)
-            except Exception as e:            # 소리가 안 나도 대화는 계속 (글자는 이미 출력됨)
-                print(f"  [TTS 오류] {type(e).__name__}: {e}")
-        elif self.mode == "typecast":
-            if self.backup.ready and time.monotonic() < self.down_until and self.say_backup(f"{text} {punch}".strip()):
-                return
-            try:
-                sound, rest, ready = self.typecast(text), None, []
-                if punch:                     # 앞부분을 말하는 동안 마지막 말을 만들어 둔다
-                    def prepare():
-                        try:
-                            ready.append(self.typecast(punch))
-                        except Exception as e:
-                            print(f"  [TTS 오류] {type(e).__name__}: {e}")
-                    rest = threading.Thread(target=prepare)
-                    rest.start()
-                wav = Path(tempfile.gettempdir()) / "voice_chat_out.wav"
-                wav.write_bytes(sound)
-                subprocess.run(PLAY_CMD + [str(wav)], check=True)
-                if rest:
-                    ended = time.monotonic()
-                    rest.join()
-                    if ready:
-                        wav.write_bytes(ready[0])
-                        time.sleep(max(0.0, PUNCH_PAUSE_S - (time.monotonic() - ended)))
-                        subprocess.run(PLAY_CMD + [str(wav)], check=True)
-                    elif self.backup.ready:   # 마지막 말을 빼먹으면 이야기가 안 된다
-                        self.say_backup(punch)
-            except subprocess.CalledProcessError as e:                # 소리는 받았는데 스피커 문제
-                print(f"  [TTS 오류] {type(e).__name__}: {e}")
-            except Exception as e:            # 인터넷 끊김·크레딧 부족이어도 대화는 계속 (글자는 이미 출력됨)
-                print(f"  [TTS 오류] {type(e).__name__}: {e}")
-                self.down_until = time.monotonic() + VOICE_RETRY_SEC
-                if self.backup.ready:
-                    print("  [Typecast 안 됨 → Orin 목소리로 말함]")
-                    self.say_backup(f"{text} {punch}".strip())
+        if self.mode == "print":
+            return
+        text, punch = split_punch(text)
+        try:
+            self.speak(spoken(text), spoken(punch))
+        except Exception as e:                # 소리가 안 나도 대화는 계속 (글자는 이미 출력됨)
+            print(f"  [TTS 오류] {type(e).__name__}: {e}")
 
-    def typecast(self, text):
-        """Typecast가 만든 wav"""
-        body = {"voice_id": TYPECAST_VOICE, "text": text, "model": TYPECAST_MODEL, "language": "kor",
-                "prompt": {"emotion_type": "preset", "emotion_preset": "normal", "emotion_intensity": 1},
-                "output": {"audio_tempo": self.tempo, "audio_format": "wav"}}
-        req = urllib.request.Request("https://api.typecast.ai/v1/text-to-speech",
-                                     data=json.dumps(body).encode(),
-                                     headers={"X-API-KEY": self.key, "Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=TYPECAST_TIMEOUT) as r:
-            return r.read()
-
-    def say_backup(self, text):
-        """Orin 목소리로 말하기. 첫 문장이 되면 바로 말하고, 말하는 동안 다음 문장을 만든다. 하나도 못 만들면 False"""
+    def speak(self, text, punch=""):
+        """첫 문장이 되면 바로 말하고, 말하는 동안 다음 문장을 만든다. punch 앞에서는 잠깐 쉰다. 하나도 못 만들면 False"""
         parts = []
         for part in re.findall(r"[^.!?]+[.!?]*", text):
             if parts and len(re.findall(r"[가-힣]", parts[-1])) < 4:       # "네.", "와!"는 다음 문장과 함께
                 parts[-1] += part
             else:
                 parts.append(part)
-        parts = [part.strip() for part in parts if re.search(r"[가-힣a-zA-Z0-9]", part)]
-        wav = self.backup.make(parts[0]) if parts else None
+        parts = [part.strip() for part in [*parts, punch] if re.search(r"[가-힣a-zA-Z0-9]", part)]
+        wav = self.voice.make(parts[0], tempo=self.tempo) if parts else None
         if not wav:
             return False
         for number in range(1, len(parts) + 1):
             made = []
-            maker = threading.Thread(target=lambda: made.append(self.backup.make(parts[number], slot=number % 2))) if number < len(parts) else None
+            maker = threading.Thread(target=lambda: made.append(self.voice.make(parts[number], slot=number % 2, tempo=self.tempo))) if number < len(parts) else None
             if maker:
                 maker.start()
-            subprocess.run(PLAY_CMD + [str(wav)], check=False)
+            subprocess.run(PLAY_CMD + [str(wav)], check=True)
+            ended = time.monotonic()
             if maker:
                 maker.join()
             wav = made[0] if made else None
             if not wav:
                 break
+            if punch and number == len(parts) - 1:
+                time.sleep(max(0.0, PUNCH_PAUSE_S - (time.monotonic() - ended)))
         return True
 
     def set_settings(self, tempo, volume):
-        """관리 화면에서 Typecast 속도와 PipeWire 기본 출력 음량을 조절."""
+        """관리 화면에서 말 속도와 PipeWire 기본 출력 음량을 조절."""
         tempo = float(tempo)
         volume = int(volume)
         if not 0.7 <= tempo <= 1.2:
@@ -4282,7 +4217,7 @@ def main():
             dashboard = dashboard_server.state
             dashboard.memory_reader = lambda user_id: memory_store.summary_line(user_id=user_id)
             dashboard.update_services(gemma=vlm_ok and (slm_ok or REPLY_MODE != "slm"),
-                                      typecast=(TTS_MODE == "typecast"))
+                                      voice=bool(mouth.voice and mouth.voice.ready))
             dashboard.update_mic("대기 중")
             dashboard_server.start()
             print(f"대시보드: http://127.0.0.1:{DASHBOARD_PORT} "
@@ -4309,7 +4244,7 @@ def main():
                 payload.get("user_id", ""), payload.get("table", ""),
                 payload.get("id", 0)),
             "settings": lambda payload: mouth.set_settings(
-                payload.get("tempo", TYPECAST_TEMPO), payload.get("volume", 80)),
+                payload.get("tempo", TTS_TEMPO), payload.get("volume", 80)),
         })
     obs.start()
     # 첫 관찰이 끝날 때까지 기다림 (그 전에 말 걸면 사진이 없어 기본 문장만 나옴)

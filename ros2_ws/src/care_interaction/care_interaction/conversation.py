@@ -2,7 +2,7 @@
 
 - 듣기: voice_vision_chat_whisper.py의 Whisper 듣기 (MIC_DEVICE 등 설정은 robot_runtime.py 그대로)
 - 대사: robot_runtime.make_line (PC Gemma, 기억·약·응급·날씨·시간 대답 포함)
-- 말하기: robot_runtime.Speaker (Typecast 은경)
+- 말하기: robot_runtime.Speaker (Orin 안의 Supertonic 3 Sarah)
 - 호출: "모비야"라고 부르거나 로봇이 먼저 말한 뒤에만 대답 (wake_gate.py, wake_word:=false로 끔)
 - 관찰: 카메라를 직접 열지 않고 /perception/people을 구독 (장면 판단은 people_tracker만 Gemma에 요청)
 - 소리: 같은 녹음에서 큰 소리와 말한 방향을 함께 본다 (sound_watch.py, sound_watch:=false로 끔)

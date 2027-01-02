@@ -2,7 +2,7 @@
 
 Orin CPU의 Whisper small은 짧은 말에도 4.6초가 걸려(12/31 실측) 대신 쓴다. voice_vision_chat_whisper.py가 따로 켜서,
 표준 입력으로 {"audio": 16kHz float32를 base64로}를 한 줄씩 받고 {"text": 글자}를 돌려준다. 부른 프로그램이 끝나면 함께 끝난다.
-설치: bash AI/orin/setup-backup-voice.sh    시험: ~/voicevenv/bin/python AI/orin/backup_ear.py --test ~/sarah.wav
+설치: bash AI/orin/setup-voice.sh    시험: ~/voicevenv/bin/python AI/orin/backup_ear.py --test ~/sarah.wav
 """
 
 import base64

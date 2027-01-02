@@ -30,6 +30,18 @@ class SeeAnswer(unittest.TestCase):
             self.assertEqual(self.ask(said), "빨간 컵이에요.", said)
             self.assertTrue(self.sent[0]["messages"][1]["content"][0]["image_url"]["url"].startswith("data:image/jpeg;base64,"))
 
+    def test_sends_zoomed_parts(self):
+        try:
+            import cv2
+            import numpy as np
+        except ImportError:
+            self.skipTest("cv2 없음")
+        photo = cv2.imencode(".jpg", np.full((480, 640, 3), 200, np.uint8))[1].tobytes()
+        self.ask("이거 뭐야?", photo=photo)
+        self.assertEqual([p["type"] for p in self.sent[0]["messages"][1]["content"]], ["image_url"] * 5 + ["text"])
+        self.ask("내 뒤에 누구 있어?", photo=photo)
+        self.assertEqual([p["type"] for p in self.sent[0]["messages"][1]["content"]], ["image_url", "text"])
+
     def test_other_questions_do_not_use_the_camera(self):
         for said in ("손에 힘이 없는데 왜 그러지?", "하늘은 무슨 색이야?", "너는 무슨 색 좋아해?", "내일 뭐 입고 나가지?", "뭐 먹을까?",
                      "손에 물집이 왜 생기지?", "무거운 거 들고 다녀도 돼?", "약 먹었어?", "오늘 시장 갔다 왔어"):

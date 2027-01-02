@@ -3132,10 +3132,32 @@ SEE_MORE = [(re.compile(r"몇 명|누가 있|누구 있"), "사람이 있는지�
             (re.compile(r"손에|들고"), "사람의 손과, 그 손에 쥔 물건이 사진에 함께 보일 때만 그 물건을 말하세요. 손이 안 보이거나 빈손이면 '잘 안 보여요.'라고만 답하세요."),
             (re.compile(r"입고|옷"), "사람이 입은 옷이 사진에 보일 때만 답하세요."),
             (re.compile(r"색"), "물어본 물건의 색을 말하세요. 사진이 어두우면 '잘 안 보여요.'라고만 답하세요."),
-            (re.compile(r""), "가장 앞에 크게 보이는 것을 말하세요. 여러 가지면 두세 가지를 말하세요.")]
+            (re.compile(r""), "가장 앞이나 한가운데에 크게 보이는 것이 무엇인지 알려 주세요. 사람이 물건을 들고 있으면 사람 말고 그 물건을 말하세요. "
+                              "'과일', '상자', '도구', '장치'처럼 뭉뚱그리지 말고 '레몬', '가방', '리모컨'처럼 평소에 부르는 이름으로 말하세요. 옷이나 음식이면 그 이름을 말하세요.")]
+ZOOMED = "첫 번째는 전체 사진이고, 나머지는 같은 사진을 네 부분으로 나누어 확대한 것입니다. 모두 같은 장면입니다. "
 NOBODY = ["제가 보는 쪽에는 사람이 안 보여요."]
 TOO_DARK = ["너무 어두워서 잘 안 보여요. 불을 켜고 다시 보여 주시겠어요?"]
 DARK = 25                    # 사진 밝기 평균(0~255)이 이보다 낮으면 색을 모른다고 한다
+
+
+def zoomed(photo):
+    """[전체, 네 부분을 확대한 사진]. PC Gemma는 사진 한 장을 작게 줄여 봐서, 물건 이름을 30장 중 4~7장 더 맞혔다 (1/2)"""
+    try:
+        import cv2
+        import numpy as np
+        image = cv2.imdecode(np.frombuffer(photo, np.uint8), cv2.IMREAD_COLOR)
+        h, w = image.shape[:2]
+        ph, pw = int(h * 0.55), int(w * 0.55)
+        parts = []
+        for y in (0, h - ph):
+            for x in (0, w - pw):
+                part = image[y:y + ph, x:x + pw]
+                scale = 768 / max(ph, pw)
+                part = cv2.resize(part, (int(pw * scale), int(ph * scale)), interpolation=cv2.INTER_CUBIC)
+                parts.append(cv2.imencode(".jpg", part, [cv2.IMWRITE_JPEG_QUALITY, 80])[1].tobytes())
+        return [photo, *parts]
+    except Exception:
+        return [photo]
 
 
 def too_dark(photo):
@@ -3172,9 +3194,10 @@ def see_answer(text, st):
     if too_dark(photo):
         return in_turn(TOO_DARK)
     more = next(note for asked, note in SEE_MORE if asked.search(text))
-    body = {"messages": [{"role": "system", "content": SEE_PROMPT + " " + more}, {"role": "user", "content": [
-                {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + base64.b64encode(photo).decode()}},
-                {"type": "text", "text": "질문: " + text}]}],
+    photos = [photo] if more is SEE_MORE[0][1] else zoomed(photo)      # 사람 수는 나눈 사진에서 두 번 셀 수 있다
+    images = [{"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + base64.b64encode(one).decode()}} for one in photos]
+    body = {"messages": [{"role": "system", "content": (ZOOMED if len(photos) > 1 else "") + SEE_PROMPT + " " + more},
+                         {"role": "user", "content": [*images, {"type": "text", "text": "질문: " + text}]}],
             "max_tokens": 60, "temperature": 0.1, "chat_template_kwargs": {"enable_thinking": False}}
     try:
         request = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})

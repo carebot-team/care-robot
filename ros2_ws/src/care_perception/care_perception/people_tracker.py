@@ -39,7 +39,7 @@ from care_perception.people_utils import (
     ask_prompt, check_registration,
     CLEAR_FACE_SCORE, check_cover, clip_valence, confirm_cover, deproject, face_center_depth, face_clear, face_is_in_frame, final_emotion_action,
     JudgeRequest, OutfitMemory, gemma_context, id_confidence, is_settled, judgments_for, parse_judge,
-    anger_backed, person_without_face, quick_anger, scene_event, stable_state,
+    anger_backed, person_without_face, quick_anger, scene_action, scene_event, stable_state,
 )
 from care_perception.people_views import GONE_S, NOWHERE, PeopleViews
 from care_perception.realsense_fall import read_image
@@ -629,7 +629,7 @@ class PeopleTracker(Node):
                 # 아직 확정하지 않은 얼굴 가림은 장면 설명으로도 대화에 넘기지 않는다
                 unconfirmed = latest_judgment["action"] == "cover_face" and action != "cover_face"
                 scene = {"person_id": person_id, "event": "" if unconfirmed else scene_event(judgments)}
-                if action in SCENE_ACTIONS and latest_judgment["action"] == action:
+                if scene_action(action, latest_judgment, now):
                     scene["action"] = action
                 if main["view"].face_label == "경멸":   # Person.face_emotion에 없는 값이라 장면 설명으로 보낸다
                     scene["expression"] = "contempt"

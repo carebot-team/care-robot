@@ -49,6 +49,7 @@ FACE_DISPLAY_MIN_SCORE = 0.60
 EMOTIONS = ["happy", "sad", "angry", "surprised", "neutral", "unknown"]
 ACTIONS = ["smile", "cover_face", "hug", "clap", "none", "other"]
 SCENE_ACTIONS = ("wave", "sleepy", "head_down")
+WAVE_MAX_AGE_S = 10.0    # 손 흔들기는 금방 끝난다. 이보다 오래된 사진의 손 흔들기는 지금 하는 것으로 보내지 않는다
 SCENE_EVENT_MAX_CHARS = 240
 # 답이 길수록 느리고, 그동안 새 동작을 확인하지 못한다. 평소에는 동작만 짧게 묻고(JUDGE_PROMPT)
 # 나머지는 한 번에 하나씩 덧붙여 묻는다(ASKS)
@@ -341,6 +342,13 @@ def judgments_for(judgments, person_id, now, max_age):
         kept.append(j)
         newer_at = j["captured_at"]
     return kept[::-1]
+
+
+def scene_action(action, latest, now):
+    """장면 설명으로 보낼 동작. 가장 최근 판단에도 있고, 지금 하고 있다고 볼 수 있을 때만. 아니면 None"""
+    if action not in SCENE_ACTIONS or latest["action"] != action:
+        return None
+    return None if action == "wave" and now - latest["captured_at"] > WAVE_MAX_AGE_S else action
 
 
 class CoverEnd:

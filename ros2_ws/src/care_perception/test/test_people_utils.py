@@ -8,7 +8,7 @@ import pytest
 from care_perception.people_utils import (
     ASKS, SCENE_KEEP, CoverEnd, FaceVote, JudgeRequest, OutfitMemory, ask_prompt, check_cover, confirm_cover, face_clear, final_emotion_action, gemma_context,
     is_settled,
-    judgments_for, parse_judge, anger_backed, person_without_face, quick_anger, scene_event, stable_state,
+    judgments_for, parse_judge, anger_backed, person_without_face, quick_anger, scene_action, scene_event, stable_state,
 )
 
 MAX_AGE = 20.0
@@ -344,6 +344,17 @@ def test_settled_only_when_latest_agrees():
     assert not is_settled(stable_state(waved), waved)         # 다시 확인하는 중 → 쉬지 않고 바로 판단
     waved = waved + [judgment("A", "wave")]
     assert is_settled(stable_state(waved), waved)
+
+
+def test_old_wave_is_not_sent_as_now():
+    def seen(action, at=100.0):
+        return {"action": action, "captured_at": at}
+
+    assert scene_action("wave", seen("wave"), 109.0) == "wave"
+    assert scene_action("wave", seen("wave"), 111.0) is None          # 20초 전 손 흔들기를 지금처럼 보냈다 (1/2)
+    assert scene_action("sleepy", seen("sleepy"), 119.0) == "sleepy"   # 졸기와 고개 숙임은 이어지는 자세다
+    assert scene_action("wave", seen("none"), 101.0) is None
+    assert scene_action("smile", seen("smile"), 101.0) is None
 
 
 def test_scene_event_is_dropped_when_action_changes():

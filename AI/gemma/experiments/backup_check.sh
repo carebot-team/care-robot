@@ -30,7 +30,7 @@ if (( before < need )); then
     exit 1
 fi
 echo "켜기 전 남은 메모리 ${before}MB · $name 켜는 중..."
-"$server" -m "$model" "${extra[@]}" -c 2048 -np 1 -ngl 99 -b 256 -ub 128 --cache-ram 0 --jinja --host 127.0.0.1 --port "$port" >"$log" 2>&1 &
+"$server" -m "$model" "${extra[@]}" --load-mode mmap --lazy-mode on -c 2048 -np 1 -ngl 99 -b 256 -ub 128 --cache-ram 0 --jinja --host 127.0.0.1 --port "$port" >"$log" 2>&1 &
 pid=$!
 ( while kill -0 "$pid" 2>/dev/null; do
       if (( $(available) < low )); then

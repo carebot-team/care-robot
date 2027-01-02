@@ -1458,6 +1458,34 @@ BODY_TALK = [(re.compile(said), lines) for said, lines in (
 )]
 
 
+# 어르신이 자주 하시는데 두 모델이 엉뚱하게 답한 말 (1/2 처음 보는 말 28개를 Gemma와 카나나에 나란히 시켜 봄)
+_MACHINE = r"(?:보일러|난방|전기|전깃불|형광등|수도|온수|세탁기|냉장고|선풍기|에어컨|전기장판)"
+DAILY_TALK = [(re.compile(said), lines) for said, lines in (
+    (r"(?:강아지|개|고양이|반려견|새|금붕어)(?:가|이|도)? ?[^.?!]{0,6}(?:죽었|죽어 ?버|떠났|하늘나라)|돌아가셨(?:어|대|다|네|습)",      # Gemma "강아지 상태가 지금 어떠신가요?"
+     ["아이고, 마음이 많이 아프시겠어요. 함께한 이야기 들려주셔도 괜찮아요.", "얼마나 허전하세요. 생각나시면 저한테 이야기해 주세요."]),
+    (r"제사|기일|차례 ?(?:지내|상)|성묘", ["준비하시느라 바쁘시겠어요. 무리하지 말고 쉬엄쉬엄하세요."]),      # 카나나 "오늘이 말복이네요"
+    (r"^\W*(?:나 ?|아 ?|아이고 ?|너무 ?)*목(?:이|도)? ?(?:너무 |많이 |좀 )*(?:말라|마르|마렵|타네|탄다)", ["물 한 잔 천천히 드세요.", "목마르실 땐 참지 마시고 물부터 드세요."]),      # 카나나 "물을 찾고 계시군요"
+    (r"귀(?:가|도)? ?[^.?!]{0,6}(?:안 ?들|먹먹|멍멍)", ["불편하시겠어요. 갑자기 안 들리시는 거면 오늘 바로 이비인후과에 가 보세요."]),      # Gemma "제가 가까이 가서 말씀드릴게요"
+    (r"쥐(?:가|도)? ?(?:났|나|난|내)(?!.*(?:쥐구멍|잡))", ["아이고, 아프시겠어요. 발끝을 몸 쪽으로 천천히 당기고 종아리를 살살 주물러 보세요."]),
+    (r"(?:밥|음식|물|약)(?:이|도)? ?(?:잘 )?안 ?넘어가|삼키기(?:가)? ?(?:힘들|어려)", ["억지로 드시지 마세요. 자꾸 그러시거나 사레가 들리시면 병원에 꼭 말씀하세요."]),      # 카나나 "천천히 한 숟."
+    (r"^\W*(?:여기|지금 여기)(?:가|는)? ?어디(?:야|지|예요|에요|여|고|냐|니)?\W*$", ["저는 위치를 볼 수 없어요. 낯선 곳이시면 그 자리에 계시고 가족분께 전화해 보세요."]),
+    (r"왜 ?(?:이렇게 ?)?(?:대답|대꾸|말)(?:을|이|도)? ?(?:안 ?(?:해|하니|하냐|해줘)|없어|없니)", ["죄송해요, 제가 잘 못 들었나 봐요. 다시 한번 말씀해 주세요."]),      # 거절로 알고 "그럼 앨범 어떠세요?"
+    (_MACHINE + r"(?:이|가|도)? ?(?:또 |자꾸 |갑자기 )?(?:안 ?(?:켜|나와|나오|돼|되|들어|돌아)|고장|나갔|꺼졌)", ["아이고, 불편하시겠어요. 가족분이나 관리실에 바로 전화해 보세요."]),
+    (r"(?:혈압|혈당|당뇨|콜레스테롤|당)(?:이|가|도)? ?(?:좀 |많이 |너무 )*(?:높|낮|있)(?:대|다고|다네|다 ?그래|다더)", ["걱정되시겠어요. 의사 선생님이 말씀하신 대로 하시고, 궁금한 건 병원에 꼭 물어보세요."]),
+    (r"(?:나|난|나도|내가)[^.?!]{0,6}(?:늙었|늙어|늙은)", ["아니에요, 이렇게 이야기도 잘하시는데요. 무슨 일 있으셨어요?"]),
+    (r"(?:티비|TV|텔레비전|테레비|방송|드라마)(?:가|이|도|는)? ?(?:영 |다 |너무 )*(?:재미 ?없|볼 ?게 ?없|볼 ?것 ?없|시시)", ["오늘은 볼 게 없나 봐요. 그럼 저랑 이야기해요."]),
+    (r"잠(?:이|도)? ?(?:통 |영 |잘 )*안 ?(?:와|오)", ["잠이 안 오면 힘드시죠. 눈 감고 숨을 천천히 쉬어 보세요.", "뒤척이시느라 힘드시겠어요. 억지로 주무시려 하지 말고 편하게 누워 계세요."]),      # 카나나가 낮에 "지금 밤 11시 반이에요"
+)]
+
+
+def daily_answer(text):
+    """자주 하시는 짧은 말에 정해 둔 대답. 아니면 None"""
+    text = text or ""
+    if re.search(r"옛날|예전|작년|젊었을", text) or len(re.sub(r"\W", "", text)) > 22:
+        return None
+    return next((in_turn(lines) for said, lines in DAILY_TALK if said.search(text)), None)
+
+
 # 다른 사람 이야기여도 같은 안내를 하는 것 (12/31 카나나 "모르는 사람이 돈 보내래" → "그런 거 받으면 기분 좋죠")
 SAFE_TALK = [(re.compile(said), line) for said, line in (
     (r"(?:돈|계좌|비밀번호|비번|통장|카드|주민(?:등록)?번호|상품권|인증번호|송금)[^.?!]{0,12}(?:보내래|보내라|보내 ?달|부치라|부쳐 ?달|달래|달라고|알려 ?달|알려 ?달래|알려 ?줘야|불러 ?달|하래|이체하|사 ?오래|사서 ?보내)|검찰청?이?라|금감원|경찰이?라(?:고|는|면서)|보이스 ?피싱|(?:문자|링크)[^.?!]{0,8}누르(?:래|라)",
@@ -1881,7 +1909,7 @@ MOAN_REPLY = ["괜찮으세요? 어디 불편하세요?", "왜 그러세요? 어
 ASK_HELP = re.compile(r"\W*(?:모비[야아]?\W*)?(?:아이고\W*)?(?:나|날|저)?(?:를)? ?(?:좀|빨리|얼른)? ?도와 ?(?:줘|주세요|줄래|달라)요?\W*")
 HELP_REPLY = "네, 무슨 일이세요? 다치셨거나 급하시면 바로 119에 전화해 주세요."
 # "살려줘"가 많이 흐려지면 이렇게 받아쓴다. 다른 말일 수도 있어 바로 알리지 않고 여쭤본다 (1/2)
-MAYBE_SAVE_ME = re.compile(r"\W*(?:파려|파여|화려|하려|사료) ?(?:줘|져|저|조|적)\W*")
+MAYBE_SAVE_ME = re.compile(r"\W*(?:파려|파여|파워|화려|하려|사료) ?(?:줘|져|저|조|적)\W*")
 SAVE_ME_ASK = "제가 잘 못 들었어요. 혹시 살려 달라고 하셨어요?"
 YES_SAID = re.compile(r"\W*(?:(?:응|어|네|예|그래|맞아|그렇다니까|빨리)\W*)+(?:요)?\W*")
 
@@ -3000,7 +3028,10 @@ def looking_at(user_text, st):
 
 def suggest(line, refusing, act):
     """권한 말로 기억하고, 싫다고 하신 뒤면 가볍게 받아 준다"""
-    line = f"에이, 그럼 {re.sub(r'^(?:심심하|지루하)[^.?!]*[.?!] *', '', line)}" if refusing and not re.match(r"에이|아이고|그럼", line) else line
+    if refusing and not re.match(r"에이|아이고|그럼", line):
+        rest = re.sub(r"^(?:심심하|지루하)[^.?!]*[.?!] *", "", line)
+        # 권하는 말이 앞 문장에 있으면 앞말만 뺀다 (1/2 "에이, 그럼 손이 한결 부드러워져요.")
+        line = "에이, 그럼 " + (rest if rest and offers(rest) else re.sub(r"^(?:심심하|지루하)[가-힣]*(?:면|니|니까|데)[,]? +", "", line))
     _suggested.load()
     _suggested.remember(line)
     _offered.update(act=act, line=line, step=0)
@@ -3169,6 +3200,10 @@ def pc_line(st, user_text, history, user_id, fallback):
         if feeling:
             said = re.sub(r"^(?:으?응|그래)[,.! ]+", "", said)
         said = drop_made_up(drop_wrong_calls(said, user_text, history), user_text, history, danger)
+        # 작은 모델이 지어내는 시각과 명절, 끊긴 말 (1/2 "지금 밤 11시 반이에요", "오늘이 말복이네요", "천천히 한 숟.")
+        if backup and (any(word not in user_text for word in re.findall(r"\d+ ?시|[초중말]복|설날|추석|명절|생신|생일|크리스마스", said))
+                       or said and not POLITE_END.search(re.split(r"(?<=[?.!])\s", said)[0])):
+            return ""
         if backup and not choosing:           # 작은 모델의 뒷말은 묻는 말만 남긴다 (12/31 "창문 닫으셨군요. 내일 아침까지 잘 보관하세요.")
             parts = [s.strip() for s in re.findall(r"[^.!?]+[.!?]*", said) if s.strip()]
             said = " ".join(parts[:1] + [s for s in parts[1:2] if s.endswith("?") and not re.search(r"쉬|자야|잘게", user_text) or KIND_END.search(s)])
@@ -3296,7 +3331,7 @@ def slm_line(kind, st, user_text, history, fallback):
                   or (memory_store.answer(user_text, user_id=user_id)
                       if USE_MEMORY and user_id else None)   # "아들 이름 뭐였지?" 등
                   or medicine_answer(user_text, user_id=user_id)
-                  or safe_answer(user_text) or body_answer(user_text)
+                  or safe_answer(user_text) or body_answer(user_text) or daily_answer(user_text)
                   or time_answer(user_text) or in_my_words(small_answer(user_text), user_text) or comfort_answer(user_text) or meal_answer(user_text) or weather_answer(user_text)    # 응급·기억·약·시각·날씨는 코드가 바로 대답
                   or proverb_answer(user_text)
                   or moan_answer(user_text) or did_answer(user_text)

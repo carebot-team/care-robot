@@ -31,7 +31,7 @@ class SlurredSpeech(unittest.TestCase):
         self.assertRegex(self.reply("어지어"), "앉")
 
     def test_very_unclear_cry_is_asked_first(self):
-        for heard in ("파려줘", "파여줘.", "화려적"):
+        for heard in ("파려줘", "파여줘.", "파워줘", "화려적"):
             self.assertEqual(self.reply(heard), rt.SAVE_ME_ASK, heard)
         asked = [{"role": "assistant", "content": rt.SAVE_ME_ASK}]
         for said in ("응", "어 그래", "네."):

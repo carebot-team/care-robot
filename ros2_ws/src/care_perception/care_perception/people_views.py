@@ -26,6 +26,9 @@ NOWHERE = (math.nan, math.nan, math.nan)
 # 등록된 누구와도 닮지 않은 또렷한 얼굴이 이만큼 쌓이면 처음 보는 분이다. 가만히 서 계시지 않으니 LOOK_S마다 보고,
 # 고개를 돌리거나 얼굴이 흐린 동안은 세지도 지우지도 않는다. 아는 얼굴(0.45 이상, 보일 때 0.6~0.88)이 한 번이라도 보이면 처음부터 다시 센다
 STRANGER_LIKENESS, LOOK_S, STRANGER_LOOKS = 0.30, 0.3, 8
+# 옷은 사람이 바뀐 것 같다는 신호로만 쓴다. 몸 번호가 바뀌고 옷 색(0~255)도 이만큼 다른 것이 이어지면 아는 얼굴이 다시 보일 때까지
+# 이름을 부르지 않는다. 번호가 그대로면 보지 않는다 (팔짱을 끼거나 얼굴을 가리면 팔이 몸통을 가려 색이 바뀐다)
+OTHER_CLOTHES, OTHER_CLOTHES_S = 80.0, 0.5
 
 
 class PersonView:
@@ -39,6 +42,9 @@ class PersonView:
         self.cover_end = CoverEnd()
         self.likeness, self.known_at = None, float("-inf")   # 등록된 얼굴과 닮은 정도, 아는 얼굴로 마지막으로 보인 시각
         self.strange, self.looked_at = 0, float("-inf")      # 아무도 닮지 않은 또렷한 얼굴을 본 횟수, 마지막으로 본 시각
+        self.body_clothes = None         # 지금 몸의 (번호, (윗옷, 바지 색))
+        self.known_clothes = None        # 아는 얼굴이 보였을 때의 (번호, (윗옷, 바지 색))
+        self.other_since, self.swapped = None, False         # 다른 옷이 보이기 시작한 시각, 사람이 바뀐 것 같은지
         self.judgments = deque(maxlen=JUDGMENT_KEEP)
         self.present_at = float("-inf")  # 사람이 있다고 마지막으로 확인한 시각 (얼굴 또는 Gemma 다수결)
         self.face_box, self.face_at = None, float("-inf")
@@ -64,6 +70,7 @@ class PersonView:
         """얼굴 한 장의 닮은 정도를 센다. 이번에 처음 보는 분이 됐으면 True"""
         if likeness >= CLEAR_FACE_SCORE:
             self.strange = 0
+            self.known_clothes, self.other_since, self.swapped = self.body_clothes, None, False
         elif now - self.looked_at >= LOOK_S and likeness < STRANGER_LIKENESS and detected >= CLEAR_DETECT_SCORE:
             self.looked_at = now
             self.strange += 1
@@ -73,8 +80,26 @@ class PersonView:
     def is_stranger(self):
         return self.strange >= STRANGER_LOOKS
 
+    def see_clothes(self, track, now):
+        """이 자리에 보이는 몸의 옷을 본다 (안 보이면 None)."""
+        self.body_clothes = track and (track["id"], track.get("colors") or (None, None))
+        if track is None or self.known_clothes is None or self.swapped:
+            return
+        number, before = self.known_clothes
+        if track["id"] == number or not other_clothes(before, self.body_clothes[1]):
+            self.other_since = None
+        elif self.other_since is None:
+            self.other_since = now
+        elif now - self.other_since >= OTHER_CLOTHES_S:
+            self.swapped = True
+
     def seen_at(self):
         return max(self.face_at, self.body_at)
+
+
+def other_clothes(before, now):
+    """윗옷이나 바지 색이 확 다르면 True. 안 보이는 쪽은 비교하지 않는다."""
+    return any(a and b and max(abs(x - y) for x, y in zip(a, b)) >= OTHER_CLOTHES for a, b in zip(before, now))
 
 
 def face_iou(a, b):
@@ -161,8 +186,12 @@ class PeopleViews:
                 give(view, i)
         self._follow_closer(now, got)
 
+        owned = {view.number for view in [self.main, *self.others]}
+        unowned = [track for track in tracks if track["id"] not in owned]
         for view in [self.main, *self.others]:
             track = visible.get(view.number)
+            # 대표의 몸이 사라지고 얼굴 모를 몸 하나만 있으면 그 사람이 대표 자리에 온 것일 수 있다
+            view.see_clothes(track or (unowned[0] if view is self.main and len(tracks) == len(unowned) == 1 else None), now)
             if track is None:
                 continue
             if now - track["mixed_ago"] > view.face_at:

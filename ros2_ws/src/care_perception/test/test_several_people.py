@@ -49,6 +49,44 @@ def test_someone_known_is_not_a_stranger():
     assert not view.is_stranger()
 
 
+# ---------- 옷 (사람이 바뀐 것 같다는 신호로만) ----------
+def wearing(number, top, bottom=NAVY):
+    return {**track(number, 320), "head": None, "colors": [top, bottom]}
+
+
+def known_in_red():
+    """빨간 옷을 입은 아는 분의 얼굴을 한 번 본 뒤의 PeopleViews"""
+    views = PeopleViews()
+    views.update(0.0, [face(320)], [wearing(1, RED)])
+    views.main.look(0.70, 0.94, 0.0)
+    return views
+
+
+def sees(views, start, seconds, faces, tracks):
+    for i in range(round(seconds * 10) + 1):
+        views.update(start + i / 10, faces, tracks)
+    return views.main.swapped
+
+
+def test_other_clothes_on_another_body_pause_the_name():
+    assert sees(known_in_red(), 0.5, 1, [], [wearing(2, BLUE)])                # 얼굴이 안 보여도
+    views = known_in_red()
+    assert sees(views, 0.5, 1, [face(320)], [wearing(2, BLUE)])                # 옆얼굴이나 마스크여도
+    views.main.look(0.20, 0.80, 2.0)
+    assert views.main.swapped
+    views.main.look(0.70, 0.94, 2.1)                                           # 겉옷을 벗고 온 아는 분이면 얼굴로 바로 풀린다
+    assert not views.main.swapped and not sees(views, 2.2, 5, [], [wearing(2, BLUE)])
+
+
+def test_clothes_alone_never_pause_the_name():
+    assert not sees(known_in_red(), 0.5, 5, [], [wearing(1, BLUE)])            # 팔짱을 끼거나 얼굴을 가려 색만 바뀜
+    assert not sees(known_in_red(), 0.5, 5, [], [wearing(2, (20.0, 30.0, 170.0))])     # 번호만 바뀜, 조금 어두워짐
+    assert not sees(known_in_red(), 0.5, 5, [], [wearing(2, None, None)])      # 옷이 안 보임
+    assert not sees(known_in_red(), 0.5, 0.3, [], [wearing(2, BLUE)])          # 스쳐 지나감
+    assert not sees(known_in_red(), 0.5, 5, [], [wearing(1, RED), wearing(2, BLUE)])   # 옆에 다른 분이 같이 있음
+    assert not PersonView().is_stranger() and not known_in_red().main.is_stranger()
+
+
 # ---------- 번호 ----------
 def body(x, z=2.0, color=RED, score=0.9, width=100.0):
     return {"box": (x - width / 2, 100.0, x + width / 2, 460.0), "score": score, "position": ((x - 320) * z / 600, 0.0, z),

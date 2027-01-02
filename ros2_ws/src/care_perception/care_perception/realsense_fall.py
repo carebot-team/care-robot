@@ -210,6 +210,7 @@ class RealSenseFall(Node):
             "id": p["id"], "position": place(p), "box": [round(v, 1) for v in p["box"]],
             "head": p["head"] and [round(v, 1) for v in p["head"]],
             "score": round(p["score"], 2), "age": round(p["age"], 1), "mixed_ago": round(p["mixed_ago"], 2),
+            "colors": [color and [round(v) for v in color] for color in p["colors"]],
         } for p in status["persons"] if p["visible"]]
         stamp = header.stamp.sec + header.stamp.nanosec * 1e-9
         self.tracks.publish(String(data=json.dumps({"stamp": stamp, "people": people})))

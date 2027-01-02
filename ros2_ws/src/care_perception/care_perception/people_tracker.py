@@ -212,7 +212,10 @@ class PeopleTracker(Node):
                           "width_m": w * depth_m / info.k[0] if depth_m is not None else None})
 
         now = time.monotonic()
+        before = self.views.main, self.views.main.swapped
         seen = self.views.update(now, faces, self.tracks_at(header) if multi else [])
+        if self.views.main.swapped and before == (self.views.main, False):
+            self.get_logger().info("옷이 달라져 얼굴을 다시 볼 때까지 이름을 부르지 않음")
         people = []
         for view, face in seen:
             main = view is self.views.main
@@ -243,7 +246,7 @@ class PeopleTracker(Node):
     def known_as(self, view):
         """얼굴로 확정한 (person_id, 확신도). 모르는 분의 확신도는 처음 보는 얼굴이 분명하면 1, 아직 모르면 0이다"""
         stable = view.votes.stable if self.identity.profile_count else None
-        if stable and stable["matched"]:
+        if stable and stable["matched"] and not view.swapped:
             return stable["user_id"], id_confidence(stable["score"])
         return Person.UNKNOWN_ID, 1.0 if view.is_stranger() else 0.0
 

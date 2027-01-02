@@ -786,6 +786,7 @@ class FallPoseProcessor:
             "age": now - track.first,
             "head": head,
             "mixed_ago": min(now - track.mixed_at, 999.0),
+            "colors": track.colors,
             "crowded": now - track.crowded_at <= self.tracker_options["motion_window"],
             "state": state,
             "fall_like": bool(pose.fall_like) if pose else False,

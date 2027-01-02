@@ -201,6 +201,49 @@ def short_laugh(text):
     return re.sub(r"([으아어흐하히호])(?:\s*\1){3,}", r"\1\1\1", text) if text else text
 
 
+# 어르신 발음이 흐리면 Whisper가 소리 나는 대로 쓰거나 비슷한 다른 말로 바꾼다. 다른 뜻으로 쓰이지 않는 꼴만 바로잡는다.
+# 1/2에 흐린 발음 34개를 PC Whisper에 넣어 나온 꼴이다. "차려줘, 알려줘, 빌려줘, 사료 줘"는 흐려도 아래 꼴이 되지 않았다
+_END = r"(?=[\s.,!?~…]*$)"
+_ALONE = r"^(\W*(?:모비[야아]\W*)?(?:아이고\W*|아이구\W*|아유\W*)?(?:나 ?|나 ?좀 ?|좀 ?)?)"
+SLURRED = [(re.compile(said), meant) for said, meant in (
+    (r"(?<![가-힣])(?:사려|살여|사여|살러|샤려) ?(?:줘|저|져|조|죠)(?:요)?" + _END, "살려줘"),
+    (r"(?<![가-힣])(?:도와|도아|도화|또와|토와) ?(?:저|져|조|죠|줘)(?:요)?" + _END, "도와줘"),
+    (r"(?<![가-힣])(?:숨|쑴)(?:을|이|은)? ?(?:못|모|몬) ?(?:쉬|시|씨|찌)(?=[가-힣])", "숨을 못 쉬"),
+    (r"(?<![가-힣])(?:숨이?|쑤미|수미) ?(?:맞혀|맞춰|막켜|마켜|마쳐|막여)" + _END, "숨이 막혀"),
+    (r"(?<![가-힣])가스미(?!터)", "가슴이"),
+    (r"(?<=가슴이 )답다[패배](?=\W|$)", "답답해"),
+    (r"(?<![가-힣])너머(?:졌|저|져|줬)|(?<![가-힣])넘어(?:저|줬)(?=[써서어])", "넘어졌"),
+    (_ALONE + r"(?:못|모|몬|뭐) ?(?:일어나|이러나|일나|일 나|일라|닐라) ?(?:겠|게|됐)(?:어|써|다|네|소)(?:요)?" + _END, r"\1못 일어나겠어"),
+    (r"(?<![가-힣])(?:스러졌|스러저|쓰러저|쓰러줬)", "쓰러졌"),
+    (_ALONE + r"어지(?:어|라|러|러어)" + _END, r"\1어지러워"),
+    (r"일 ?일 ?구(?= ?(?:불러|에|로|전화|좀|번)|[\s.,!?]*$)", "119"),
+    (_ALONE + r"목(?:마|매)(?:이다|라|나)" + _END, r"\1목말라"),
+    (r"화장(?:시|씨|신)(?= ?(?:가|어디|에|좀))", "화장실"),
+    (r"(?<=고) ?(?:씹어|습어|시버|시퍼|십어|싶퍼)" + _END, " 싶어"),
+    (r"^(\W*(?:모비[야아]\W*)?)오[는느] ?날[씨시]", r"\1오늘 날씨"),
+    (r"심시(?:매|해|마)(?=\W|$)", "심심해"),
+    (r"^(\W*(?:모비[야아]\W*)?)야\W+먹었(?=나|는지|던가)", r"\1약 먹었"),
+)]
+
+
+def unslur(text):
+    """흐린 발음으로 잘못 받아쓴 말을 뜻대로 고친 글"""
+    for said, meant in SLURRED:
+        text = said.sub(meant, text or "")
+    return text
+
+
+# 평소에 자주 하는 말을 미리 알려 주면 흐린 발음을 더 잘 알아듣는다 (1/2 "목마이다" → "목말라", "화장실 가고 씹어" → "싶어").
+# "살려줘" 같은 말은 넣지 않는다. 넣으면 흐린 "심심해"를 "숨이 안 쉬어"로 들었다
+LISTEN_HINT = "모비야, 오늘 날씨 어때? 배고파. 목말라. 심심해. 졸려. 화장실 가고 싶어. 다시 말해 줘."
+
+
+def echoed_hint(text):
+    """소음에서 미리 알려 준 말을 그대로 두 마디 넘게 읊은 것이면 True"""
+    parts = [part for part in re.split(r"[.,?!]\s*", text) if part.strip()]
+    return len(parts) >= 3 and " ".join(parts) in " ".join(part for part in re.split(r"[.,?!]\s*", LISTEN_HINT) if part)
+
+
 def made_up_loop(text):
     """받아쓴 말이 같은 말의 되풀이뿐이면 True."""
     words = re.sub(r"[\d\W_]+", " ", text).split()
@@ -312,7 +355,7 @@ class WhisperEngine:
     def transcribe(self, audio, hint=None):
         started = time.monotonic()
         remote = bool(self.remote_url) and (self.model is None and self.ear is None or self.remote_alive())
-        text = self.transcribe_remotely(audio, hint) if remote else None
+        text = self.transcribe_remotely(audio, hint or LISTEN_HINT) if remote else None
         if text is None:                       # 외부가 없거나 끊김
             remote = False
             text = self.transcribe_with_ear(audio) if self.ear else None
@@ -388,8 +431,8 @@ def install_whisper(runtime, engine, audio_only=False, accept=None):
         )
 
     def heard(text):
-        text = short_laugh(text)
-        if text and (made_up_loop(text) or made_up_caption(text)) and not emergency_text(text):
+        text = unslur(short_laugh(text))
+        if text and (made_up_loop(text) or made_up_caption(text) or echoed_hint(text)) and not emergency_text(text):
             print("  [Whisper] 소음에서 지어낸 말로 보고 버림", flush=True)
             return ""
         return accept(text, emergency_text(text)) if accept and text else text

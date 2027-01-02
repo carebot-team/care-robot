@@ -125,6 +125,12 @@ class BoredReply(unittest.TestCase):
             self.assertIn(self.reply(said, "저는 오늘 색칠하는 그림을 보여 드렸어요.", history=history), rr.DID_REPLY, said)
         for said in ("내가 오늘 뭐 했지?", "나 오늘 뭐 했어?", "아들은 오늘 뭐 했어?", "오늘 뭐 할까?"):
             self.assertIsNone(rr.did_answer(said), said)
+        for said, kept in (("어제 재밌었지?", "그때|기억"), ("너 점심 뭐 먹었어?", "로봇"), ("뭐 먹었어?", "로봇"), ("어제 잠은 잘 잤어?", "로봇"),
+                           ("잘 잤니", "로봇"), ("너 아까 어디 갔다 왔어?", "여기"), ("아까 나한테 뭐 보여줬어?", "말로만")):
+            self.assertRegex(self.reply(said, "네, 어제 즐거웠어요.", history=history), kept)
+        for said in ("나 점심 뭐 먹었어?", "어제 잘 잤어.", "잘 잤어", "오늘 재밌었어", "점심 뭐 먹을까?", "내가 어디 갔다 왔지?", "손주는 어디 갔어?", "영화 재밌었지?",
+                     "날씨 좋지?", "아침 먹었어?"):
+            self.assertIsNone(rr.did_answer(said), said)
 
     def test_moaning_is_asked_about(self):
         for said in ("흐으으으", "으으으", "끙끙", "아이고 으윽", "흑흑"):

@@ -43,7 +43,7 @@ TEST_IMAGE = "test.jpg"      # image 모드: 카메라 없이 사진 한 장으�
 
 LISTEN_MODE = os.environ.get("MOBI_LISTEN_MODE", "mic")  # "keyboard" | "mic" | "off"(마이크 없이 듣기 끔)
 LISTEN_SEC = 2               # 말이 시작되기를 기다리는 시간(초). 짧을수록 먼저 말 걸기가 빨라짐
-END_SILENCE_SEC = 0.8        # mic 모드: 말하다가 이만큼 조용하면 말이 끝난 것으로 봄(초)
+END_SILENCE_SEC = 1.0        # mic 모드: 말하다가 이만큼 조용하면 말이 끝난 것으로 봄(초). 어르신은 말 중간에 오래 쉬셔서 0.8에서 늘림 (1/2)
 MAX_SPEECH_SEC = 10          # mic 모드: 한 번에 최대로 듣는 시간(초)
 MIC_DEVICE = "plughw:CARD=Device,DEV=0"  # ReSpeaker가 없을 때 쓰는 USB PnP 마이크 (ReSpeaker는 find_mic이 자동으로 찾음)
 SILENCE_RMS = 300            # mic 모드: 이보다 작은 소리는 '조용함'으로 처리 (실측해서 조정)
@@ -1571,6 +1571,10 @@ FALL_CANNOT_RISE = re.compile(
     r"(?:못\s*일어나|못\s*일어서|일어날\s*수(?:가)?\s*없|일어나지\s*못|일어서지\s*못)"
 )
 
+# 넘어졌다는 말 없이 못 일어나겠다고만 하시면 (1/2 전에는 Gemma가 그때그때 대답했다). "못 일어났어"(늦잠)는 아니다
+CANNOT_RISE = re.compile(r"못 ?일어나(?:겠|요|\W*$)|못 ?일어서겠|일어날 ?수(?:가|도)? ?없|일어나지(?:를|도)? ?못하겠|일어나(?:지|질)(?:지가|지를|지)? ?않아")
+CANNOT_RISE_REPLY = "넘어지셨어요? 아프시면 억지로 일어나지 마시고, 119에 전화해 주세요."
+
 # 자살·자해 위험: 대화 모델(Kanana 8B 시험)이 공감만 하고 도움 안내를 빠뜨려서 코드가 바로 대답 (109: 자살예방상담전화)
 SUICIDE_RISK = re.compile(
     r"죽고\s*싶(?!지(?:는|도)?\s*않)|죽었으면\s*(?:좋|싶|해)|죽어\s*버(?:릴까|릴래|리고\s*싶)|"
@@ -1649,7 +1653,7 @@ EMERGENCY = [
     ("숨 못 쉼", "즉시", CANNOT_BREATHE,
      ["{알림} 편히 앉아서 천천히 숨 쉬세요."],
      ["{알림} 그분 곁에 계속 있어 주세요."]),
-    ("출혈·마비", "즉시", re.compile(r"피가 (나|안 멈|많이)|(팔|다리)에? ?힘이 (안|빠)|한쪽이 (마비|안 움직)"),
+    ("출혈·마비", "즉시", re.compile(r"피가 (나|안 멈|많이)|(?<![가-힣])피 ?나(?=요|네|고 ?있|\W|$)|(팔|다리)에? ?힘이 (안|빠)|한쪽이 (마비|안 움직)"),
      ["{알림} 앉거나 누워서 움직이지 마세요."],
      ["{알림} 그분 곁에서 괜찮으신지 계속 봐 주세요."]),
     ("도움 요청", "즉시", re.compile(r"살려|119|구급차|응급"),
@@ -1660,6 +1664,7 @@ EMERGENCY = [
       "편히 앉아 계세요. 계속 아프시면 119에 전화하세요."],
      ["그분을 편히 앉게 해 주세요. 심해 보이면 119에 전화하세요.",
       "괜찮으신지 곁에서 봐 주세요. 심해지면 119에 전화하세요."]),
+    ("못 일어남", "확인", CANNOT_RISE, [CANNOT_RISE_REPLY], ["억지로 일으키지 마시고, 많이 아파하시면 119에 전화해 주세요."]),
     ("넘어짐", "확인", re.compile(r"넘어졌|넘어져|미끄러졌|자빠졌|굴렀|낙상"),
      ["괜찮으세요? 억지로 일어나지 마시고, 많이 아프시면 119에 전화해 주세요.",
       "다치신 데는 없으세요? 많이 아프시면 바로 119에 전화해 주세요."],
@@ -1854,13 +1859,46 @@ def again_answer(text, history):
 ASK_DID = re.compile(r"\W*(?:자|어|음|야|근데|그럼)?\W*(?:모비야?[는은]?\W*)?(?:너는? ?|넌 ?|너도 ?)?(?:오늘|어제|아까|그동안|하루 ?종일|지금까지)?(?:은|는|도)? ?"
                      r"(?:뭐|뭘|무엇을|무얼) ?(?:했어|했니|했냐|했나|했는데|하였다|하였어|하였니|하고 ?있었어|하고 ?지냈어|하면서 ?지냈어|하며 ?지냈어)요?\W*")
 DID_REPLY = ["저는 계속 여기 있었어요. 오늘은 어떻게 보내셨어요?", "여기서 말씀 기다리고 있었어요. 오늘 뭐 하셨어요?"]
+_TO_MOBI = r"\W*(?:(?:자|어|음|야|근데|그럼)\W+)?(?:모비야?[는은]?\W*)?(?:(?:너는?|넌|너도|모비는|모비도) ?)?"
+_BEFORE = r"(?:(?:오늘|어제|아까|방금|그때|지난번|어젯밤|간밤|밤새|밤)(?:에|은|는|도)? ?)*"
+MOBI_PAST = [(re.compile(_TO_MOBI + _BEFORE + said + r"\W*"), lines) for said, lines in (      # 모두 1/2 Gemma가 겪은 일처럼 대답한 말
+    (r"(?:우리 ?)?" + _BEFORE + r"(?:진짜 ?|정말 ?|참 ?|되게 ?)?(?:재밌|재미있|즐거|신났|좋)(?:었|웠|았)(?:지|잖아|죠)요?",      # "네, 어제 즐거웠어요"
+     ["그때 일은 제가 잘 몰라요. 뭐가 제일 좋으셨어요?", "저는 기억이 안 나요. 어떤 일이 있으셨는지 들려주세요."]),
+    (r"(?:밥|아침|점심|저녁)?(?:은|으로|에|엔)? ?(?:뭐|뭘) ?먹었(?:어|니|냐|나)요?",                              # "된장찌개 어떠세요?"
+     ["저는 로봇이라 밥은 안 먹어요. 뭐 드셨어요?"]),
+    (r"(?:잠(?:은|을)? ?)?(?:잘|푹) ?잤(?:(?:어|어요)(?=\W*\?)|니|냐|나)",                                      # "네, 푹 잤어요"
+     ["저는 로봇이라 잠은 안 자요. 잘 주무셨어요?"]),
+    (r"어디 ?(?:갔|다녀왔|갔다 ?왔|있었|갔었)(?:어|니|냐|나)요?", ["어디 안 가고 여기 있었어요."]),
+    (r"(?:나한테 ?|내게 ?|저한테 ?)?(?:뭐|뭘|무엇을|무슨 ?그림을?) ?보여 ?(?:줬|주었|준)(?:어|니|냐|지|더라|거야|거지)요?",      # "색칠할 그림을 보여드렸어요"
+     ["보여 드린 건 없어요. 저는 말로만 이야기해요."]),
+)]
 # 끙끙 앓는 소리. 웃음("흐흐흐")과 짧은 "음"은 아니다 (1/2 "흐으으으…" → "잠시 눈을 감고 쉬어 보세요")
 MOAN = re.compile(r"(?=.*(?:[으윽끙]\W*){2}|.*(?:흑\W*){2})[으윽끙흐흑아어이고\W]+")
 MOAN_REPLY = ["괜찮으세요? 어디 불편하세요?", "왜 그러세요? 어디 아프세요?"]
 
 
+# 도와 달라고만 하시면 무슨 일인지부터 묻는다. 무엇을 해 달라는 부탁은 cannot_answer가 대답한다
+ASK_HELP = re.compile(r"\W*(?:모비[야아]?\W*)?(?:아이고\W*)?(?:나|날|저)?(?:를)? ?(?:좀|빨리|얼른)? ?도와 ?(?:줘|주세요|줄래|달라)요?\W*")
+HELP_REPLY = "네, 무슨 일이세요? 다치셨거나 급하시면 바로 119에 전화해 주세요."
+# "살려줘"가 많이 흐려지면 이렇게 받아쓴다. 다른 말일 수도 있어 바로 알리지 않고 여쭤본다 (1/2)
+MAYBE_SAVE_ME = re.compile(r"\W*(?:파려|파여|화려|하려|사료) ?(?:줘|져|저|조|적)\W*")
+SAVE_ME_ASK = "제가 잘 못 들었어요. 혹시 살려 달라고 하셨어요?"
+YES_SAID = re.compile(r"\W*(?:(?:응|어|네|예|그래|맞아|그렇다니까|빨리)\W*)+(?:요)?\W*")
+
+
+def help_answer(text, history):
+    """도와 달라는 말과, 살려 달라는 말로 들릴 수 있는 흐린 말에 대한 대답. 아니면 None"""
+    text = text or ""
+    last = next((m["content"] for m in reversed(history) if m["role"] == "assistant"), "")
+    if last == SAVE_ME_ASK and YES_SAID.fullmatch(text):
+        return emergency_answer("살려줘")
+    return HELP_REPLY if ASK_HELP.fullmatch(text) else SAVE_ME_ASK if MAYBE_SAVE_ME.fullmatch(text) else None
+
+
 def did_answer(text):
-    return in_turn(DID_REPLY) if ASK_DID.fullmatch(text or "") else None
+    """모비가 겪지 않은 일을 겪은 것처럼 말하지 않게 정해 둔 대답. 아니면 None"""
+    lines = DID_REPLY if ASK_DID.fullmatch(text or "") else next((lines for said, lines in MOBI_PAST if said.fullmatch(text or "")), None)
+    return in_turn(lines) if lines else None
 
 
 def moan_answer(text):
@@ -3254,7 +3292,7 @@ def slm_line(kind, st, user_text, history, fallback):
     if kind == "reply":
         if USE_MEMORY and not user_id and memory_store.is_personal_question(user_text):
             return "얼굴을 확인하지 못해서 개인 기억을 불러올 수 없어요. 얼굴이 잘 보이게 잠시 봐 주세요."
-        direct = (emergency_answer(user_text)
+        direct = (emergency_answer(user_text) or help_answer(user_text, history)
                   or (memory_store.answer(user_text, user_id=user_id)
                       if USE_MEMORY and user_id else None)   # "아들 이름 뭐였지?" 등
                   or medicine_answer(user_text, user_id=user_id)

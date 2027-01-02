@@ -63,6 +63,22 @@ class SeeAnswer(unittest.TestCase):
         self.assertIn(self.ask("내 뒤에 누구 있어?", "사람은 안 보여요."), rt.NOBODY)
         self.assertFalse(rt.too_dark(b"jpeg"))
 
+    def test_misheard_what_is_in_my_hand(self):           # 1/2 실제로 받아쓴 말
+        from voice_vision_chat_whisper import unslur
+        for said in ("손에 들고 있는 거 먹에.", "내 손에 있는 거 먹에.", "내가 지금 손에 들고 있는 거 먹여.", "지금... 지금 뭐들고 빌게."):
+            self.assertEqual(self.ask(unslur(said)), "빨간 컵이에요.", unslur(said))
+        for said in ("밥 먹게 해줘.", "약 먹여 줘.", "손에 물 묻었어."):
+            self.assertEqual(unslur(said), said)
+
+    def test_asked_about_its_own_face(self):
+        with patch.object(rt, "FALL_WORRY", lambda: True):
+            for said in ("너 근데 왜 걱정하고 있니? 표정이 안 좋아.", "아니 근데 왜 표정은 걱정이냐고.", "표정이 무서워."):
+                self.assertIn(rt.face_answer(said), rt.FALL_FACE, said)
+        with patch.object(rt, "FALL_WORRY", None):
+            self.assertIn(rt.face_answer("너 표정이 왜 그래?"), rt.PLAIN_FACE)
+        for said in ("내 표정 어때 보여?", "내 얼굴이 왜 이렇게 부었지?", "우리 딸 표정이 안 좋아", "걱정이 많아", "나 슬퍼"):
+            self.assertIsNone(rt.face_answer(said), said)
+
     def test_never_names_medicine_or_says_it_is_fine_to_eat(self):
         for said in ("이거 무슨 약이야?", "이 약 뭐야?"):
             self.assertIn(self.ask(said), rt.MEDICINE_SEEN)

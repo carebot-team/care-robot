@@ -104,6 +104,7 @@ class Conversation(Node):
         self.actions = queue.Queue()
         self.greet_at = 0.0           # 마지막 GREET를 받은 시각
         self.fall_until = 0.0         # 낙상 때문에 이때까지 먼저 말 걸지 않음
+        rt.FALL_WORRY = lambda: time.monotonic() < self.fall_until      # "왜 걱정하고 있어?"에 넘어지신 일을 말하게
         self.check_ids = set()        # 대답을 기다리는 안부(CHECK_ON)의 action_id
         self.state_value = None
         self.person_id = Person.UNKNOWN_ID

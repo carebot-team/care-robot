@@ -41,7 +41,7 @@ from care_interaction.dashboard_link import DashboardLink
 from care_interaction.people_state import PeopleState, person_dict
 from care_interaction.sound_watch import SoundWatch
 from care_interaction.talk_memory import TalkMemory
-from care_interaction.wake_gate import WakeGate
+from care_interaction.wake_gate import CALL, WakeGate
 from care_perception.people_utils import SCENE_ACTIONS, SCENE_EVENT_MAX_CHARS
 
 
@@ -56,7 +56,7 @@ FALL_OK_TEXT = "다행이에요. 불편한 곳이 생기면 바로 말씀해 주
 FALL_HELP_TEXT = "억지로 일어나지 마세요. 많이 아프시면 119에 전화하시고, 곁에 누가 계시면 도와 달라고 하세요."
 FALL_NO_RESPONSE_STATUS = "응답 없음 · 사람 확인 필요"
 WAKE_TEXT = "네, 말씀하세요."
-SAME_WAY_RAD = math.radians(60)   # 보이는 사람과 이만큼 안에서 난 말은 그 사람의 말로 봄
+SAME_WAY_RAD = math.radians(45)   # 정면이나 부른 쪽에서 이만큼 안에서 난 말만 대화로 듣는다
 FALL_RESULT_WAIT_S = 1.0    # 낙상 대답을 보낸 뒤 care_emotion의 판정을 기다리는 시간
 FALL_CHECK_MAX_S = 60.0     # 안부를 물은 뒤 이 시간 동안 판정이 없으면(감정 노드 멈춤 등) 일반 대화로 돌아감
 FALL_ALERT_S = 30.0         # 도움 필요·무응답 뒤 인사나 심심풀이 말을 먼저 걸지 않는 시간 (걱정 표정을 지키는 시간과 같음)
@@ -78,9 +78,9 @@ class Conversation(Node):
         self.declare_parameter("proactive", True)         # 먼저 말 걸기
         self.declare_parameter("wake_word", True)         # "모비야"라고 불러야 대답 (False면 들리는 말에 모두 대답)
         self.declare_parameter("sound_watch", True)       # 큰 소리와 말한 방향을 /audio/*로 보냄
-        # 대화 중 보이는 사람과 다른 쪽에서 난 말을 넘긴다. 마이크가 조금만 돌아가도 어르신 말씀을 버려서 기본은 끔
-        # (1/2 보정 이틀 뒤 62~120도 어긋나 "모비야" 뒤에 하신 말이 연달아 넘어감). 켜려면 먼저 방향을 다시 보정한다
-        self.declare_parameter("voice_direction", False)
+        # 대화 중에는 정면과 "모비야"라고 부른 쪽에서 난 말만 듣는다. 마이크가 돌아가면 방향을 다시 보정한다
+        # (1/2 마이크가 90도 돌아가 "모비야" 뒤에 하신 말이 연달아 넘어감. 그래서 부른 쪽도 함께 듣는다)
+        self.declare_parameter("voice_direction", True)
         self.declare_parameter("bang_rms", 15000.0)       # 이보다 큰 짧은 소리를 "쿵"으로 봄 (Orin에서 재서 정함)
         self.declare_parameter("dashboard", True)         # 기존 웹 대시보드 (포트는 robot_runtime.DASHBOARD_PORT)
         self.declare_parameter("face_dir", "")            # 얼굴 특징값 폴더 = people_tracker의 runtime_dir (비우면 runtime_dir)
@@ -114,6 +114,7 @@ class Conversation(Node):
         self.actions = queue.Queue()
         self.greet_at = 0.0           # 마지막 GREET를 받은 시각
         self.started_at = time.monotonic()
+        self.called_from = None          # 마지막으로 "모비야"라고 부른 방향 (라디안, 모르면 None)
         self.fall_until = 0.0         # 낙상 때문에 이때까지 먼저 말 걸지 않음
         self.after_fall = float("-inf")   # 도움 필요·무응답으로 낙상 대응이 끝난 시각
         rt.FELL_LATELY = lambda: time.monotonic() - self.after_fall < FELL_TALK_S
@@ -271,25 +272,25 @@ class Conversation(Node):
         self.noise_pub.publish(String(data=json.dumps(event)))
 
     def accept_voice(self, text, urgent=False):
-        """받아쓴 말에서 대답할 말만 돌려준다. 대화 중에 다른 쪽에서 난 말(TV, 옆 사람)은 넘어간다."""
+        """받아쓴 말에서 대답할 말만 돌려준다. 대화 중에 정면이 아닌 쪽에서 난 말(TV, 옆 사람)은 넘어간다."""
+        if CALL.match(text):                   # 옆에서 부르셨으면 그쪽에서 이어 하시는 말도 듣는다
+            self.called_from = getattr(getattr(self.ear, "heard_tap", None), "bearing", None)
         if self.gate.only_follows(text, urgent) and self.from_elsewhere():
             return ""
         return self.gate.accept(text, urgent)
 
     def from_elsewhere(self):
-        """말한 방향과 보이는 사람의 방향이 모두 분명하고, 누구와도 맞지 않을 때만 True"""
+        """모비의 정면도, 방금 "모비야"라고 부른 쪽도 아닌 데서 난 말인지. 방향을 모르면 False (듣는다)"""
         tap = getattr(self.ear, "heard_tap", None)
         if tap is None or tap.bearing is None or not self.get_parameter("voice_direction").value:
             return False
-        if not self.people.fresh(time.time(), float(self.get_parameter("people_max_age_s").value)):
+        if self.quiet_after_fall():            # 넘어지신 분은 어느 쪽에 계시든 듣는다
             return False
-        bearings = self.people.bearings()
-        if not bearings:
-            return False
-        off = min(abs(math.remainder(tap.bearing - bearing, math.tau)) for bearing in bearings)
+        places = [0.0] if self.called_from is None else [0.0, self.called_from]
+        off = min(abs(math.remainder(tap.bearing - place, math.tau)) for place in places)
         if off <= SAME_WAY_RAD:
             return False
-        self.get_logger().info(f"다른 쪽에서 난 말이라 넘어감 · 보이는 사람과 {math.degrees(off):.0f}도 차이")
+        self.get_logger().info(f"정면이 아닌 쪽에서 난 말이라 넘어감 · 왼쪽 {math.degrees(tap.bearing):+.0f}도")
         return True
 
     def publish_direction(self):

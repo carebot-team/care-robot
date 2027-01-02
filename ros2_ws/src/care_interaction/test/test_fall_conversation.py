@@ -468,6 +468,24 @@ def test_new_person_is_greeted_right_after_someone_known(robot, monkeypatch):
     assert len(robot.rt.said) == 2
 
 
+def test_only_the_front_and_the_caller_are_heard(robot):
+    """1/2 "정면 소리만 인식하게". 옆에서 부르셨으면 그쪽 말도 이어 듣는다."""
+    def say(text, degrees):
+        robot.node.ear.heard_tap = types.SimpleNamespace(bearing=None if degrees is None else talk.math.radians(degrees))
+        robot.node.gate.touch()
+        robot.node.gate.begin()
+        return robot.node.accept_voice(text)
+
+    assert say("배고파", 0) and say("배고파", -40) and say("배고파", None)
+    assert not say("배고파", 80) and not say("배고파", -170)
+    assert say("도와줘", 80)                                # 도움 요청은 어디서든
+    assert say("모비야, 나 왔어", 90) and say("배고파", 80) and say("배고파", 0)
+    assert not say("배고파", -90)
+    assert say("모비야, 나 왔어", 0) and not say("배고파", 80)
+    robot.node.after_fall = time.monotonic()                # 넘어지신 뒤에는 어느 쪽이든
+    assert say("아무도 없어", 120)
+
+
 def test_small_talk_waits_longer_while_still_lying(robot, monkeypatch):
     monkeypatch.setattr(talk, "FALL_ALERT_S", 0.2)
     robot.node.after_fall = time.monotonic() - 1.0

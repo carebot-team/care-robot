@@ -78,7 +78,9 @@ class Conversation(Node):
         self.declare_parameter("proactive", True)         # 먼저 말 걸기
         self.declare_parameter("wake_word", True)         # "모비야"라고 불러야 대답 (False면 들리는 말에 모두 대답)
         self.declare_parameter("sound_watch", True)       # 큰 소리와 말한 방향을 /audio/*로 보냄
-        self.declare_parameter("voice_direction", True)   # 대화 중 보이는 사람과 다른 쪽에서 난 말은 넘어감
+        # 대화 중 보이는 사람과 다른 쪽에서 난 말을 넘긴다. 마이크가 조금만 돌아가도 어르신 말씀을 버려서 기본은 끔
+        # (1/2 보정 이틀 뒤 62~120도 어긋나 "모비야" 뒤에 하신 말이 연달아 넘어감). 켜려면 먼저 방향을 다시 보정한다
+        self.declare_parameter("voice_direction", False)
         self.declare_parameter("bang_rms", 15000.0)       # 이보다 큰 짧은 소리를 "쿵"으로 봄 (Orin에서 재서 정함)
         self.declare_parameter("dashboard", True)         # 기존 웹 대시보드 (포트는 robot_runtime.DASHBOARD_PORT)
         self.declare_parameter("face_dir", "")            # 얼굴 특징값 폴더 = people_tracker의 runtime_dir (비우면 runtime_dir)

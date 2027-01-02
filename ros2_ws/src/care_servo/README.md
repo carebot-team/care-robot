@@ -1,6 +1,6 @@
 # care_servo: 목·팔 서보 (STS3215, Jetson Orin Nano, C++17)
 
-- `servo_node`: `/robot/expression`의 몸짓과 시선을 받아 서보 6개를 움직이고 `/joint_states`를 보내는 ROS 2 노드
+- `servo_node`: `/robot/expression`의 몸짓과 시선, `/robot/neck_target`의 목 각도를 받아 서보 6개를 움직이고 `/joint_states`를 보내는 ROS 2 노드
 - `emotion_test`: ROS 없이 감정마다 실제 모터를 움직여 보는 프로그램
 - `servo_test`: ROS 없이 서보를 하나씩 확인하는 명령줄 프로그램
 
@@ -157,16 +157,30 @@ ros2 topic pub --once --qos-durability transient_local /robot/expression care_in
 
 켜면 처음 자세까지는 30도/초로 천천히 간다.
 
+### 월드모델의 목 각도 (`/robot/neck_target`)
+
+정책 노드가 정한 목 각도를 `sensor_msgs/JointState`로 받는다. 이름은 `neck_pan_joint`, `neck_tilt_joint`이고 단위는 rad, 왼쪽과 아래가 +다. 둘 다 있어야 쓴다.
+
+- 시선이 `hold`, `search`일 때만 따른다. `follow`는 지금처럼 사람을 직접 쳐다본다.
+- 0.5초 끊기면 원래대로 움직인다. `hold`는 마지막으로 받은 각도에 머물고, `search`는 보던 방향에서 다시 훑는다.
+- 목을 쓰는 몸짓(nod, shake 등)을 하는 동안과 끝난 뒤 0.5초는 그 관절의 시선을 바꾸지 않는다. 고개를 숙인 채 있는 sad, droop 등은 다음 표현이 올 때까지 끄덕임은 그대로 두고 좌우만 따른다. 받은 각도에는 몸짓으로 움직인 만큼이 들어 있어, 그대로 쓰면 몸짓이 지워지거나 두 번 더해진다.
+- 막혀서 쉬는 동안 온 각도는 버린다.
+
+```bash
+ros2 topic pub -r 10 /robot/neck_target sensor_msgs/msg/JointState "{name: [neck_pan_joint, neck_tilt_joint], position: [0.3, 0.0]}"
+```
+
 `care_hardware`의 `servo_node`(Python, 가짜 서보)와는 **하나만 켠다.** 이미 켜져 있으면 이 노드는 시작하지 않는다. Python 쪽을 나중에 켜는 것은 막지 못한다.
 세 프로그램은 포트를 혼자 쓰게 잠그므로 동시에 서보를 움직일 수 없다.
 
 관절 범위와 시선 계산은 `care_hardware/care_hardware/servo_motion.py`를 옮긴 것이다. 한쪽을 바꾸면 `src/motion.cpp`도 같이 바꾼다.
-nod, shake, wave, flap, droop의 각도와 시간도 그 파일과 같게 두었다. 다른 점은 네 가지다.
+nod, shake, wave, flap, droop의 각도와 시간도 그 파일과 같게 두었다. 다른 점은 다섯 가지다.
 
 - 토크나 속도가 모자라는 구간은 각도를 지키고 천천히 한다.
 - 켜자마자 온 몸짓은 처음 자세를 잡은 뒤에 시작한다.
 - `none`이 오면 하던 몸짓을 그만두고 60도/초로 0°로 돌아온다.
 - 사람이 밀거나 막힌 관절은 아래 [멈추기](#멈추기)처럼 다룬다.
+- `/robot/neck_target`을 받는다.
 
 ## 배선과 토크
 
@@ -196,7 +210,7 @@ shake는 목을 70도/초로 정해서 1.5초가 1.8초로 늘어난다. 나머�
 
 막힘은 **움직이는 중인 관절**만 본다. 자세를 잡고 0.5초가 지나 쉬는 관절은 사람이 밀거나 잡아도 15%로만 버티고, 놓으면 30도/초를 목표로 돌아온 뒤 1초 후 다시 `hold_limit`(5%)로 내려간다.
 멀리 밀려 있던 관절에 새 동작이 와도 목표 근처에 닿기 전까지는 30도/초로 천천히 따라간다.
-움직이는 중 막히면 그 동작을 버리고 현재 자세에서 힘을 `hold_limit`(5%)로 낮춘 뒤 3초 쉬고 다음 명령을 받는다. 쉬고 나면 막히기 전에 보던 쪽(`follow`, `search`)을 다시 보고, 쉬는 동안 온 명령이 있으면 마지막 것의 시선을 따른다. 이때 몸짓은 하지 않고 0°로 돌아온다.
+움직이는 중 막히면 그 동작을 버리고 현재 자세에서 힘을 `hold_limit`(5%)로 낮춘 뒤 3초 쉬고 다음 명령을 받는다. 쉬고 나면 막히기 전에 보던 쪽(`follow`, `search`, 월드모델의 목 각도를 따르던 `hold`)을 다시 보고, 쉬는 동안 온 명령이 있으면 마지막 것의 시선을 따른다. 이때 몸짓은 하지 않고 0°로 돌아온다.
 쉰 뒤 10초 안에 또 막히면(다른 관절이라도) 같은 막힘으로 보고 6초, 12초로 더 쉰다. 같은 막힘이 5번을 넘어 계속 풀리지 않거나(약 1분), 따로 막힌 것이 1분 안에 3번이면 토크를 끄고 1로 끝난다. (`emotion_test`는 한 번만 막혀도 바로 끝난다.)
 
 `servo_test` 종료 코드: 0 정상, 1 문제로 멈춤, 2 막힘 감지 또는 잘못된 인수, 130 사용자가 멈춤

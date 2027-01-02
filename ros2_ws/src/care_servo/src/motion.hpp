@@ -1,6 +1,6 @@
 // 목·팔 서보 6개의 움직임 계산. ROS와 서보 없이 쓸 수 있다. 각도는 모두 도(°).
 //
-// 관절 이름, 범위, 시선 계산은 care_hardware/care_hardware/servo_motion.py를 그대로 옮긴 것이다.
+// 관절 이름, 범위, 시선 계산은 care_hardware/care_hardware/servo_motion.py를 옮긴 것이다 (aim은 여기에만 있다).
 // 한쪽을 바꾸면 다른 쪽도 고친다. 몸짓의 각도와 시간은 config/motions.yaml에 있다.
 #pragma once
 
@@ -59,6 +59,9 @@ public:
     bool set_gesture(const std::string& name, double now);      // 모르는 이름이면 false
     bool set_gaze(const std::string& mode, double now);         // follow, search, hold
     void see(const std::optional<Look>& error);
+    // 월드모델이 정한 목 각도(도, 몸짓 포함). hold, search일 때만 따르고, NECK_TARGET_KEEP초 끊기면 원래대로 움직인다
+    void aim(double pan, double tilt, double now);
+    bool aiming(double now) const { return now < aim_until_; }      // 그 각도가 끊기지 않고 오는 중인지
     // dt초 동안 움직인 뒤의 자세와 속도(도/초)
     std::pair<Pose, Pose> step(double now, double dt);
     // 실제 서보 각도를 받아, 계산한 자세가 실제보다 lead도 넘게 앞서가지 않게 한다
@@ -76,6 +79,7 @@ public:
 
 private:
     Pose target(double now);
+    void sweep_from_here(double now);
 
     Pose max_speed_;
     Gestures gestures_;
@@ -85,6 +89,8 @@ private:
     Pose actual_{}, goal_{}, rest_goal_{}, busy_at_{};  // 실제 각도, 직전 목표, 쉬기 시작한 목표, 마지막 움직임 시각
     double gaze_[2] = {0, 0};       // 시선이 정한 목 방향 (몸짓 전)
     double gesture_start_ = 0, search_start_ = 0;
+    double aim_until_ = -1e9;               // 월드모델의 목 각도가 살아 있다고 보는 끝 시각
+    double sway_moved_[2] = {-1e9, -1e9};   // 몸짓이 목을 마지막으로 움직이거나 기울여 둔 시각
     double sway_low_[2] = {0, 0}, sway_high_[2] = {0, 0};   // 몸짓이 목을 움직인 범위. 몸짓이 끝나도 목이 제자리에 닿을 때까지 남긴다
     Partial release_;               // none이 왔을 때의 자세. 여기서 0°로 천천히 돌아간다
     Partial held_, pose_;           // hold 몸짓이 남긴 자세, 지금 몸짓이 정한 자세 (목은 차이값)

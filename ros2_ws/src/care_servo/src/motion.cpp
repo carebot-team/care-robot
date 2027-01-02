@@ -19,6 +19,9 @@ static constexpr double SEARCH_PERIOD = 8.0;    // 한 번 왕복하는 시간 (
 static constexpr double SEARCH_TILT = 15.0;     // 찾을 때는 조금 아래를 봄 (쓰러진 사람)
 static constexpr double FOLLOW_GAIN = 0.5;      // 쳐다보기: 한 번에 오차의 몇 배만큼 따라갈지
 static constexpr double FOLLOW_DEADBAND = 2.0;  // 이보다 작은 오차는 무시 (도)
+static constexpr double NECK_TARGET_KEEP = 0.5;     // 월드모델의 목 각도가 이만큼(초) 끊기면 원래 hold, search로 돌아간다
+static constexpr double NECK_TARGET_DEADBAND = 0.5; // 이보다 작은 차이는 무시 (도). 읽은 각도의 떨림 때문에 목이 쉬지 못하는 것을 막는다
+static constexpr double SWAY_SETTLE = 0.5;      // 몸짓이 목을 움직인 뒤 실제 머리가 따라와 멈출 때까지 기다리는 시간 (초)
 static constexpr double MAX_DT = 0.1;           // 한 번에 계산하는 시간 상한 (초)
 
 static constexpr double START_SPEED = 30.0;     // 켤 때 처음 자세를 잡거나, 밀렸다가 돌아오는 속도 (도/초)
@@ -146,10 +149,15 @@ bool Motion::set_gaze(const std::string& mode, double now) {
     if (mode != "follow" && mode != "search" && mode != "hold") return false;
     if (mode != gaze_mode_)         // 이전 목표가 아니라 지금 고개 방향(몸짓 차이값을 뺀 것)에서 시작한다
         for (int joint : {NECK_PAN, NECK_TILT}) gaze_[joint] = limit(joint, current[joint] - get(pose_, joint));
-    if (mode == "search" && gaze_mode_ != "search")
-        search_start_ = now - std::asin(std::clamp(gaze_[NECK_PAN] / SEARCH_PAN, -1.0, 1.0)) * SEARCH_PERIOD / (2 * PI);
+    if (mode == "search" && gaze_mode_ != "search") sweep_from_here(now);
+    if (mode == "follow") aim_until_ = now;      // follow에서는 안 쓰므로, 곧바로 search로 바뀌면 바로 훑는다
     gaze_mode_ = mode;
     return true;
+}
+
+// 지금 시선 방향에서 훑기를 시작해 갑자기 꺾이지 않게 한다
+void Motion::sweep_from_here(double now) {
+    search_start_ = now - std::asin(std::clamp(gaze_[NECK_PAN] / SEARCH_PAN, -1.0, 1.0)) * SEARCH_PERIOD / (2 * PI);
 }
 
 void Motion::see(const std::optional<Look>& error) {
@@ -164,8 +172,32 @@ void Motion::see(const std::optional<Look>& error) {
     }
 }
 
+void Motion::aim(double pan, double tilt, double now) {
+    if (gaze_mode_ == "follow" || !std::isfinite(pan) || !std::isfinite(tilt)) return;
+    aim_until_ = now + NECK_TARGET_KEEP;
+    const double values[] = {pan, tilt};
+    for (int joint : {NECK_PAN, NECK_TILT}) {
+        // hold에서 막혀 몸짓 쪽에 남은 각도는 시선으로 옮긴다. 두면 그만큼 범위가 잘리고 다음 표현에서 튄다
+        if (gesture_ == "none" && held_name_ == "none" && held_.count(joint)) {
+            gaze_[joint] = limit(joint, gaze_[joint] + held_[joint]);
+            held_.erase(joint);
+            pose_.erase(joint);
+        }
+        // 목표는 보낼 때의 실제 머리 각도(몸짓 포함)에서 조금 옮긴 값이다. 머리가 계산보다 늦게 따라와 몸짓의 차이값을 빼도
+        // 오차가 쌓이고, 기울인 채 멈춘 몸짓(sad)은 정책이 되돌려 버린다. 몸짓이 0°로 돌아올 때까지 시선을 그대로 둔다
+        if (now - sway_moved_[joint] < SWAY_SETTLE) continue;
+        // 다 온 머리가 무게로 처지거나 밀렸을 때 "그대로 있어라"를 새 목표로 받으면 조금씩 흘러내린다
+        const bool arrived = std::fabs(goal_[joint] - current[joint]) <= NECK_TARGET_DEADBAND;
+        if (arrived && has_actual_[joint] && std::fabs(values[joint] - actual_[joint]) <= NECK_TARGET_DEADBAND) continue;
+        const double gaze = limit(joint, values[joint] - get(pose_, joint));
+        if (std::fabs(gaze - gaze_[joint]) > NECK_TARGET_DEADBAND) gaze_[joint] = gaze;
+    }
+}
+
 Pose Motion::target(double now) {
-    if (gaze_mode_ == "search") {
+    if (gaze_mode_ == "search" && aiming(now)) {
+        sweep_from_here(now);       // 끊기면 보던 방향에서 이어서 훑는다
+    } else if (gaze_mode_ == "search") {
         gaze_[NECK_PAN] = SEARCH_PAN * std::sin(2 * PI * (now - search_start_) / SEARCH_PERIOD);
         gaze_[NECK_TILT] = SEARCH_TILT;
     }
@@ -188,6 +220,8 @@ Pose Motion::target(double now) {
         if (left <= 0) release_.clear();
         for (auto& [joint, angle] : release_) pose[joint] = angle * std::min(1.0, left / far);
     }
+    for (int joint : {NECK_PAN, NECK_TILT})
+        if (get(pose, joint) != 0 || get(pose_, joint) != 0) sway_moved_[joint] = now;
     pose_ = pose;
     Pose goal{};
     for (int joint = 0; joint < JOINT_COUNT; ++joint)
@@ -262,7 +296,7 @@ void Motion::abort_to(const Partial& actual, double now) {
         }
         // 목은 시선과 몸짓을 나눠 둔다. 몸짓이 막힌 오차를 시선에 떠넘기지 않는다.
         // shake처럼 방향이 바뀌거나 막 끝난 몸짓도 알 수 있게 지금 각도가 아니라 움직인 범위로 본다
-        if (joint <= NECK_TILT && gaze_mode_ != "hold") {
+        if (joint <= NECK_TILT && (gaze_mode_ != "hold" || aiming(now))) {
             const double p = get(pose_, joint);
             const double h = std::clamp(clamped - gaze_[joint], std::min(sway_low_[joint], p), std::max(sway_high_[joint], p));
             gaze_[joint] = limit(joint, clamped - h);
@@ -272,6 +306,7 @@ void Motion::abort_to(const Partial& actual, double now) {
     // 쉬고 나서도 계속 잡혀 또 막히면 그 자리를 시선으로 받아들여 더 밀지 않는다
     for (int joint : {NECK_PAN, NECK_TILT}) sway_low_[joint] = sway_high_[joint] = 0;
     gaze_mode_ = "hold";
+    aim_until_ = now;       // 막히기 전에 받은 목 각도는 버린다
     pose_ = held_;
     goal_ = rest_goal_ = current;
     busy_at_.fill(now - REST_AFTER);

@@ -50,6 +50,8 @@ public:
             "/robot/expression", rclcpp::QoS(1).transient_local(), [this](const Expression& m) { on_expression(m); });
         people_sub_ = create_subscription<PersonArray>(
             "/perception/people", 10, [this](const PersonArray& m) { on_people(m); });
+        neck_sub_ = create_subscription<JointState>(
+            "/robot/neck_target", 1, [this](const JointState& m) { on_neck_target(m); });
         joint_pub_ = create_publisher<JointState>("/joint_states", 10);
         last_tick_ = now_s();
         timer_ = create_wall_timer(std::chrono::duration<double>(1.0 / rate), [this] { tick(); });
@@ -118,7 +120,8 @@ private:
         rest_s_ = rest_s;
 
         resume_.reset();
-        if (motion_->gaze_mode() != Expression::GAZE_HOLD) {    // 보던 쪽은 쉰 뒤에 다시 본다
+        // 보던 쪽은 쉰 뒤에 다시 본다. hold라도 월드모델의 목 각도를 따르던 중이면 막힌 몸짓을 풀고 계속 따른다
+        if (motion_->gaze_mode() != Expression::GAZE_HOLD || motion_->aiming(now)) {
             resume_.emplace();
             resume_->gaze = motion_->gaze_mode();
             resume_->target_person_id = target_person_;
@@ -149,6 +152,19 @@ private:
         for (auto& p : msg.people) people.push_back({p.person_id, {p.position.x, p.position.y, p.position.z}});
         if (auto position = pick_person(people, target_person_, msg.header.frame_id))
             motion_->see(look_error(*position, msg.header.frame_id));
+    }
+
+    // 정책 노드(월드모델)가 정한 목 각도. 이름은 JOINTS와 같고 단위는 rad
+    void on_neck_target(const JointState& msg) {
+        const double now = now_s();
+        if (now < cooldown_until_) return;
+        if (resume_) after_cooldown(now);
+        std::optional<double> pan, tilt;
+        for (size_t i = 0; i < std::min(msg.name.size(), msg.position.size()); ++i) {
+            if (msg.name[i] == JOINTS[NECK_PAN].name) pan = msg.position[i] * 180 / M_PI;
+            if (msg.name[i] == JOINTS[NECK_TILT].name) tilt = msg.position[i] * 180 / M_PI;
+        }
+        if (pan && tilt) motion_->aim(*pan, *tilt, now);
     }
 
     void tick() {
@@ -205,6 +221,7 @@ private:
     bool was_moving_ = false;
     rclcpp::Subscription<Expression>::SharedPtr expression_sub_;
     rclcpp::Subscription<PersonArray>::SharedPtr people_sub_;
+    rclcpp::Subscription<JointState>::SharedPtr neck_sub_;
     rclcpp::Publisher<JointState>::SharedPtr joint_pub_;
     rclcpp::TimerBase::SharedPtr timer_;
 };

@@ -100,6 +100,8 @@ def letters(text):
 
 def same_sense(text, word):
     """"안 아파"를 "아파"로, "배고팠어"를 "배고파"로, "점심 먹을 거야"를 "점심 먹었어"로 바꾸지 않게 거른다"""
+    if re.match(r"\W*(?:네|니|너)(?:는|가|의)? ", text) and re.match("내|나", word):      # "네 이름이 뭐야?"는 모비에게 묻는 말이다. 소리는 "내"와 같다
+        return False
     if any((word_ in text) != (word_ in word) for word_ in KEEP):      # 약, 숨, 가슴은 들린 대로 둔다
         return word.startswith(("약 먹었나", "나 약 먹었나")) and not re.search(r"약|먹었[어다]", text)
     return (bool(NOT.search(text)) == bool(NOT.search(word)) and not (PAST.search(text) and not PAST.search(word))

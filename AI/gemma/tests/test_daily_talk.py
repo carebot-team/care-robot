@@ -159,6 +159,16 @@ class DailyTalk(unittest.TestCase):
         for said in ("나 고마워.", "응 고마워", "나 진짜 고맙다"):
             self.assertRegex(self.reply(said), "천만에요|기뻐요", said)
 
+    def test_my_name_in_many_ways(self):
+        from voice_vision_chat_whisper import unslur
+        with patch.object(rt, "USER_NAME", lambda user_id: "가빈"), patch.object(rt, "current_user_id", lambda st: "ga_bin"):
+            for said in ("내 이름 뭐게", "내 이름 오게.", "내 이름이 모게?", "모비야, 내 이름 뭐게?", "그럼 내 이름 뭐게?", "내 이름은 뭐게?", "나 누구게?", "너 내 이름 뭔지 알아?"):
+                self.assertIn("가빈님이시잖아요", self.reply(unslur(said), "저는 돌봄 로봇 모비예요."), said)
+            for said in ("네 이름이 뭐게?", "네 이름이 뭐야?", "네 이름 뭐야", "너 이름이 뭐야?", "이름 오게."):
+                self.assertNotIn("가빈", self.reply(unslur(said), "저는 모비예요."), said)
+        for said in ("이름 보게 좀 비켜", "내 이름 바꿨어"):
+            self.assertEqual(unslur(said), said)
+
     def test_who_holds_office_now(self):                 # 1/2 지난 대통령을 "현재 대통령"이라고 했다
         for said, must in (("우리나라 대통령이 누구야?", "이재명"), ("대통령 누구야", "이재명"), ("대통령 이름이 뭐야?", "이재명"), ("지금 총리 이름이 뭐야", "한성숙"), ("총리가 누구야?", "한성숙"),
                            ("아까 물어본 거 말고. 대통령이 누구야?", "이재명")):

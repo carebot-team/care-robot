@@ -36,6 +36,10 @@ class MadeUpWords(unittest.TestCase):
         for text in ("MBC 뉴스 김성현입니다.", "MBC 뉴스 이덕영입니다.", "시청해주셔서 감사합니다.", "시청해 주셔서 감사합니다!",
                      "구독과 좋아요 부탁드립니다.", "다음 영상에서 만나요.", "한글자막 by 한효정", "오늘도 시청해주셔서 감사합니다"):
             self.assertTrue(made_up_caption(text), text)
+        for text in ("잠시 후, 잠시 후, 잠시 후.", "잠시.", "아멘."):
+            self.assertTrue(made_up_caption(text), text)
+        for text in ("잠시 후에 올게", "잠시만", "잠시 쉬자"):
+            self.assertFalse(made_up_caption(text), text)
 
     def test_talking_about_the_news_is_kept(self):
         for text in ("감사합니다", "MBC 뉴스 틀어 줘", "오늘 뉴스 뭐 나왔어?", "뉴스 봤어?", "나는 김성현입니다", "좋아요",

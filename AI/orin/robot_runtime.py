@@ -3808,13 +3808,11 @@ _guessed = {}                   # 잘못 받아쓴 말 → 짐작한 말. 다음
 
 def guess_said(text, history):
     """받아쓴 말이 이상하면 소리와 앞 대화로 짐작한 말. 그대로 둘 것이면 None"""
+    if text in _guessed.values():
+        return None
     line = next((m["content"] for m in reversed(history) if m["role"] == "assistant"), "")
-    backup = slm_route()[1] if guess_heard.near_words(text, line) else True
-
-    def ask(system, question):
-        return slm_chat([{"role": "system", "content": system}, {"role": "user", "content": question}], max_tokens=4, temperature=0)
     try:
-        said = guess_heard.guess(text, line, None if backup else ask)
+        said = guess_heard.guess(text, line, None if slm_route()[1] else lambda messages, size: slm_chat(messages, max_tokens=size, temperature=0))
     except Exception as e:                    # 모델이 답하지 못하면 들은 대로 대답한다
         print(f"  [짐작 못 함] {e}")
         return None
@@ -3870,7 +3868,7 @@ def slm_line(kind, st, user_text, history, fallback):
         if direct:
             return direct
         said = guess_said(user_text, history)
-        if said:                              # 짐작한 말은 평소 말 그대로라 다시 짐작하지 않는다
+        if said:
             return slm_line(kind, st, said, history, fallback)
         if pc and not weather_topic(user_text, history):       # 날씨는 실제 값을 넣어 주는 아래 방식으로
             return pc_line(st, user_text, history, user_id, fallback)

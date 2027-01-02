@@ -110,7 +110,7 @@ class SttHandler(BaseHTTPRequestHandler):
         self.end_headers()
         try:
             self.wfile.write(body)
-        except (BrokenPipeError, ConnectionResetError):
+        except ConnectionError:                 # 모델을 읽는 동안 기다리다 먼저 끊은 /health 요청 (1/2 WinError 10053)
             pass
 
     def do_GET(self):

@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "orin"))
+import guess_heard  # noqa: E402
 import robot_runtime as rt  # noqa: E402
 import voice_vision_chat_whisper as ww  # noqa: E402
 from voice_vision_chat_whisper import LISTEN_HINT, echoed_hint, listening_hint, remember_asked, unslur  # noqa: E402
@@ -50,9 +51,12 @@ class SlurredSpeech(unittest.TestCase):
         for heard, meant in (("목마이다", "목말라"), ("화장실 가고 씹어.", "화장실 가고 싶어."), ("오는 날씨 어때?", "오늘 날씨 어때?"), ("야, 먹었나?", "약 먹었나?")):
             self.assertEqual(unslur(heard), meant)
 
-    def guessed(self, text, line="", pick="2"):
+    def tearDown(self):
+        rt._guessed.clear()
+
+    def guessed(self, text, line="", pick="2", sense="X"):
         said = [{"role": "assistant", "content": line}] if line else []
-        with patch.object(rt, "slm_route", lambda: (rt.SLM_URL, False)), patch.object(rt, "slm_chat", lambda *a, **k: pick):
+        with patch.object(rt, "slm_route", lambda: (rt.SLM_URL, False)), patch.object(rt, "slm_chat", lambda messages, **k: sense if messages[0]["content"] == guess_heard.MAKES_SENSE else pick):
             return rt.guess_said(text, said)
 
     def test_guesses_from_sound_and_talk(self):           # 1/2 실제로 잘못 받아쓴 말
@@ -62,6 +66,7 @@ class SlurredSpeech(unittest.TestCase):
                                   ("너무 지지 않게 해줘 아파.", "", "넘어지지 않게 해줘"), ("이름 오게.", "", "이름이 뭐게"), ("허디가 아바", "", "허리가 아파"), ("무르피 시큰거녀", "", "무릎이 시큰거려")):
             guess = self.guessed(text, line)
             self.assertEqual("".join(guess.split()).removeprefix("나"), "".join(meant.split()).removeprefix("나"), text)
+            self.assertIsNone(self.guessed(text, line, sense="O"), text)      # 말이 되는 문장이면 그대로 듣고
             self.assertIsNone(self.guessed(text, line, "1"), text)        # 모델이 그대로가 맞다고 하면 두고
         self.assertIsNone(self.guessed("일 가고."))                         # 권한 것이 없으면 "싫다고"로 듣지 않는다
 
@@ -71,9 +76,17 @@ class SlurredSpeech(unittest.TestCase):
                            ("약 먹었다", ""), ("싫어", "퍼즐 어떠세요?")):
             self.assertNotIn("먹었어", self.guessed(text, line) or "", text) if text == "약 먹었다" else self.assertIsNone(self.guessed(text, line), text)
 
+    def test_model_fixes_only_what_sounds_alike(self):    # 평소 말 목록에 없는 말
+        for text, fixed, meant in (("톤주가 학교 갔어.", "손주가 학교 갔어.", "손주가 학교 갔어."), ("병원 가기 티러.", "병원 가기 싫어.", "병원 가기 싫어."),
+                                   ("고왕 가고 싶어.", "병원 가고 싶어.", None), ("신발 탔어.", "신발 탔어.", None), ("팅발 샀어.", "등불 샀어.", None),
+                                   ("굽투모.", "모름", None), ("숨이 타.", "손이 타.", None), ("야을 먹었어", "약을 먹었어", None)):
+            answers = {guess_heard.MAKES_SENSE: "X", guess_heard.CHOOSE: "1", guess_heard.FIX: fixed}
+            with patch.object(rt, "slm_route", lambda: (rt.SLM_URL, False)), patch.object(rt, "slm_chat", lambda messages, **k: answers[messages[0]["content"]]):
+                self.assertEqual(rt.guess_said(text, []), meant, text)
+
     def test_guess_is_answered_and_remembered(self):
         self.addCleanup(rt._guessed.clear)
-        with patch.object(rt, "slm_route", lambda: (rt.SLM_URL, False)), patch.object(rt, "slm_chat", lambda *a, **k: "2"):
+        with patch.object(rt, "slm_route", lambda: (rt.SLM_URL, False)), patch.object(rt, "slm_chat", lambda messages, **k: "X" if messages[0]["content"] == guess_heard.MAKES_SENSE else "2"):
             self.assertRegex(self.reply("나 양 먹어 없나?"), "약통|약 봉투|확실하지")
             self.reply("나 힘심해")
             talk = [{"role": "user", "content": "나 힘심해"}, {"role": "assistant", "content": "뜨개질 어떠세요?"}]
@@ -93,9 +106,10 @@ class SlurredSpeech(unittest.TestCase):
             self.assertEqual(engine.transcribe([0.0]), "이름이 뭐야?")
 
     def test_hint_read_back_from_noise_is_dropped(self):
-        for said in ("히로.", "히어로.", "힐러.", "힐아."):           # 1/2 실제로 받아쓴 말
+        for said in ("히로.", "히어로.", "힐러.", "힐아.", "히러 히러.", "히로 히로 히로.", "아니 히로", "싫어 싫어 싫어"):           # 1/2 실제로 받아쓴 말
             self.assertEqual(unslur(said), "싫어.", said)
-        for said in ("히어로 영화 봤어", "짐 실어 줘", "힐러리"):
+        self.assertEqual(unslur("히로. 다른 거 추천해 줘."), "싫어. 다른 거 추천해 줘.")
+        for said in ("히어로 영화 봤어", "실로 꿰매", "시로미 먹었어", "짐 실어 줘", "힐러리"):
             self.assertEqual(unslur(said), said)
         remember_asked("안녕하세요! 점심은 맛있게 드셨어요?")
         self.assertTrue(listening_hint().endswith("점심은 맛있게 드셨어요? 응, 먹었어. 점심 먹었어. 아직 안 먹었어."), listening_hint())

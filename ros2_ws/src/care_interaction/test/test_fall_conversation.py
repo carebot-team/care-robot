@@ -388,9 +388,13 @@ def test_worry_is_asked_soon_after_a_fall(robot, monkeypatch):
     """넘어지신 뒤 30초 안이라도 얼굴을 가리면 묻고, 인사나 다른 이유로는 말을 걸지 않는다."""
     monkeypatch.setattr(talk, "WORRY_AFTER_TALK_S", 0.5)
     robot.node.set_parameters([Parameter("proactive", value=True)])
-    robot.detect_fall((0.1, "도와줘"))
+    robot.response.set_parameters([Parameter("reply_timeout_s", value=5.0)])
+    robot.detect_fall((1.5, "도와줘"))
     until(lambda: ASK in robot.rt.said)
     robot.node.people.pending = ("cover_face", None)      # 대답을 기다리는 동안에는 끼어들지 않는다
+    time.sleep(0.5)
+    assert robot.rt.said == [ASK]
+    robot.node.people.pending = None
     until(lambda: talk.FALL_HELP_TEXT in robot.rt.said)
     assert robot.rt.said == [ASK, talk.FALL_HELP_TEXT]
     time.sleep(0.7)
@@ -399,6 +403,12 @@ def test_worry_is_asked_soon_after_a_fall(robot, monkeypatch):
     assert robot.rt.said == [ASK, talk.FALL_HELP_TEXT]
     robot.node.people.pending = ("cover_face", None)
     until(lambda: len(robot.rt.said) == 3)
+    seen = {"present": True, "emotion": "neutral", "action": "none"}
+    robot.node.observation = lambda: seen                 # 이미 손을 떼셨으면 묻지 않는다
+    time.sleep(0.7)
+    robot.node.people.pending = ("cover_face", None)
+    time.sleep(0.4)
+    assert len(robot.rt.said) == 3
 
 
 def test_small_talk_waits_longer_while_still_lying(robot, monkeypatch):

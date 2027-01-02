@@ -524,6 +524,8 @@ class Conversation(Node):
                         pending = None
                     else:
                         pending = ("appear", st_now)
+                if pending and fall_quiet and st_now and pending[0] not in (st_now["action"], st_now["emotion"]):
+                    pending = None   # 안부를 묻는 동안 가렸다가 이미 손을 떼셨다
                 worry_now = (pending and fall_quiet and now - last_talk > WORRY_AFTER_TALK_S
                              and now - last_by_key.get(pending[0], 0.0) >= rt.SAME_OPENER_GAP)
                 if pending and (worry_now or opener_ok(pending[0])):

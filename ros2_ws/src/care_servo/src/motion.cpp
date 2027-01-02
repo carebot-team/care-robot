@@ -252,10 +252,14 @@ void Motion::abort_to(const Partial& actual, double now) {
     starting_ = false;
     has_stepped_ = true;
     catching_up_.fill(false);
-    for (auto& [joint, angle] : actual) {
-        const double clamped = limit(joint, angle);
-        current[joint] = actual_[joint] = clamped;
-        has_actual_[joint] = true;
+    for (int joint = 0; joint < JOINT_COUNT; ++joint) {
+        const auto it = actual.find(joint);     // 연결하지 않은 관절(id 0)은 계산하던 자세에서 멈춘다
+        const double clamped = limit(joint, it == actual.end() ? current[joint] : it->second);
+        current[joint] = clamped;
+        if (it != actual.end()) {
+            actual_[joint] = clamped;
+            has_actual_[joint] = true;
+        }
         // 목은 시선과 몸짓을 나눠 둔다. 몸짓이 막힌 오차를 시선에 떠넘기지 않는다.
         // shake처럼 방향이 바뀌거나 막 끝난 몸짓도 알 수 있게 지금 각도가 아니라 움직인 범위로 본다
         if (joint <= NECK_TILT && gaze_mode_ != "hold") {

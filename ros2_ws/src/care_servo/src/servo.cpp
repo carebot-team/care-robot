@@ -166,7 +166,7 @@ void check_state(Bus& bus, int id, const State& s) {
 }
 
 void set_limit(Bus& bus, int id, double percent) {
-    if (!(percent > 0 && percent <= LIMIT_MAX))
+    if (!(percent >= 1 && percent <= LIMIT_MAX))     // 0.05 이하는 반올림되어 0%로 써진다
         throw ServoError(fmt("토크 제한은 1~%g%%만 됩니다 (받은 값 %g)", LIMIT_MAX, percent));
     const int want = int(std::nearbyint(percent * 10));
     bus.write16(id, A_LIMIT, want);
@@ -311,6 +311,8 @@ std::optional<int> move_to(Bus& bus, const std::map<int, double>& targets, doubl
                 }
                 return std::nullopt;
             }
+        } else {
+            settled.reset();        // 밀려서 벗어났으면 다시 닿은 때부터 기다린다
         }
         sleep_s(PERIOD - (now_s() - now));
     }

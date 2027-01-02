@@ -112,8 +112,17 @@ class Greeting(unittest.TestCase):
         for _ in range(8):
             line = self.greet(MANY, stranger)
             self.assertIn(line, rr.OPENERS["meet"])
-            self.assertIn("모비", line)
+            self.assertIn("누구", line)
+            self.assertNotRegex(line, "반가|반갑")       # 모르는 분은 조심스럽게 맞는다
             self.assertIsNone(rr.KNOWS_YOU.search(line), line)
+
+    def test_stranger_says_who_they_are(self):
+        for asked in rr.OPENERS["meet"]:
+            talk = [{"role": "assistant", "content": asked}]
+            for said, must in (("가빈이 친구야", "저는 모비예요"), ("정환이라고 해", "저는 모비예요"), ("요양보호사예요.", "저는 모비예요"), ("몰라도 돼", "알겠습니다"), ("나야 가빈이", "얼굴을")):
+                self.assertIn(must, rr.greet_reply_answer(said, talk) or "", f"{asked} {said}")
+            for said in ("너는 누구야?", "오늘 날씨 알려줘", "나 허리가 아파", "도와줘"):
+                self.assertIsNone(rr.greet_reply_answer(said, talk), said)
 
     def test_sad_face_is_still_noticed(self):
         with patch.object(rr, "vlm_dark_doubtful", lambda st: False):

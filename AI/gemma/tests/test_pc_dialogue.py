@@ -388,7 +388,7 @@ class PcDialogue(unittest.TestCase):
         for said, word in (("너 이름이 뭐야?", "모비"), ("너는 뭘 할 수 있어?", "말동무"), ("손주가 상 받았대", "축하"), ("허리가 아파", "병원"), ("좀 어지러워", "앉거나"),
                            ("바보야", "속상"), ("고마워", "고마워"), ("안녕", "안녕"), ("잘 자", "주무세요"), ("밥은 먹었어?", "로봇이라"), ("나 오늘 시장 다녀왔어", "그러셨군요")):
             self.assertIn(word, self.reply(said, *off), said)
-        self.assertEqual(self.reply("대통령이 누구야?", *off), rr.NOT_SURE)
+        self.assertEqual(self.reply("대통령이 누구야?", *off), "그건 제가 잘 모르겠어요. 바뀌기도 하니까 뉴스에서 확인해 보시면 확실해요.")
         for said in ("저녁 뭐 먹을까?", "싫어", "배고파"):
             line = self.reply(said, *off)
             self.assertTrue(any(food in line for food in rr.FOODS), line)

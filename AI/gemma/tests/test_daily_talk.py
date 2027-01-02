@@ -148,6 +148,26 @@ class DailyTalk(unittest.TestCase):
         for said in ("우리 손주 이야기 하나 해줘", "친구 얘기 하나만 해줘", "내 이야기 하나 해 줄래", "내 이야기 좀 들어줘", "이야기하자", "하나 더", "이상해", "재미없어", "친구가 얘기 해줬어", "무슨 이야기 했더라"):
             self.assertIsNone(rt.story_answer(said, []), said)
 
+    def test_question_at_the_end_is_heard(self):         # 1/2 실제로 하신 말
+        with patch.object(rt, "USER_NAME", lambda user_id: "가빈"), patch.object(rt, "current_user_id", lambda st: "ga_bin"):
+            for said in ("여기 나중에 얼굴을 등록해야지. 얘가 알아보거든요. 내 이름이 뭐게?", "몇 살이냐 물어본 거야. 내 이름 뭐게.", "내 이름 뭐게?"):
+                self.assertIn("가빈님이시잖아요", self.reply(said), said)
+        self.assertIn(self.reply("재민이 이거 위치. 재밌는 이야기 하나만 해줘."), rt.FUNNY_STORIES)
+        self.assertRegex(self.reply("아까 물어본 거 말고. 지금 몇 시야?"), "시")
+        self.assertRegex(self.reply("쟤 이름이 뭐야? 아니 숨이 안 쉬어져"), "119")
+        for said in ("나 고마워.", "응 고마워", "나 진짜 고맙다"):
+            self.assertRegex(self.reply(said), "천만에요|기뻐요", said)
+
+    def test_does_not_name_who_holds_office_now(self):
+        for said in ("우리나라 대통령이 누구야?", "대통령 누구야", "서울 시장이 누구지?", "지금 총리 이름이 뭐야"):
+            self.assertIn("바뀌기도", self.reply(said, "현재 대통령은 아무개예요."), said)
+        for said in ("초대 대통령이 누구야?", "세종대왕이 누구야?", "시장에서 누구 만났어", "시장 뭐 사러 가지"):
+            self.assertNotIn("바뀌기도", self.reply(said, "글쎄요."), said)
+
+    def test_passing_by_is_not_weather(self):
+        self.assertFalse(rt.weather_topic("마이크가 이렇게 방향을 지나가지고 안 돼요", []))
+        self.assertTrue(rt.weather_topic("오늘 나가도 될까", []))
+
     def test_goes_on_with_what_mobi_offered(self):        # 1/2 "또 해 드릴까요?" → "해줘" → "어떤 것을 해 드릴까요?"
         def after(line, said):
             return self.reply(said, history=[{"role": "user", "content": "음"}, {"role": "assistant", "content": line}])
@@ -157,6 +177,7 @@ class DailyTalk(unittest.TestCase):
             self.assertIn(self.reply(said), rt.FUNNY_STORIES, said)
         for said in ("어, 내줘.", "응"):
             self.assertIn("뭘까요?", after("수수께끼 하나 내 드릴까요?", said), said)
+        rt._riddle["now"] = None
         self.assertIn(after(rt.FUNNY_STORIES[0], "또 해줘"), rt.FUNNY_STORIES[1:])
         for said in ("싫어", "아니", "저녁 먹었어"):
             self.assertEqual(rt.go_ahead(said, [{"role": "assistant", "content": "이야기 하나 해 드릴까요?"}]), said)
@@ -164,20 +185,32 @@ class DailyTalk(unittest.TestCase):
 
     def test_riddles(self):
         self.addCleanup(rt._riddle.update, now=None, used=[])
-        line = self.reply("수수께끼 하나 내줘.")
-        self.assertTrue(line.startswith("좋아요") and line.endswith("뭘까요?"), line)
-        question, answers = rt._riddle["now"]
+        for asked in ("수수께끼 하나 내줘.", "수수께끼 하나만 내줄래?"):
+            line = self.reply(asked)
+            self.assertTrue(line.startswith("좋아요") and line.endswith("뭘까요?"), line)
+        question, answers, why = rt._riddle["now"]
         self.assertIn(self.reply("감자"), rt.RIDDLE_WRONG)
         self.assertIn(f"'{answers[0][0]}' 자로", self.reply("힌트 줘"))
-        self.assertEqual(self.reply("뭐라고?"), question)
-        self.assertEqual(self.reply("어, 내줘."), question)
-        self.assertRegex(self.reply(answers[0] + "!"), "^딩동댕.*뭘까요\\?$")
-        answers = rt._riddle["now"][1]
-        self.assertRegex(self.reply("모르겠어"), f"^정답은 {answers[0]}(?:였|이었)어요.*뭘까요\\?$")
+        for said in ("뭐라고?", "어, 내줘.", "문제 다시"):
+            self.assertEqual(self.reply(said), question, said)
+        for said in ("음...", "그리고."):
+            self.assertIn("천천히 생각", self.reply(said), said)
+        line = self.reply(answers[0] + "!")
+        self.assertRegex(line, "^딩동댕")
+        for said in ("응", "하나 더", "그래 해줘"):
+            self.assertRegex(self.reply(said, history=[{"role": "assistant", "content": line}]), "뭘까요\\?$", said)
+        for said in ("뭔데?", "모르겠어", "정답이 뭐야?", "답 알려줘", "그게 뭐야?", "몰라 포기"):      # 1/2 "뭔데?" → "계절이에요"
+            _, answers, why = rt._riddle["now"]
+            line = self.reply(said, "옷을 벗고 입는 것은 '계절'이에요.")
+            self.assertRegex(line, f"^정답은 {answers[0]}(?:예|이에)요\\. ", said)
+            self.assertIn(why, line)
+            self.reply("수수께끼 내줘")
         self.assertIn("여기까지", self.reply("그만할래"))
         self.assertIsNone(rt.riddle_answer("감자"))
         self.reply("수수께끼 내줘")
         self.assertRegex(self.reply("가슴이 아파"), "119")       # 놀이보다 응급이 먼저다
+        self.reply("수수께끼 내줘")
+        self.assertEqual(self.reply("우리 손주가 내일 놀러 온다고 전화했어", "손주분 오시면 좋으시겠어요."), "손주분 오시면 좋으시겠어요.")
 
     def test_recipe_then_another_menu(self):              # 1/2 "화분에 물 주시는 건 어떠세요?"
         rt._talking_food = True

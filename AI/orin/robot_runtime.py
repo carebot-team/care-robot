@@ -234,11 +234,9 @@ OPENERS = {
                "안녕하세요! 오늘 컨디션은 어떠세요?",
                "반가워요! 별일 없으셨죠?",
                "오셨네요! 심심하시면 저랑 이야기해요."],
-    "meet": ["안녕하세요, 처음 뵙겠습니다! 저는 모비예요.",             # 모르는 분
-             "안녕하세요! 저는 돌봄 로봇 모비라고 해요. 만나서 반가워요.",
-             "처음 뵙는 것 같아요. 저는 모비예요, 편하게 말 걸어 주세요!",
-             "반갑습니다! 저는 이야기 나누는 걸 좋아하는 모비예요.",
-             "안녕하세요! 저는 모비예요. 뭐라고 불러 드리면 좋을까요?"],
+    "meet": ["안녕하세요. 실례지만 누구신가요?",                       # 모르는 분. 반기지 않고 누구신지부터 조심스럽게 여쭌다 (1/2 가빈)
+             "안녕하세요. 처음 뵙는 분 같은데, 누구세요?",
+             "저, 처음 뵙는 얼굴인데요. 누구신가요?"],
     "sad": ["기분이 좀 안 좋아 보여요. 제가 옆에 있을게요.",
             "조금 지쳐 보이세요. 이야기하고 싶으시면 언제든 말씀하세요.",
             "괜찮으세요? 힘든 일 있으시면 들려주세요."],
@@ -269,7 +267,7 @@ GREET_BY_TIME = [
     (20, 23, ["안녕하세요! 오늘 하루 잘 보내셨어요?", "좋은 저녁이에요! 오늘은 뭐가 제일 좋으셨어요?", "오늘 하루도 고생 많으셨어요. 저녁은 잘 드셨어요?"]),
 ]
 GREET_AT_NIGHT = ["아직 안 주무셨어요? 어디 불편하신 데는 없으세요?", "늦은 시간이네요. 잠이 잘 안 오세요?"]      # 23시~5시
-ALL_GREETINGS = {line for _, _, lines in GREET_BY_TIME for line in lines} | set(GREET_AT_NIGHT) | set(OPENERS["appear"])
+ALL_GREETINGS = {line for _, _, lines in GREET_BY_TIME for line in lines} | set(GREET_AT_NIGHT) | set(OPENERS["appear"]) | set(OPENERS["meet"])
 REPLY_TEMPLATE = {
     "sad": ["많이 힘드셨겠어요. 제가 옆에 있을게요.",
             "그러셨군요. 천천히 이야기해 주세요.",
@@ -1367,6 +1365,11 @@ GREET_REPLY = [(re.compile(asked), [(re.compile(r"\W*(?:" + said + r")(?:요)?\W
     (r"어떠세요|어떠셨어요|지내고 계세요|보내고 계세요|보내셨어요", [
         (r"(?:응\W*)?(?:아주 |참 |다 )?(?:좋(?:아|았어|지|다)|괜찮(?:아|았어|지|다)|잘 ?(?:지내|있|보냈|보내고 ?있)(?:어|지|다)?)", ["다행이에요. 오늘은 뭐 하고 계셨어요?"]),
         (r"(?:그냥|그저|뭐)\W*(?:그냥 |그저 )?(?:그래|그렇지|그랬어|그렇지 뭐|그렇네)|별로(?:야|예)?", ["그러시군요. 어디 불편하신 데는 없으세요?"])]),
+    # 누구신지 여쭌 뒤. 이름을 들어도 얼굴을 확인한 것은 아니라 아는 척하지 않는다
+    (r"누구(?:신가요|세요)", [
+        (r"[^?]*(?:몰라도|알 ?필요|비밀|안 ?알려|안 ?가르쳐|말 ?안 ?할|상관)[^?]*", ["네, 알겠습니다. 저는 모비예요. 필요하시면 불러 주세요."]),
+        (r"(?:나야|나잖아|나 ?몰라|나 ?모르겠어|나 ?기억 ?안 ?나)\W*[^?]{0,10}|[^?]{0,8}나야", ["죄송해요, 제가 얼굴을 못 알아봤어요. 얼굴을 조금 더 잘 보여 주시겠어요?"]),
+        (r"(?!.*\?|[^?]*(?:누구|뭐야|아파|아프|도와|살려|숨|넘어|쓰러|약|날씨|몇 ?시|이야기 ?해|해 ?줘))[^?]{2,24}", ["아, 그러시군요. 저는 모비예요. 만나서 반갑습니다.", "그러시군요, 말씀해 주셔서 고맙습니다. 저는 모비예요."])]),
     (r"저랑 이야기해요", [(rf"(?:{_YES}\W*)+|좋아|그러자|그래 ?그러자", ["좋아요! 오늘은 어떻게 보내고 계세요?"])]),
 )]
 
@@ -1508,6 +1511,7 @@ def weather_topic(user_text, history):
     said = [user_text or ""]
     if WEATHER_GO_ON.match(said[0]) and not wants_idea(said[0]) and not any(w in said[0] for w in MENU_ASK):       # 날씨 다음의 "배고파"까지 날씨 이야기로 보았다 (12/31)
         said += [m["content"] for m in history if m["role"] == "user"][-1:]
+    said = [re.sub(r"[지빠넘날]나(?:가|갈)|나가서도|옷장", "", t) for t in said]      # "방향을 지나가지고"에 기온을 말했다 (1/2)
     return any(WEATHER_SAY.search(t) or any(w in t for w in WEATHER_ASK) for t in said)
 
 
@@ -1917,6 +1921,9 @@ def current_chest_breath_text(text):
 # 모비가 알 수 없는 것을 물으면 아는 척하지 않는다 (1/2 "문 잠갔나?" → Gemma "문은 잠겨 있어요", "가스 불 껐나?" → 카나나 "손으로 만져 봐서")
 _MAYBE = r"(?:나|지|니|냐|던가|더라|는지)(?:요)?(?: ?(?:모르겠[가-힣]*|기억[^.?!]*|몰라))?"
 UNKNOWN_TALK = [(re.compile(said), lines) for said, lines in (
+    # 바뀌는 자리는 모델이 배운 때의 사람을 지금이라고 말한다 (1/2 지난 대통령을 "현재 대통령"이라고 했다)
+    (r"(?:^|(?<!초대 )(?<!옛날 )(?<!전 ))(?:대통령|국무총리|총리|시장|도지사|구청장|국회의원|장관|국회의장|교황|국왕)(?:님)?(?:이|은|는)? ?(?:이름이? ?)?(?:지금 ?|요즘 ?|현재 ?)?(?:누구|누군|(?<=이름이 )뭐)",
+     ["그건 제가 잘 모르겠어요. 바뀌기도 하니까 뉴스에서 확인해 보시면 확실해요."]),
     (r"(?:가스|불|가스레인지|인덕션|다리미|전기장판|난로|히터)(?:을|를|은|는)? ?(?:불)?(?:을|은)? ?(?:내가 ?)?(?:껐|끄고 ?(?:왔|나왔)|잠갔|잠궜|뽑았)" + _MAYBE + r"\W*$",
      ["저는 볼 수 없어요. 지금 가서 불이 꺼졌는지, 밸브가 잠겼는지 눈으로 꼭 확인해 보세요."]),
     # 1/2 "가스 불 껐나 기억이 안 나"를 "건나"로 듣고 카나나가 "가스 불 건드린 거면 더 위험할 수 있어요"라고 했다
@@ -2167,6 +2174,14 @@ def did_answer(text):
 
 def moan_answer(text):
     return in_turn(MOAN_REPLY) if MOAN.fullmatch(text or "") else None
+
+
+THANKS = re.compile(r"\W*(?:(?:나|난|나도|아이고|그래|응)\W*)+(?:(?:너무|정말|진짜|참)\W*)*(?:고마워|고맙(?:다|네|습니다)|감사(?:해|합니다))(?:요)?\W*")
+
+
+def thanks_answer(text):
+    """1/2 "나 고마워" → "고맙다고 말씀해 주셨어요" """
+    return in_turn(["천만에요. 언제든 불러 주세요.", "도움이 됐다니 저도 기뻐요."]) if THANKS.fullmatch(text or "") else None
 
 
 def hesitate_answer(text):
@@ -3312,13 +3327,21 @@ def proverb_start():
 
 
 # ----- 수수께끼: 모델은 "하나 내 드릴까요?"만 되풀이했다 (1/2). 문제와 답을 코드가 갖고 있다 -----
-RIDDLES = [("먹으면 먹을수록 늘어나는 것은 뭘까요?", ("나이",)), ("깎으면 깎을수록 길어지는 것은 뭘까요?", ("연필심", "연필")),
-           ("들어갈 때는 구멍이 하나인데, 나올 때는 두 개인 것은 뭘까요?", ("바지",)), ("겨울에는 옷을 벗고, 여름에는 옷을 입는 것은 뭘까요?", ("나무",)),
-           ("개는 개인데 못 짖고 하늘에 뜨는 개는 뭘까요?", ("무지개",)), ("아침에는 네 발, 낮에는 두 발, 저녁에는 세 발로 걷는 것은 뭘까요?", ("사람", "인간")),
-           ("사람은 사람인데 따뜻하면 사라지는 사람은 뭘까요?", ("눈사람",)), ("밤마다 머리를 베고 자는 개는 뭘까요?", ("베개", "배개")),
-           ("다리가 네 개인데 걷지 못하는 것은 뭘까요?", ("책상", "의자", "식탁", "탁자", "밥상", "침대")), ("비가 올 때만 활짝 펴지는 것은 뭘까요?", ("우산",))]
+RIDDLES = [      # (문제, 맞는 답들, 왜 그런지)
+    ("먹으면 먹을수록 늘어나는 것은 뭘까요?", ("나이",), "해마다 한 살씩 먹으니까요."),
+    ("깎으면 깎을수록 길어지는 것은 뭘까요?", ("연필심", "연필"), "깎을수록 심이 쏙 나오잖아요."),
+    ("들어갈 때는 구멍이 하나인데, 나올 때는 두 개인 것은 뭘까요?", ("바지",), "다리가 두 군데로 나오니까요."),
+    ("겨울에는 옷을 벗고, 여름에는 옷을 입는 것은 뭘까요?", ("나무",), "겨울엔 잎이 지고 여름엔 무성하니까요."),
+    ("개는 개인데, 못 짖고 하늘에 뜨는 개는 뭘까요?", ("무지개",), "비가 그치면 하늘에 뜨지요."),
+    ("아침에는 네 발, 낮에는 두 발, 저녁에는 세 발로 걷는 것은 뭘까요?", ("사람", "인간"), "아기 때는 기고, 커서는 걷고, 나이 들면 지팡이를 짚으니까요."),
+    ("사람은 사람인데, 따뜻하면 사라지는 사람은 뭘까요?", ("눈사람",), "따뜻하면 사르르 녹으니까요."),
+    ("개는 개인데, 밤마다 머리를 받쳐 주는 개는 뭘까요?", ("베개", "배개"), "주무실 때 베고 주무시잖아요."),
+    ("다리가 네 개인데, 걷지 못하는 것은 뭘까요?", ("책상", "의자", "식탁", "탁자", "밥상", "침대"), "다리는 있어도 걷지는 못하지요."),
+    ("비가 올 때만 활짝 펴지는 것은 뭘까요?", ("우산",), "비가 오면 꼭 챙기시고요.")]
 ASK_RIDDLE = re.compile(r"(?:수수께끼|퀴즈|넌센스)(?![^.?!]*(?:싫|말고|안 ?할|그만))")
+ASK_ANSWER = re.compile(r"모르|몰라|글쎄|정답|답(?:이|은)? ?(?:뭐|알려|말해|가르쳐)|뭐더라|뭐지|뭔데|뭔지|뭐야|뭐예요|뭐게|뭘까|뭔가|알려|가르쳐|포기|못 ?맞")
 RIDDLE_SEC = 90
+RIDDLE_AGAIN = "수수께끼 하나 더 해 볼까요?"
 _riddle = {"now": None, "until": 0.0, "used": []}
 
 
@@ -3333,30 +3356,36 @@ def riddle_next(before=""):
 
 
 def riddle_answer(text):
-    """수수께끼를 내 달라고 하시거나 낸 문제에 답하시면 대답. 아니면 None"""
+    """수수께끼를 내 달라고 하시거나 낸 문제에 답하시면 대답. 아니면 None
+    문제를 낸 뒤의 짧은 물음은 정답을 묻는 것으로 본다. 모델에 맡기면 답을 지어낸다 (1/2 "뭔데?" → "계절이에요", 답은 나무)"""
     text = text or ""
     now, _riddle["now"] = _riddle["now"], None
     playing = now and time.time() <= _riddle["until"]
     if playing and (re.search(r"그만|안 ?할래|재미없|끝내", text) or is_refusal(text)) and not DANGER_TALK.search(text):
         return "네, 여기까지 해요. 또 하고 싶으시면 수수께끼 내 달라고 말씀해 주세요."
-    if ASK_RIDDLE.search(text) and not past_words(text):
+    if ASK_RIDDLE.search(text) and not past_words(text) and not (playing and re.search("정답|답이", text)):
         return riddle_next("좋아요, 맞혀 보세요. ")
     if not playing or DANGER_TALK.search(text):
         return None
+
+    def again(line):
+        _riddle.update(now=now, until=time.time() + RIDDLE_SEC)
+        return line
+    question, answers, why = now
     said = re.sub(r"[^가-힣]", "", text)
-    if any(answer in said for answer in now[1]):
-        return riddle_next(f"딩동댕, 정답은 {now[1][0]}! 다음 문제예요. ")
-    if SAY_AGAIN.fullmatch(text) or GO_AHEAD.fullmatch(text) and re.search("줘|좋|봐", text):      # "어, 내줘"
-        _riddle.update(now=now, until=time.time() + RIDDLE_SEC)
-        return now[0]
+    if any(answer in said for answer in answers):
+        return f"딩동댕, 맞아요! {why} {RIDDLE_AGAIN}"
+    if SAY_AGAIN.fullmatch(text) or re.search(r"문제", text) or GO_AHEAD.fullmatch(text) and re.search("줘|좋|봐", text):      # "어, 내줘"
+        return again(question)
     if re.search("힌트", text):
-        _riddle.update(now=now, until=time.time() + RIDDLE_SEC)
-        return f"{len(now[1][0])}글자이고, '{now[1][0][0]}' 자로 시작해요."
-    if re.search(r"모르|몰라|글쎄|정답|답이? ?뭐|뭐더라|뭐지|알려", text) or MORE_STORY.fullmatch(text):
-        return riddle_next(f"정답은 {now[1][0]}였어요! 그럼 다음 문제예요. ") if (ord(now[1][0][-1]) - 0xAC00) % 28 == 0 else riddle_next(f"정답은 {now[1][0]}이었어요! 그럼 다음 문제예요. ")
+        return again(f"{len(answers[0])}글자이고, '{answers[0][0]}' 자로 시작해요.")
+    if len(said) <= 14 and (ASK_ANSWER.search(text) or QUESTION.search(text) and len(said) <= 6) or MORE_STORY.fullmatch(text):
+        ending = "이에요" if (ord(answers[0][-1]) - 0xAC00) % 28 else "예요"
+        return f"정답은 {answers[0]}{ending}. {why} {RIDDLE_AGAIN}"
+    if HESITATE.fullmatch(text) or re.fullmatch(r"\W*(?:그리고|그래서|그러니까|잠깐만?|기다려 ?봐?|있어 ?봐)\W*", text):
+        return again("네, 천천히 생각해 보세요. 힌트도 드릴 수 있어요.")
     if len(said) <= 8 and not QUESTION.search(text):
-        _riddle.update(now=now, until=time.time() + RIDDLE_SEC)
-        return in_turn(RIDDLE_WRONG)
+        return again(in_turn(RIDDLE_WRONG))
     return None                               # 다른 이야기를 꺼내셨다
 
 
@@ -3863,7 +3892,7 @@ AGREES = re.compile(r"\W*(?:(?:응|어|네|예|그래|오케이|ㅇㅋ|좋아|�
 # 모비가 "해 드릴까요?" 하고 물은 것에 "응", "해줘"라고만 하시면 무엇을 해 달라는지 이어서 본다
 # (1/2 "다른 재미난 이야기 또 해 드릴까요?" → "해줘" → "어떤 것을 해 드릴까요?")
 OFFERED_TO = re.compile(r"(?:드릴까요|드릴게요|들려드릴까요|낼까요|볼까요)\W*$")
-GO_AHEAD = re.compile(r"\W*(?:(?:응|어|네|예|그래|좋아|웅|오케이|빨리|얼른|이제|그거|그걸|또|하나만?)\W*)*(?:(?:해|내|알려|말해|들려|얘기해|이야기해) ?(?:줘|줘봐|줄래|주세요|봐|봐봐|달라고|달라니까|좋)(?:요)?)?\W*")
+GO_AHEAD = re.compile(r"\W*(?:(?:응|어|네|예|그래|좋아|웅|오케이|빨리|얼른|이제|그거|그걸|하나 ?더|또|더|하나만?)\W*)*(?:(?:해|내|알려|말해|들려|얘기해|이야기해) ?(?:줘|줘봐|줄래|주세요|봐|봐봐|달라고|달라니까|좋)(?:요)?)?\W*")
 OFFER_TOPICS = [(re.compile(r"이야기|얘기"), "재미있는 이야기 해줘"), (re.compile(r"수수께끼|퀴즈|문제"), "수수께끼 내줘"), (re.compile(r"날씨"), "오늘 날씨 어때?"),
                 (re.compile(r"메뉴"), "메뉴 추천해줘"), (re.compile(r"속담"), "속담 놀이 하자")]
 
@@ -3882,6 +3911,19 @@ def go_ahead(text, history):
 # 말을 못 알아들었을 때 Gemma가 하는 딱딱한 말 (1/2 "요청하신 내용이 불완전하여 뜻을 알 수 없습니다")
 STIFF_ASK = re.compile(r"내용이? ?(?:불완전|불분명|명확하지)|뜻을 ?알 ?수 ?없|정확한 ?답변을|이해하기 ?어렵")
 ASK_ONCE_MORE = ["제가 잘 못 들었어요. 한 번만 더 말씀해 주실래요?", "죄송해요, 잘 못 들었어요. 천천히 다시 말씀해 주세요."]
+
+
+def last_words_answer(text, user_id, history):
+    """여러 마디 끝에 물으신 것만 떼어 본 대답. 아니면 None
+    (1/2 "몇 살이냐 물어본 거야. 내 이름 뭐게." → "저는 돌봄 로봇 모비예요")"""
+    parts = [part.strip() for part in re.findall(r"[^.?!]+[.?!]*", text or "") if re.search(r"[가-힣]{2}", part)]
+    if len(parts) < 2:
+        return None
+    last = parts[-1]
+    if ASK_NAME.fullmatch(last):
+        return in_turn(MY_NAME)
+    return (who_am_i_answer(last, user_id) or story_answer(last, history) or (riddle_answer(last) if ASK_RIDDLE.search(last) else None) or time_answer(last)
+            or unknown_answer(last, history) or i_said_answer(last, history))
 
 
 _guessed = {}                   # 잘못 받아쓴 말 → 짐작한 말. 다음 대화에서 앞말을 볼 때도 고친 말로 본다
@@ -3934,11 +3976,11 @@ def slm_line(kind, st, user_text, history, fallback):
                   or (memory_store.answer(user_text, user_id=user_id)
                       if USE_MEMORY and user_id else None)   # "아들 이름 뭐였지?" 등
                   or medicine_answer(user_text, user_id=user_id)
-                  or safe_answer(user_text) or story_answer(user_text, history) or i_said_answer(user_text, history) or did_answer(user_text) or unknown_answer(user_text, history)
+                  or safe_answer(user_text) or riddle_answer(user_text) or story_answer(user_text, history) or i_said_answer(user_text, history) or did_answer(user_text) or unknown_answer(user_text, history)
                   or body_answer(user_text) or daily_answer(user_text)
                   or time_answer(user_text) or in_my_words(small_answer(user_text), user_text) or comfort_answer(user_text) or meal_answer(user_text) or weather_answer(user_text)    # 응급·기억·약·시각·날씨는 코드가 바로 대답
-                  or proverb_answer(user_text) or riddle_answer(user_text)
-                  or moan_answer(user_text) or hesitate_answer(user_text) or face_answer(user_text) or see_answer(user_text, st)
+                  or proverb_answer(user_text)
+                  or moan_answer(user_text) or hesitate_answer(user_text) or thanks_answer(user_text) or face_answer(user_text) or see_answer(user_text, st)
                   or again_answer(user_text, history)
                   or wrong_answer(user_text, history)
                   or told_name_answer(user_text) or name_answer(user_text, history)
@@ -3946,6 +3988,9 @@ def slm_line(kind, st, user_text, history, fallback):
                   or cannot_answer(user_text)                               # 못 하는 일은 못 한다고 바로 말하기
                   or refusal_answer(user_text, history)                     # 세게·연속 거절이면 더 권하지 않기
                   or vague_answer(user_text))
+        if direct:
+            return direct
+        direct = last_words_answer(user_text, user_id, history)
         if direct:
             return direct
         said = guess_said(user_text, history)

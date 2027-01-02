@@ -82,7 +82,7 @@ void face_ui_set_battery_low(bool low)
     if(low == s_battery_low) return;
     s_battery_low = low;
     if(low) {
-        s_alert_shown = false;           /* 부족해지면 30초를 기다리지 않고 바로 한 번 */
+        s_alert_shown = false;           /* 부족해지면 10초를 기다리지 않고 바로 한 번 */
         lv_timer_resume(s_alert_timer);
     } else {
         if(s_alert_on) alert_stop();

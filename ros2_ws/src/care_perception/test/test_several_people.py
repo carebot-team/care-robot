@@ -21,19 +21,31 @@ RED, BLUE, NAVY = (0.0, 0.0, 200.0), (200.0, 0.0, 0.0), (60.0, 30.0, 30.0)
 
 
 # ---------- 처음 보는 얼굴 ----------
-def test_stranger_needs_clear_faces_in_a_row():
+def looks(view, scene, seconds, start=0.0):
+    """scene(t) → (닮은 정도, 얼굴 찾기 점수) 또는 None(얼굴 안 보임). 처음 보는 분이 된 시각. 안 되면 None"""
+    for i in range(round(seconds * 10)):
+        face = scene(i / 10)
+        if face and view.look(*face, start + i / 10):
+            return i / 10
+    return None
+
+
+def test_moving_stranger_is_noticed():
+    """사람은 가만히 서 있지 않는다. 절반은 고개를 돌리거나 얼굴이 흐려도 6초 안에 알아챈다."""
+    assert looks(PersonView(), lambda t: (0.12, 0.94), 5) < 3.0                                # 가만히 보고 계실 때
+    turning = lambda t: (0.12, 0.94) if t % 2 < 1 else (0.22, 0.75) if t % 2 < 1.5 else None
+    assert looks(PersonView(), turning, 10) < 6.0
+    wavering = lambda t: (0.34, 0.93) if t % 1 < 0.5 else (0.15, 0.92)                         # 닮은 정도가 오락가락할 때
+    assert looks(PersonView(), wavering, 10) < 6.0
+
+
+def test_someone_known_is_not_a_stranger():
     view = PersonView()
-    for _ in range(3):
-        view.look(0.12, 0.94)
-    assert not view.is_stranger()
-    view.look(0.55, 0.94)                 # 아는 얼굴과 닮았으면 처음부터 다시 센다
-    for _ in range(10):
-        view.look(0.20, 0.80)             # 가리거나 돌린 얼굴은 세지 않는다
-    assert not view.is_stranger()
-    for _ in range(4):
-        view.look(0.12, 0.94)
-    assert view.is_stranger()
-    view.look(0.70, 0.94)
+    glancing = lambda t: (0.70, 0.94) if t % 3 < 0.5 else (0.25, 0.90) if t % 3 < 2 else None      # 아는 분이 두리번거릴 때
+    assert looks(view, glancing, 60) is None and not view.is_stranger()
+    assert looks(view, lambda t: (0.20, 0.80), 60, 100.0) is None                             # 가리거나 옆얼굴일 때
+    assert looks(view, lambda t: (0.12, 0.94), 5, 200.0) is not None                          # 그러다 다른 분으로 바뀌면
+    view.look(0.70, 0.94, 300.0)                                                                # 아는 분이 돌아오면 바로 잊는다
     assert not view.is_stranger()
 
 

@@ -225,16 +225,14 @@ class PeopleTracker(Node):
                     view.likeness = self.identity.compare_embedding(embedding)["score"]
                     if view.likeness >= CLEAR_FACE_SCORE:
                         view.known_at = time.monotonic()
+                    if view.look(view.likeness, float(face["raw"][14]), time.monotonic()) and main:
+                        self.get_logger().info(f"처음 보는 얼굴 · 닮은 정도 {view.likeness:.2f}")
             if main:
                 self.registration_step(embedding, time.monotonic())
             if vote:                         # 기존 앱처럼 1초에 한 번만 투표 (7표 ≈ 7초)
                 view.last_vote_at = time.monotonic()
                 if embedding is not None:
                     view.vote(self.identity.compare_embedding(embedding))
-                    was = view.is_stranger()
-                    view.look(view.likeness, float(face["raw"][14]))
-                    if main and view.is_stranger() and not was:
-                        self.get_logger().info(f"처음 보는 얼굴 · 닮은 정도 {view.likeness:.2f}")
                     if multi:
                         self.views.remember(view)
                 elif view.body_at != now:    # 같은 번호의 몸이 보이면 뒤돌아 있어도 이름을 잊지 않는다

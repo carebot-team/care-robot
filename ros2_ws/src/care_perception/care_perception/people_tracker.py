@@ -37,7 +37,7 @@ from care_interfaces.action import RegisterFace
 from care_perception.people_utils import (
     ASKS, FER_EVERY_SEC, REGISTER_GAP_SEC, SCENE_ACTIONS, SCENE_KEEP,
     ask_prompt, check_registration,
-    check_cover, clip_valence, confirm_cover, deproject, face_center_depth, face_is_in_frame, final_emotion_action,
+    CLEAR_FACE_SCORE, check_cover, clip_valence, confirm_cover, deproject, face_center_depth, face_clear, face_is_in_frame, final_emotion_action,
     JudgeRequest, OutfitMemory, gemma_context, id_confidence, is_settled, judgments_for, parse_judge,
     anger_backed, person_without_face, quick_anger, scene_event, stable_state,
 )
@@ -221,6 +221,10 @@ class PeopleTracker(Node):
             if face is not None and (main or vote):
                 aligned = self.identity.recognizer.alignCrop(image, face["raw"])
                 embedding = self.normalize(self.identity.recognizer.feature(aligned))
+                if self.identity.profile_count:
+                    view.likeness = self.identity.compare_embedding(embedding)["score"]
+                    if view.likeness >= CLEAR_FACE_SCORE:
+                        view.known_at = time.monotonic()
             if main:
                 self.registration_step(embedding, time.monotonic())
             if vote:                         # 기존 앱처럼 1초에 한 번만 투표 (7표 ≈ 7초)
@@ -246,7 +250,8 @@ class PeopleTracker(Node):
         emotion = self.face_emotion.analyze_face(image, face["raw"][:4])
         visible = face_is_in_frame(face["raw"], color.width, color.height)
         raw_valence = emotion["valence"] if emotion else None
-        return {"person_id": person_id, "id_confidence": confidence, "position": face["position"],
+        clear = face_clear(view.likeness, float(face["raw"][14]), view.known_at, time.monotonic())
+        return {"person_id": person_id, "id_confidence": confidence, "position": face["position"], "clear": clear,
                 "face_scores": emotion["probs"] if emotion and visible else None,
                 "raw_valence": raw_valence, "valence": clip_valence(raw_valence)}
 
@@ -451,7 +456,7 @@ class PeopleTracker(Node):
         self.vlm_future.request = request
         self.vlm_future.ask = ask
         self.vlm_future.captured_at = self.latest[4]
-        self.vlm_future.face_visible = person is not None
+        self.vlm_future.face_visible = person is not None and person["clear"]
         self.vlm_future.scene_person_id = person_id
         self.vlm_future.view = view
         self.vlm_future.whole = whole
@@ -489,7 +494,7 @@ class PeopleTracker(Node):
             return
         self.latest = (future.header, people, jpeg, now, future.frame_at, image)
         for view, person in people:
-            view.cover_end.update(future.frame_at, person is not None)
+            view.cover_end.update(future.frame_at, person is not None and person["clear"])
             scores = person["face_scores"] if person else None
             view.face_label = view.face_vote.update(now, scores, future.frame_at)
             baseline = view.baseline

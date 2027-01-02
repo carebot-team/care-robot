@@ -6,7 +6,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 
 from care_perception.people_utils import (
-    ASKS, SCENE_KEEP, CoverEnd, FaceVote, JudgeRequest, OutfitMemory, ask_prompt, check_cover, confirm_cover, final_emotion_action, gemma_context,
+    ASKS, SCENE_KEEP, CoverEnd, FaceVote, JudgeRequest, OutfitMemory, ask_prompt, check_cover, confirm_cover, face_clear, final_emotion_action, gemma_context,
     is_settled,
     judgments_for, parse_judge, anger_backed, person_without_face, quick_anger, scene_event, stable_state,
 )
@@ -417,3 +417,14 @@ def test_face_vote_needs_a_clear_expression_for_a_while():
     assert {vote.update(3 + i * 0.2, unclear) for i in range(20)} == {""}
     smirk = {"화남": 0.1, "평온": 0.35, "경멸": 0.55}
     assert {vote.update(20 + i * 0.2, smirk) for i in range(20)} == {""}          # 경멸은 더 뚜렷해야
+
+
+def test_hand_over_the_face_is_not_a_clear_face():
+    """1/2 실측값 (닮은 정도, 얼굴 찾기 점수). 가려도 얼굴 찾기 점수는 0.9까지 나왔다."""
+    never = float("-inf")
+    for likeness, detected in ((0.18, 0.75), (-0.13, 0.83), (0.32, 0.90), (0.17, 0.89)):      # 두 손, 한 손
+        assert not face_clear(likeness, detected, 100.0, 105.0)
+    for likeness, detected in ((0.83, 0.93), (0.75, 0.93), (0.60, 0.93), (0.70, 0.92)):       # 그냥 보기, 턱 괴기, 안경 만지기
+        assert face_clear(likeness, detected, 100.0, 105.0)
+    assert face_clear(0.1, 0.93, never, 105.0) and not face_clear(0.1, 0.80, never, 105.0)    # 등록하지 않은 분
+    assert face_clear(None, 0.93, never, 105.0)

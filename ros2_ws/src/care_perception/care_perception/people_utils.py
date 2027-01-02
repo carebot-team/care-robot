@@ -440,8 +440,21 @@ class FaceBaseline:
         return self.state
 
 
+CLEAR_FACE_SCORE = 0.45    # 등록된 얼굴과 이만큼 닮으면 얼굴이 그대로 보이는 것 (1/2 실측: 보일 때 0.6~0.88, 가리면 0.32 이하)
+CLEAR_DETECT_SCORE = 0.88  # 등록하지 않은 분은 얼굴 찾기 점수로 본다 (보일 때 0.92~0.95, 두 손으로 가리면 0.66~0.87)
+KNOWN_S = 30.0             # 이 시간 안에 아는 얼굴로 보였으면 닮은 정도만 믿는다
+
+
+def face_clear(likeness, detected, known_at, now):
+    """얼굴이 가려지지 않고 보이는지. 얼굴 찾기 모델은 손으로 가린 얼굴도 0.9까지 얼굴이라고 한다 (1/2)
+    likeness: 등록된 얼굴과 닮은 정도(없으면 None), detected: 얼굴 찾기 점수, known_at: 아는 얼굴로 마지막으로 보인 시각"""
+    if likeness is not None and likeness >= CLEAR_FACE_SCORE:
+        return True
+    return now - known_at > KNOWN_S and detected >= CLEAR_DETECT_SCORE
+
+
 def check_cover(result, face_visible):
-    """같은 사진에서 얼굴이 검출됐으면 cover_face를 none으로 바꾼다 (안경 만지기, 턱 괴기 등의 오감지 막기)."""
+    """같은 사진에서 얼굴이 그대로 보였으면 cover_face를 none으로 바꾼다 (안경 만지기, 턱 괴기 등의 오감지 막기)."""
     if face_visible and result["action"] == "cover_face":
         return {**result, "action": "none", "event": ""}   # 장면 설명에도 가렸다고 적혀 있을 수 있음
     return result

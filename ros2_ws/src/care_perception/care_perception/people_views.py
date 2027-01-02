@@ -34,6 +34,7 @@ class PersonView:
         self.baseline, self.display = FaceBaseline(), FaceDisplay()
         self.face_vote, self.face_label = FaceVote(), ""
         self.cover_end = CoverEnd()
+        self.likeness, self.known_at = None, float("-inf")   # 등록된 얼굴과 닮은 정도, 아는 얼굴로 마지막으로 보인 시각
         self.judgments = deque(maxlen=JUDGMENT_KEEP)
         self.present_at = float("-inf")  # 사람이 있다고 마지막으로 확인한 시각 (얼굴 또는 Gemma 다수결)
         self.face_box, self.face_at = None, float("-inf")

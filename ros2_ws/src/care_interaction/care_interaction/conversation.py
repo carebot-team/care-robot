@@ -522,6 +522,9 @@ class Conversation(Node):
                     memory.keep(key, history)
                     write("먼저말걸기", st, "", line, t_line)
                     last_opener = time.time()
+                elif (pending and pending[0] == "cover_face" and st_now and st_now["action"] == "cover_face"):
+                    with self.people.lock:     # 방금 말해서 못 물었어도, 아직 가리고 계시면 때가 됐을 때 묻는다
+                        self.people.pending = self.people.pending or pending
 
                 # 아직 얼굴이 안 보여 인사를 미룬 분은 "방금 본 분"으로 치지 않는다
                 waiting = self.people.pending is not None and self.people.pending[0] == "appear"

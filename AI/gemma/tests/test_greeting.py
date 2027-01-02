@@ -79,8 +79,9 @@ class Greeting(unittest.TestCase):
 
     def test_sad_face_is_still_noticed(self):
         with patch.object(rr, "vlm_dark_doubtful", lambda st: False):
-            self.greet(MANY, dict(CALM, emotion="sad"), "sad")
-        self.assertIn("슬퍼 보임", self.asked[0])
+            said = self.greet(MANY, dict(CALM, emotion="sad"), "sad")
+        self.assertIn(said, rr.OPENERS["sad"])      # 이유가 있는 말은 Gemma가 짓지 않는다 (1/2)
+        self.assertEqual(self.asked, [])
 
 
 if __name__ == "__main__":

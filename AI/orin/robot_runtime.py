@@ -249,7 +249,7 @@ OPENERS = {
               "웃는 모습 보니 저도 기분이 좋아요. 좋은 일 있으셨어요?",
               "즐거워 보이세요! 저한테도 들려주실래요?"],
     "cover_face": ["얼굴을 가리고 계시네요. 괜찮으세요?",
-                   "많이 피곤하세요? 잠깐 쉬어 가셔도 괜찮아요."],
+                   "얼굴을 가리고 계셔서 걱정돼요. 어디 불편하세요?"],
     "clap": ["와, 박수 치시네요! 좋은 일 있으세요?",
              "박수 소리가 경쾌해요! 저도 같이 신나요."],
     "hug": ["따뜻해 보여요. 저도 같이 기뻐요.",
@@ -1226,6 +1226,11 @@ def make_line(kind, st, user_text, image_bytes, history, opener=None):
         unused = [line for line in options if line not in _greeted]
         # 최근에 하지 않은 인사, 다 했으면 가장 오래된 인사
         fallback = random.choice(unused) if unused else min(options, key=lambda line: max(i for i, old in enumerate(_greeted) if old == line))
+        if REPLY_MODE == "slm" and options not in (OPENERS["appear"], OPENERS["meet"]):
+            # 얼굴을 가리거나 슬퍼 보여서 거는 말은 그 이유에 맞아야 한다.
+            # Gemma는 얼굴을 가린 분께 "만나서 반가워요", "퍼즐 한 판 어떠세요?"라고 했다 (1/2)
+            _greeted.remember(fallback)
+            return fallback
     else:
         emo = st["emotion"] if st else "default"
         fallback = pick_line(REPLY_TEMPLATE, emo, "default")
@@ -2560,6 +2565,19 @@ ASK_THEIR_NAME = re.compile(PEOPLE + r"[^.?!]{0,4} ?(?:이름|성함)[^.?!]{0,4}
 NAME_UNKNOWN = ["제가 아직 성함을 못 들었어요. 뭐라고 부르면 될까요?", "성함은 아직 말씀 안 해 주셨어요. 알려 주시겠어요?"]
 
 
+TELL_NAME = re.compile(r"\W*(?:모비야?\W*)?(?:우리 ?|내 ?|제 ?)?" + PEOPLE + r"(?:의|는|은|가|이)? ?(?:이름|성함)(?P<about>은|는)?(?:이)? ?(?P<name>[가-힣]{2,4}?)(?P<is>이야|야|이에요|예요|이라고 ?(?:해|불러)|라고 ?(?:해|불러)|입니다|이거든|거든)?(?:요)?[^?\w]*")
+NAME_WORDS = re.compile(r"뭐|무엇|알려|몰라|모르|기억|까먹|잊|없|비밀|예[쁘뻐쁜]|이[쁘뻐쁜]|알아|알지|생각|좋|어려|말해|누구")
+
+
+def told_name_answer(text):
+    """"내 손주 이름은 은주야"처럼 가족 이름을 알려 주시면. 모비가 자기소개를 했다 (1/2). 아니면 None"""
+    told = TELL_NAME.fullmatch(text or "")
+    if not told or not (told["about"] or told["is"]) or NAME_WORDS.search(told["name"]):
+        return None
+    name = told["name"]
+    return f"{name}{'이라는' if (ord(name[-1]) - 0xAC00) % 28 else '라는'} 이름이 참 예쁘네요. 어떤 분인지 더 들려주세요."
+
+
 def name_answer(text, history):
     """가족 이름을 물으시는데 들은 적이 없으면 못 들었다고 한다. 앞에서 이름 이야기를 하셨으면 None (모델이 앞 대화를 보고 대답)"""
     if not ASK_THEIR_NAME.search(text or ""):
@@ -3580,7 +3598,7 @@ def slm_line(kind, st, user_text, history, fallback):
                   or moan_answer(user_text) or face_answer(user_text) or see_answer(user_text, st)
                   or again_answer(user_text, history)
                   or wrong_answer(user_text, history)
-                  or name_answer(user_text, history)
+                  or told_name_answer(user_text) or name_answer(user_text, history)
                   or (None if pc else ability_answer(user_text) or starter_answer(user_text))   # pc는 Guide가 대답
                   or cannot_answer(user_text)                               # 못 하는 일은 못 한다고 바로 말하기
                   or refusal_answer(user_text, history)                     # 세게·연속 거절이면 더 권하지 않기

@@ -82,6 +82,22 @@ class DailyTalk(unittest.TestCase):
         for said in ("의사가 뭐라고 했더라?", "내가 뭐 샀다고 했지?", "뭐 먹을까?", "그전에 밥부터 먹자"):
             self.assertIsNone(rt.i_said_answer(said, history), said)
 
+    def test_family_name_is_not_a_question_about_mobi(self):      # 1/2 "저는 돌봄 로봇 모비예요."
+        for said, name in (("내 손주의 이름은 은주야.", "은주라는"), ("손주의 이름은 은주.", "은주라는"), ("우리 딸 이름은 지연이야", "지연이라는"),
+                           ("아들 이름은 민수예요", "민수라는")):
+            self.assertIn(name, self.reply(said, "저는 돌봄 로봇 모비예요."), said)
+        for said in ("내 손주 이름이 뭐더라?", "우리 딸 이름 알아?", "이름이 뭐야?", "손주 이름 기억나?", "딸 이름이 예뻐"):
+            self.assertIsNone(rt.told_name_answer(said), said)
+
+    def test_first_words_match_the_reason(self):          # 1/2 얼굴을 가렸는데 Gemma가 "만나서 반가워요."
+        st = {"present": True, "emotion": "neutral", "action": "cover_face", "event": ""}
+        with patch.object(rt, "slm_chat_fit", lambda *args: "만나서 반가워요."), patch.object(rt, "slm_route", lambda: (rt.SLM_URL, False)):
+            said = [rt.make_line("opener", st, "", b"", [], opener="cover_face") for _ in range(4)]
+            self.assertTrue(all("얼굴을 가리" in line for line in said), said)
+            self.assertEqual(len(set(said)), 2)           # 같은 말만 되풀이하지 않는다
+            for reason in ("sad", "angry", "trend_down"):
+                self.assertIn(rt.make_line("opener", st, "", b"", [], opener=reason), rt.OPENERS[reason])
+
     def test_film_is_not_a_person(self):
         self.assertIn("어떤 게", rt.offline_answer("영화 보고 싶다"))
 

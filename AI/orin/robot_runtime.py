@@ -1245,6 +1245,44 @@ def greetings_now(hour=None):
 
 _YES = r"(?:응|어|네|예|그럼|그래|맞아|당연하지)"
 _NO = r"(?:아니|아니요|아니야|아뇨|아직)"
+# 이야기해 달라고 하시면 들려드리는 것. Gemma가 지으면 길이 제한에 걸려 중간에 끝났다 (1/2 "곰이 꿀벌 떼를 만났어요."에서 끝)
+# 옛이야기는 널리 알려진 것을 짧게 풀어 썼다. 실제로 있었던 일처럼 말하지 않는다
+FUNNY_STORIES = [
+    "어떤 할아버지가 아침부터 안경을 찾으셨대요. 서랍도 뒤지고 이불도 들춰 보고, 한 시간이나 찾으셨지요. 결국 할머니께 '내 안경 못 봤소?' 하셨더니, 할머니가 한참 웃다가 그러셨대요. '영감, 지금 쓰고 있잖아요!' 혹시 그런 적 있으세요?",
+    "어떤 손님이 시장에서 '이 생선 싱싱해요?' 하고 물었대요. 주인이 '그럼요, 방금까지 저랑 이야기도 했어요' 하니까, 손님이 생선에 귀를 대 보고 그러더래요. '바다 떠난 지 일주일 됐다는데요?' 주인이 웃다가 한 마리를 더 줬대요. 시장에서 흥정 잘하세요?",
+    "손주가 할머니께 물었대요. '할머니는 왜 주름이 많아요?' 할머니가 '많이 웃어서 그렇지' 하셨더니, 손주가 옆에 계신 할아버지를 빤히 보면서 그러더래요. '그럼 할아버지는 엄청 웃긴 일이 많았나 봐요!' 아이들 말이 참 재미있지요?",
+    "옛날에 얼굴이 노래진 새색시가 있었대요. 시아버지가 까닭을 물으니 방귀를 참아서 그렇다는 거예요. '괜찮으니 뀌어라' 하셨더니, 어찌나 센지 문짝이 날아가고 시아버지는 기둥을 붙잡고 매달리셨대요. 그런데 나중에는 그 방귀로 높은 나무의 배를 우수수 떨어뜨려서, 온 집안이 배를 실컷 먹었답니다. 재미있으셨어요?",
+]
+OLD_STORIES = [
+    "옛날에 배고픈 호랑이가 마을로 내려왔어요. 어느 집에서 아기가 우는데, 엄마가 '호랑이 왔다!' 해도 울음을 안 그치는 거예요. 그런데 '자, 곶감이다!' 하니까 뚝 그쳤지요. 호랑이는 '곶감이 나보다 무서운 놈이구나!' 하고 깜짝 놀라 달아났대요. 곶감 좋아하세요?",
+    "옛날에 한 나무꾼이 연못에 쇠도끼를 빠뜨렸어요. 산신령이 금도끼를 들고 나와 '이게 네 도끼냐?' 물으니, 나무꾼은 '아닙니다, 제 것은 낡은 쇠도끼예요' 했지요. 산신령은 그 마음이 기특해서 금도끼랑 은도끼까지 모두 주었대요. 정직하면 복이 온다는 이야기예요. 어릴 때 들어 보셨지요?",
+    "옛날에 일하기 싫어하는 게으름뱅이가 있었어요. 어느 날 소머리 탈을 써 봤는데, 그만 진짜 소가 되어 버렸지요. 날마다 밭을 갈다가 너무 힘들어서, 소가 먹으면 죽는다는 무를 덥석 먹었더니 다시 사람이 됐대요. 그 뒤로는 누구보다 부지런해졌답니다. 오늘은 좀 게으르게 쉬셔도 괜찮아요.",
+    "옛날에 병이 난 용왕님이 토끼 간을 먹어야 낫는다고 했어요. 거북이가 토끼를 꾀어 용궁으로 데려왔지요. 깜짝 놀란 토끼가 '아이고, 간을 집에 두고 왔어요!' 하니까, 거북이가 다시 땅으로 데려다줬대요. 토끼는 깡충 뛰어내리며 '간을 빼놓고 다니는 짐승이 어디 있니!' 하고 달아났답니다. 꾀가 참 좋지요?",
+]
+ASK_STORY = re.compile(r"\W*(?:모비야?\W*)?(?:(?:나|나한테|저|심심한데|심심해)\W*)?(?:아무 ?|뭐 ?|다른 ?|짧은 ?|좀 ?)?(?P<kind>재미있는|재밌는|재미난|웃긴|웃기는|신나는|옛날|옛|전래|무서운)? ?(?:이야기|얘기|농담|동화)(?:나|를|을|도)? ?(?:좀 ?|하나만? ?|한 ?번 ?|더 ?|한 ?편 ?)*(?:들려|해|얘기해|이야기해|말해|읽어) ?(?:줘|줘봐|봐|줄래|주라|주세요|달라|줄 ?수 ?있어)(?:요)?\W*")
+MORE_STORY = re.compile(r"\W*(?:(?:또|더|응|재밌다|재미있다|재밌네|재미있네|하하|좋다|좋아)\W*)*(?:하나 ?더|한 ?번 ?더|또|더|다른 ?거|다른 ?이야기|다른 ?얘기)(?: ?(?:좀 ?)?(?:해|들려) ?(?:줘|봐|줄래|주세요))?(?:요)?\W*")
+DULL_STORY = re.compile(r"\W*(?:에이\W*)?(?:별로(?:야|다|네)?|재미 ?없(?:어|다|네)|(?:그거 ?)?(?:아는|들어 ?본|들은) ?(?:거|이야기|얘기)(?:야|네|다)?)(?:요)?\W*")
+
+
+def story_answer(text, history):
+    """이야기해 달라고 하시면 끝까지 있는 짧은 이야기. 아니면 None"""
+    text = text or ""
+    told = [m["content"] for m in history if m["role"] == "assistant"]
+    just_told = next((kind for kind in (FUNNY_STORIES, OLD_STORIES) if told and any(told[-1].endswith(story) for story in kind)), None)
+    asked = ASK_STORY.fullmatch(text)
+    dull = bool(just_told and DULL_STORY.fullmatch(text))
+    if not asked and not dull and not (just_told and MORE_STORY.fullmatch(text)):
+        return None
+    if asked:
+        kind = OLD_STORIES if asked["kind"] in ("옛날", "옛", "전래", "무서운") else FUNNY_STORIES
+    else:
+        kind = (OLD_STORIES if just_told is FUNNY_STORIES else FUNNY_STORIES) if dull else just_told
+    last_told = {story: max((i for i, line in enumerate(told) if line.endswith(story)), default=-1) for story in kind}
+    fresh = [story for story in kind if last_told[story] < 0]
+    story = random.choice(fresh) if fresh else min(kind, key=last_told.get)
+    return ("그럼 다른 이야기 해 드릴게요. " if dull else "") + story
+
+
 USER_NAME = None             # 등록된 ID → 얼굴을 등록할 때 적은 이름. ROS 대화 노드가 넣는다
 ASK_WHO_AM_I = re.compile(r"\W*(?:모비야?\W*)?(?:(?:너|넌) ?)?(?:혹시 ?)?(?:내|제|나의) ?(?:이름|성함)(?:이|은|을)? ?(?:뭐|뭔|알|기억|말해|맞혀|맞춰)[^.?!]{0,8}\W*|\W*(?:모비야?\W*)?(?:(?:너|넌) ?)?(?:내가|나|난|제가) ?(?:누구|누군)(?:야|게|지|니|냐|예요|인지 ?(?:알아|아니|알지|맞혀 ?봐|말해 ?봐)|지 ?(?:알아|알지|맞혀 ?봐))?(?:요)?\W*")
 NAME_NOT_KNOWN = ["제가 아직 성함을 몰라요. 얼굴을 등록할 때 이름을 적어 주시면 불러 드릴게요."]
@@ -3742,7 +3780,7 @@ def slm_line(kind, st, user_text, history, fallback):
                   or (memory_store.answer(user_text, user_id=user_id)
                       if USE_MEMORY and user_id else None)   # "아들 이름 뭐였지?" 등
                   or medicine_answer(user_text, user_id=user_id)
-                  or safe_answer(user_text) or i_said_answer(user_text, history) or did_answer(user_text) or unknown_answer(user_text, history)
+                  or safe_answer(user_text) or story_answer(user_text, history) or i_said_answer(user_text, history) or did_answer(user_text) or unknown_answer(user_text, history)
                   or body_answer(user_text) or daily_answer(user_text)
                   or time_answer(user_text) or in_my_words(small_answer(user_text), user_text) or comfort_answer(user_text) or meal_answer(user_text) or weather_answer(user_text)    # 응급·기억·약·시각·날씨는 코드가 바로 대답
                   or proverb_answer(user_text)

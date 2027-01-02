@@ -121,6 +121,23 @@ class DailyTalk(unittest.TestCase):
         for said in ("가스 요금이 올랐어", "불고기 먹었어"):
             self.assertIsNone(rt.unknown_answer(said, []), said)
 
+    def test_tells_a_whole_story(self):                   # 1/2 "곰이 꿀벌 떼를 만났어요."에서 끝났다
+        for said in ("재미있는 이야기 해봐.", "재미있는 이야기 들려줘", "재밌는 얘기 해줘", "웃긴 얘기 하나 해줘", "심심해 이야기 좀 해줘", "이야기 하나 해줘"):
+            self.assertIn(self.reply(said, "옛날에 곰 한 마리가"), rt.FUNNY_STORIES, said)
+        for said in ("옛날이야기 해줘", "옛날 얘기 들려줘", "무서운 얘기 해줘"):
+            self.assertIn(self.reply(said), rt.OLD_STORIES, said)
+        history, told = [], []
+        for said in ("재미있는 이야기 해줘", "하나 더", "또 해줘", "재밌다 더 해줘"):
+            line = self.reply(said, history=history)
+            told.append(line)
+            history += [{"role": "user", "content": said}, {"role": "assistant", "content": line}]
+        self.assertEqual(sorted(told), sorted(rt.FUNNY_STORIES))      # 같은 이야기를 되풀이하지 않는다
+        self.assertTrue(self.reply("재미없어", history=history).startswith("그럼 다른 이야기"))
+        for story in rt.FUNNY_STORIES + rt.OLD_STORIES:
+            self.assertTrue(80 < len(story) < 260 and story[-1] in "?.", story)
+        for said in ("내 이야기 좀 들어줘", "이야기하자", "하나 더", "재미없어", "친구가 얘기 해줬어", "무슨 이야기 했더라"):
+            self.assertIsNone(rt.story_answer(said, []), said)
+
     def test_first_words_match_the_reason(self):          # 1/2 얼굴을 가렸는데 Gemma가 "만나서 반가워요."
         st = {"present": True, "emotion": "neutral", "action": "cover_face", "event": ""}
         with patch.object(rt, "slm_chat_fit", lambda *args: "만나서 반가워요."), patch.object(rt, "slm_route", lambda: (rt.SLM_URL, False)):

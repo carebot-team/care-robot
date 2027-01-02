@@ -3927,10 +3927,16 @@ OFFER_TOPICS = [(re.compile(r"이야기|얘기"), "재미있는 이야기 해줘
                 (re.compile(r"메뉴"), "메뉴 추천해줘"), (re.compile(r"속담"), "속담 놀이 하자")]
 
 
+def last_sentence(history):
+    """모비가 마지막에 한 말의 끝 문장"""
+    last = next((m["content"] for m in reversed(history) if m["role"] == "assistant"), "")
+    return (re.findall(r"[^.?!]+[.?!]*", last) or [""])[-1].strip()
+
+
 def go_ahead(text, history):
     """모비가 물은 것을 해 달라는 짧은 대답이면 온전한 말로 바꾼 것. 아니면 그대로"""
-    last = next((m["content"] for m in reversed(history) if m["role"] == "assistant"), "")
-    if not re.search(r"[가-힣]", text or "") or re.search("아니|싫", text) or len(last) > 60 or not OFFERED_TO.search(last) or not GO_AHEAD.fullmatch(text):
+    last = last_sentence(history)
+    if not re.search(r"[가-힣]", text or "") or re.search("아니|싫", text) or not OFFERED_TO.search(last) or not GO_AHEAD.fullmatch(text):
         return text
     meant = next((words for topic, words in OFFER_TOPICS if topic.search(last)), text)
     if meant != text:

@@ -213,6 +213,9 @@ class DailyTalk(unittest.TestCase):
             self.assertRegex(self.reply(said, history=[{"role": "assistant", "content": line}]), "뭘까요\\?$", said)
         for said in ("뭔데?", "모르겠어", "정답이 뭐야?", "답 알려줘", "그게 뭐야?", "몰라 포기"):      # 1/2 "뭔데?" → "계절이에요"
             _, answers, why = rt._riddle["now"]
+            for riddle in rt.RIDDLES:                     # 설명이 길어도 이어진다
+                told = [{"role": "assistant", "content": f"정답은 {riddle[1][0]}예요. {riddle[2]} {rt.RIDDLE_AGAIN}"}]
+                self.assertEqual(rt.go_ahead("응 응.", told), "수수께끼 내줘", riddle)
             line = self.reply(said, "옷을 벗고 입는 것은 '계절'이에요.")
             self.assertRegex(line, f"^정답은 {answers[0]}(?:예|이에)요\\. ", said)
             self.assertIn(why, line)

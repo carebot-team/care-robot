@@ -111,6 +111,16 @@ class DailyTalk(unittest.TestCase):
         self.assertIsNone(rt.fine_answer("괜찮아", []))
         self.assertIsNone(rt.fine_answer("안 괜찮아", asked))
 
+    def test_backup_talk_on_the_robot(self):              # 1/2 PC와 끊고 카나나와 나눈 실제 대화
+        for said in ("나 가스 불 건나 기억이 안 나.", "가스 불 껐나 모르겠네", "가스 켜 놓고 나온 것 같아", "다리미 껐는지 깜빡했어"):
+            self.assertIn("눈으로 꼭 확인", self.reply(said, "가스 불 건드린 거면 더 위험할 수 있어요.", backup=True), said)
+        for said in ("세종 대왕이 누구게.", "저기가 어디게", "오늘 무슨 요일이게"):
+            self.assertTrue(rt.asks(said), said)
+        self.assertIn(self.reply("세종 대왕이 누구게.", "세종 대왕은 조선의 5대 왕이에요.", backup=True), rt.DONT_KNOW)
+        self.assertNotIn(self.reply("응 오케이 좋아?", "좋아요!", backup=True), rt.DONT_KNOW)
+        for said in ("가스 요금이 올랐어", "불고기 먹었어"):
+            self.assertIsNone(rt.unknown_answer(said, []), said)
+
     def test_first_words_match_the_reason(self):          # 1/2 얼굴을 가렸는데 Gemma가 "만나서 반가워요."
         st = {"present": True, "emotion": "neutral", "action": "cover_face", "event": ""}
         with patch.object(rt, "slm_chat_fit", lambda *args: "만나서 반가워요."), patch.object(rt, "slm_route", lambda: (rt.SLM_URL, False)):

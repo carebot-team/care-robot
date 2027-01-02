@@ -42,3 +42,10 @@ from care_emotion.reply_rules import classify
 ])
 def test_classify(text, expected):
     assert classify(text) == expected
+
+
+def test_misheard_answers_ask_for_help():
+    for said in ("파.", "또라해.", "도와조", "아파"):
+        assert classify(said) == "help", said
+    for said in ("파 사 왔어", "괜찮아", "아빠"):
+        assert classify(said) != "help", said

@@ -49,9 +49,15 @@ NOT_OK = re.compile(
 )
 
 
+# 낙상 안부에 하신 대답을 흐리게 받아쓴 것 (1/2 "아파" → "파", "도와줘" → "또라해"). 안부 대답으로만 쓴다
+MISHEARD = re.compile(r"\W*(?:[아하]?\W*파|아바|아빠?파|[또도토][와라아] ?(?:해|줘|저|져|조|주))\W*")
+
+
 def classify(text):
     if not text or not text.strip():
         return None
+    if MISHEARD.fullmatch(text):
+        return "help"
     rest = NOT_HURT.sub("", text)
     if URGENT.search(rest):
         return "urgent"

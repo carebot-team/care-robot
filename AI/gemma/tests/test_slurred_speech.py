@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "orin"))
 import robot_runtime as rt  # noqa: E402
+import voice_vision_chat_whisper as ww  # noqa: E402
 from voice_vision_chat_whisper import LISTEN_HINT, echoed_hint, listening_hint, remember_asked, unslur  # noqa: E402
 
 
@@ -48,6 +49,48 @@ class SlurredSpeech(unittest.TestCase):
     def test_daily_needs(self):
         for heard, meant in (("목마이다", "목말라"), ("화장실 가고 씹어.", "화장실 가고 싶어."), ("오는 날씨 어때?", "오늘 날씨 어때?"), ("야, 먹었나?", "약 먹었나?")):
             self.assertEqual(unslur(heard), meant)
+
+    def guessed(self, text, line="", pick="2"):
+        said = [{"role": "assistant", "content": line}] if line else []
+        with patch.object(rt, "slm_route", lambda: (rt.SLM_URL, False)), patch.object(rt, "slm_chat", lambda *a, **k: pick):
+            return rt.guess_said(text, said)
+
+    def test_guesses_from_sound_and_talk(self):           # 1/2 실제로 잘못 받아쓴 말
+        meal, offer = "점심은 맛있게 드셨어요?", "그럼 퍼즐 한 판 어떠세요?"
+        for text, line, meant in (("나 힘심해", "", "나 심심해"), ("음... 김심해!", "", "심심해"), ("손에 들고 있는 거 먹에.", "", "손에 들고 있는 거 뭐게"),
+                                  ("나 양 먹어 없나?", "", "나 약 먹었나"), ("나 좀 힘 먹었어.", meal, "나 점심 먹었어"), ("일 가고.", offer, "싫다고"),
+                                  ("너무 지지 않게 해줘 아파.", "", "넘어지지 않게 해줘"), ("이름 오게.", "", "이름이 뭐게"), ("허디가 아바", "", "허리가 아파"), ("무르피 시큰거녀", "", "무릎이 시큰거려")):
+            guess = self.guessed(text, line)
+            self.assertEqual("".join(guess.split()).removeprefix("나"), "".join(meant.split()).removeprefix("나"), text)
+            self.assertIsNone(self.guessed(text, line, "1"), text)        # 모델이 그대로가 맞다고 하면 두고
+        self.assertIsNone(self.guessed("일 가고."))                         # 권한 것이 없으면 "싫다고"로 듣지 않는다
+
+    def test_plain_words_are_not_guessed(self):
+        for text, line in (("허리가 안 아파", ""), ("배고팠어", ""), ("점심 먹을 거야", "점심은 드셨어요?"), ("시장 갔다 올게", ""), ("우리 손주가 내일 온대", ""),
+                           ("무 하나 샀어", ""), ("표정이 무서워", ""), ("보리차", "어떤 차를 드실래요?"), ("안 아바", "괜찮으세요? 다치거나 아픈 곳이 있나요?"),
+                           ("약 먹었다", ""), ("싫어", "퍼즐 어떠세요?")):
+            self.assertNotIn("먹었어", self.guessed(text, line) or "", text) if text == "약 먹었다" else self.assertIsNone(self.guessed(text, line), text)
+
+    def test_guess_is_answered_and_remembered(self):
+        self.addCleanup(rt._guessed.clear)
+        with patch.object(rt, "slm_route", lambda: (rt.SLM_URL, False)), patch.object(rt, "slm_chat", lambda *a, **k: "2"):
+            self.assertRegex(self.reply("나 양 먹어 없나?"), "약통|약 봉투|확실하지")
+            self.reply("나 힘심해")
+            talk = [{"role": "user", "content": "나 힘심해"}, {"role": "assistant", "content": "뜨개질 어떠세요?"}]
+            self.assertRegex(self.reply("내가 뭐라고 했더라?", talk), "심심해")
+        with patch.object(rt, "slm_route", lambda: (rt.SLM_URL, False)), patch.object(rt, "slm_chat", side_effect=OSError("끊김")):
+            self.assertIsNone(rt.guess_said("나 힘심해", []))             # 모델이 답하지 못하면 들은 대로
+
+    def test_one_hint_word_is_heard_twice(self):
+        engine = ww.WhisperEngine.__new__(ww.WhisperEngine)
+        engine.remote_url, engine.model, engine.ear, engine.log_transcript = "http://pc", None, None, False
+        for first, plain, meant in (("화장실 가고 싶어.", "왜 그러는 거야?", "왜 그러는 거야?"), ("화장실 가고 싶어.", "", ""),      # 1/2 말한 적 없는 말
+                                    ("화장실 가고 싶어.", "화장실 가고 씹어.", "화장실 가고 싶어."), ("심심해.", "힘심해.", "심심해.")):
+            heard = [first, plain]
+            with patch.object(engine, "transcribe_remotely", lambda audio, hint: heard.pop(0)):
+                self.assertEqual(engine.transcribe([0.0]), meant, (first, plain))
+        with patch.object(engine, "transcribe_remotely", lambda audio, hint: "이름이 뭐야?"):
+            self.assertEqual(engine.transcribe([0.0]), "이름이 뭐야?")
 
     def test_hint_read_back_from_noise_is_dropped(self):
         for said in ("히로.", "히어로.", "힐러.", "힐아."):           # 1/2 실제로 받아쓴 말

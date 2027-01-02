@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Optional
 from urllib.request import Request, urlopen
 
+from guess_heard import letters, likeness
 from stt_command_preview import (
     CLOCK_TIME,
     CONTACT_HINT,
@@ -275,6 +276,17 @@ def echoed_hint(text):
     return len(parts) >= 3 and " ".join(parts) in " ".join(part for part in re.split(r"[.,?!]\s*", listening_hint()) if part)
 
 
+# 힌트의 한 마디만 들렸으면 힌트 없이 다시 받아써서 소리가 이만큼은 비슷해야 믿는다.
+# 불분명한 소리를 "화장실 가고 싶어"로 지어냈다 (1/2 가빈 "말한 적 없는데?")
+HINT_ALIKE = .5
+PLAIN_HINT = "모비야."
+
+
+def only_hint(text):
+    """받아쓴 말이 평소 말 힌트의 한 마디 그대로인지"""
+    return letters(text) in {letters(part) for part in re.split(r"[.,?!]", LISTEN_HINT)} - {"", "모비야"}
+
+
 def made_up_loop(text):
     """받아쓴 말이 같은 말의 되풀이뿐이면 True."""
     words = re.sub(r"[\d\W_]+", " ", text).split()
@@ -387,6 +399,11 @@ class WhisperEngine:
         started = time.monotonic()
         remote = bool(self.remote_url) and (self.model is None and self.ear is None or self.remote_alive())
         text = self.transcribe_remotely(audio, hint or listening_hint()) if remote else None
+        if text and not hint and only_hint(text):
+            plain = self.transcribe_remotely(audio, PLAIN_HINT)
+            if plain is not None and likeness(text, plain) < HINT_ALIKE:
+                print("  [Whisper] 힌트에서 지어낸 말로 보고 힌트 없이 다시 받아씀", flush=True)
+                text = plain
         if text is None:                       # 외부가 없거나 끊김
             remote = False
             text = self.transcribe_with_ear(audio) if self.ear else None

@@ -122,20 +122,26 @@ class DailyTalk(unittest.TestCase):
             self.assertIsNone(rt.unknown_answer(said, []), said)
 
     def test_tells_a_whole_story(self):                   # 1/2 "곰이 꿀벌 떼를 만났어요."에서 끝났다
-        for said in ("재미있는 이야기 해봐.", "재미있는 이야기 들려줘", "재밌는 얘기 해줘", "웃긴 얘기 하나 해줘", "심심해 이야기 좀 해줘", "이야기 하나 해줘"):
+        for said in ("재미있는 이야기 해봐.", "재미있는 이야기 들려줘", "재밌는 얘기 해줘", "웃긴 얘기 하나 해줘", "심심해 이야기 좀 해줘", "이야기 하나 해줘",
+                     "개민은 이야기 하나만 해 줘.", "재미있는 이야기 하나만 해달라고.", "있는 이야기 하나만 해줘.", "재밌는 이야기 해달라니까"):
             self.assertIn(self.reply(said, "옛날에 곰 한 마리가"), rt.FUNNY_STORIES, said)
         for said in ("옛날이야기 해줘", "옛날 얘기 들려줘", "무서운 얘기 해줘"):
             self.assertIn(self.reply(said), rt.OLD_STORIES, said)
         history, told = [], []
-        for said in ("재미있는 이야기 해줘", "하나 더", "또 해줘", "재밌다 더 해줘"):
+        for said in ("재미있는 이야기 해줘", "하나 더", "또 해줘", "재밌다 더 해줘", "하나 더", "또 해줘", "하나 더"):
             line = self.reply(said, history=history)
             told.append(line)
             history += [{"role": "user", "content": said}, {"role": "assistant", "content": line}]
         self.assertEqual(sorted(told), sorted(rt.FUNNY_STORIES))      # 같은 이야기를 되풀이하지 않는다
         self.assertTrue(self.reply("재미없어", history=history).startswith("그럼 다른 이야기"))
         for story in rt.FUNNY_STORIES + rt.OLD_STORIES:
-            self.assertTrue(80 < len(story) < 260 and story[-1] in "?.", story)
-        for said in ("내 이야기 좀 들어줘", "이야기하자", "하나 더", "재미없어", "친구가 얘기 해줬어", "무슨 이야기 했더라"):
+            self.assertTrue(80 < len(story) < 260 and story[-1] in "?.'", story)
+            self.assertLess(len(story), 160, story)        # 25초 걸리는 이야기는 지루해하셨다
+        for said in ("이상해.", "그냥 이상하다고.", "재미없어.", "이게 재밌는 거야? 좀 아닌 것 같은데?", "별로야"):      # 1/2 실제로 하신 말
+            for since in ([], [{"role": "user", "content": "이건 또 뭐야"}, {"role": "assistant", "content": "제가 방금 해드린 이야기요."}]):
+                line = self.reply(said, history=[{"role": "assistant", "content": rt.FUNNY_STORIES[0]}, *since])
+                self.assertIn(line.removeprefix("그럼 다른 이야기 해 드릴게요. "), rt.OLD_STORIES, said)
+        for said in ("우리 손주 이야기 하나 해줘", "친구 얘기 하나만 해줘", "내 이야기 하나 해 줄래", "내 이야기 좀 들어줘", "이야기하자", "하나 더", "이상해", "재미없어", "친구가 얘기 해줬어", "무슨 이야기 했더라"):
             self.assertIsNone(rt.story_answer(said, []), said)
 
     def test_first_words_match_the_reason(self):          # 1/2 얼굴을 가렸는데 Gemma가 "만나서 반가워요."

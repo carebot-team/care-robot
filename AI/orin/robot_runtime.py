@@ -31,6 +31,7 @@ from statistics import fmean, median
 
 import base64
 
+import guess_heard              # 같은 폴더의 guess_heard.py (잘못 받아쓴 말 짐작)
 import weather                  # 같은 폴더의 weather.py (Open-Meteo 날씨)
 import memory_store             # 같은 폴더의 memory_store.py (SQLite 기억: 관찰 기록 + 대화 기억)
 import urllib.error
@@ -1247,21 +1248,28 @@ _YES = r"(?:응|어|네|예|그럼|그래|맞아|당연하지)"
 _NO = r"(?:아니|아니요|아니야|아뇨|아직)"
 # 이야기해 달라고 하시면 들려드리는 것. Gemma가 지으면 길이 제한에 걸려 중간에 끝났다 (1/2 "곰이 꿀벌 떼를 만났어요."에서 끝)
 # 옛이야기는 널리 알려진 것을 짧게 풀어 썼다. 실제로 있었던 일처럼 말하지 않는다
-FUNNY_STORIES = [
-    "어떤 할아버지가 아침부터 안경을 찾으셨대요. 서랍도 뒤지고 이불도 들춰 보고, 한 시간이나 찾으셨지요. 결국 할머니께 '내 안경 못 봤소?' 하셨더니, 할머니가 한참 웃다가 그러셨대요. '영감, 지금 쓰고 있잖아요!' 혹시 그런 적 있으세요?",
-    "어떤 손님이 시장에서 '이 생선 싱싱해요?' 하고 물었대요. 주인이 '그럼요, 방금까지 저랑 이야기도 했어요' 하니까, 손님이 생선에 귀를 대 보고 그러더래요. '바다 떠난 지 일주일 됐다는데요?' 주인이 웃다가 한 마리를 더 줬대요. 시장에서 흥정 잘하세요?",
-    "손주가 할머니께 물었대요. '할머니는 왜 주름이 많아요?' 할머니가 '많이 웃어서 그렇지' 하셨더니, 손주가 옆에 계신 할아버지를 빤히 보면서 그러더래요. '그럼 할아버지는 엄청 웃긴 일이 많았나 봐요!' 아이들 말이 참 재미있지요?",
-    "옛날에 얼굴이 노래진 새색시가 있었대요. 시아버지가 까닭을 물으니 방귀를 참아서 그렇다는 거예요. '괜찮으니 뀌어라' 하셨더니, 어찌나 센지 문짝이 날아가고 시아버지는 기둥을 붙잡고 매달리셨대요. 그런데 나중에는 그 방귀로 높은 나무의 배를 우수수 떨어뜨려서, 온 집안이 배를 실컷 먹었답니다. 재미있으셨어요?",
+FUNNY_STORIES = [        # 끝에 웃음이 나오는 짧은 이야기. 25초짜리는 "이상해", "재미없어" 소리를 들었다 (1/2 가빈)
+    "할아버지가 병원에 가서 '무릎이 아파요' 하셨더니, 의사가 '연세 때문이에요' 했대요. 그러자 할아버지가 그러셨대요. '이상하네. 반대쪽 무릎도 나이가 똑같은데, 걔는 멀쩡해요.'",
+    "버스에서 젊은이가 자리를 비켜 드리니까, 할머니가 '괜찮아, 앉아' 하고 자꾸 도로 앉히셨대요. 세 번을 그러다가 젊은이가 울상이 돼서 그랬대요. '할머니, 저 벌써 세 정거장이나 지나쳤어요!'",
+    "할머니가 손주 전화를 받고 그러셨대요. '얘, 내가 지금 전화기를 잃어버려서 찾는 중이다.' 손주가 '지금 들고 계시잖아요!' 하니까, '아이고, 그러네. 너 아니었으면 종일 찾을 뻔했다!' 하셨대요.",
+    "할아버지가 한 시간이나 안경을 찾으셨대요. 할머니가 '영감, 지금 쓰고 있잖아요!' 하니까, 할아버지가 시치미를 뚝 떼고 그러셨대요. '어쩐지, 오늘따라 잘 보이더라.'",
+    "할머니가 김치를 담그다가 할아버지께 '간 좀 봐 줘요' 하셨대요. 할아버지가 한 접시를 싹 비우고는 그러셨대요. '음, 아직 잘 모르겠네. 한 접시 더 줘 봐요.'",
+    "할아버지가 낚시를 가서 한 마리도 못 잡으셨대요. 그래서 생선 가게에 들러 '그 고등어, 나한테 던져 주시오' 하셨지요. 왜 그러냐고 물으니까, '집에 가서 내가 잡았다고 해야 하거든!' 하셨대요.",
+    "손주가 '할머니는 왜 주름이 많아요?' 하니까, 할머니가 '많이 웃어서 그렇지' 하셨대요. 그랬더니 손주가 할아버지를 빤히 보면서, '할아버지는 진짜 웃긴 일이 많았나 봐요!' 하더래요.",
 ]
 OLD_STORIES = [
-    "옛날에 배고픈 호랑이가 마을로 내려왔어요. 어느 집에서 아기가 우는데, 엄마가 '호랑이 왔다!' 해도 울음을 안 그치는 거예요. 그런데 '자, 곶감이다!' 하니까 뚝 그쳤지요. 호랑이는 '곶감이 나보다 무서운 놈이구나!' 하고 깜짝 놀라 달아났대요. 곶감 좋아하세요?",
-    "옛날에 한 나무꾼이 연못에 쇠도끼를 빠뜨렸어요. 산신령이 금도끼를 들고 나와 '이게 네 도끼냐?' 물으니, 나무꾼은 '아닙니다, 제 것은 낡은 쇠도끼예요' 했지요. 산신령은 그 마음이 기특해서 금도끼랑 은도끼까지 모두 주었대요. 정직하면 복이 온다는 이야기예요. 어릴 때 들어 보셨지요?",
-    "옛날에 일하기 싫어하는 게으름뱅이가 있었어요. 어느 날 소머리 탈을 써 봤는데, 그만 진짜 소가 되어 버렸지요. 날마다 밭을 갈다가 너무 힘들어서, 소가 먹으면 죽는다는 무를 덥석 먹었더니 다시 사람이 됐대요. 그 뒤로는 누구보다 부지런해졌답니다. 오늘은 좀 게으르게 쉬셔도 괜찮아요.",
-    "옛날에 병이 난 용왕님이 토끼 간을 먹어야 낫는다고 했어요. 거북이가 토끼를 꾀어 용궁으로 데려왔지요. 깜짝 놀란 토끼가 '아이고, 간을 집에 두고 왔어요!' 하니까, 거북이가 다시 땅으로 데려다줬대요. 토끼는 깡충 뛰어내리며 '간을 빼놓고 다니는 짐승이 어디 있니!' 하고 달아났답니다. 꾀가 참 좋지요?",
+    "옛날에 호랑이가 마을에 내려왔는데, 우는 아기한테 엄마가 '호랑이 왔다!' 해도 안 그치는 거예요. 그런데 '자, 곶감이다!' 하니까 뚝 그쳤지요. 호랑이는 '곶감이 나보다 무서운 놈이구나!' 하고 줄행랑을 쳤대요.",
+    "옛날에 나무꾼이 연못에 쇠도끼를 빠뜨렸는데, 산신령이 금도끼를 들고 나와 '네 것이냐?' 물었어요. 나무꾼이 '아니요, 제 것은 낡은 쇠도끼예요' 하니까, 기특하다고 금도끼, 은도끼까지 다 주었대요.",
+    "옛날에 게으름뱅이가 소머리 탈을 썼다가 진짜 소가 돼 버렸어요. 날마다 밭을 갈다가 너무 힘들어서 밭에 있던 무를 덥석 먹었더니, 다시 사람이 됐지요. 그 뒤로는 동네에서 제일 부지런해졌대요.",
+    "옛날에 거북이가 토끼 간을 구하러 토끼를 용궁에 데려왔어요. 토끼가 '아이고, 간을 집에 두고 왔어요!' 하니까, 거북이가 다시 땅에 데려다줬지요. 토끼는 깡충 내려서 '간을 빼놓고 다니는 토끼가 어디 있니!' 하고 달아났대요.",
+    "옛날에 얼굴이 노란 새색시가 있었는데, 알고 보니 방귀를 참아서 그랬대요. 시아버지가 '괜찮다, 뀌어라' 하셨더니, 어찌나 센지 문짝이 날아가고 시아버지는 기둥에 매달리셨지요. 그 방귀로 높은 나무의 배를 다 떨어뜨려서 온 집안이 실컷 먹었대요.",
 ]
-ASK_STORY = re.compile(r"\W*(?:모비야?\W*)?(?:(?:나|나한테|저|심심한데|심심해)\W*)?(?:아무 ?|뭐 ?|다른 ?|짧은 ?|좀 ?)?(?P<kind>재미있는|재밌는|재미난|웃긴|웃기는|신나는|옛날|옛|전래|무서운)? ?(?:이야기|얘기|농담|동화)(?:나|를|을|도)? ?(?:좀 ?|하나만? ?|한 ?번 ?|더 ?|한 ?편 ?)*(?:들려|해|얘기해|이야기해|말해|읽어) ?(?:줘|줘봐|봐|줄래|주라|주세요|달라|줄 ?수 ?있어)(?:요)?\W*")
+ASK_STORY = re.compile(r"\W*(?:모비야?\W*)?(?:(?:나|나한테|저|심심한데|심심해)\W*)?(?:아무 ?|뭐 ?|다른 ?|짧은 ?|좀 ?)?(?P<kind>재미있는|재밌는|재미난|웃긴|웃기는|신나는|옛날|옛|전래|무서운)? ?(?:이야기|얘기|농담|동화)(?:나|를|을|도)? ?(?:좀 ?|하나만? ?|한 ?번 ?|더 ?|한 ?편 ?)*(?:들려|해|얘기해|이야기해|말해|읽어) ?(?:줘|줘봐|봐|줄래|주라|주세요|달라|줄 ?수 ?있어)(?:고|구|니까|요)?\W*")
+# "재미있는"을 "개민은", "있는"으로 받아쓰기도 한다 (1/2). 누구 이야기인지 말씀하신 것은 모델이 대답한다
+ASK_STORY_ROUGH = re.compile(r"\W*(?:모비야?\W*)?(?!(?:내|네|니|너|우리|아까|방금|그|이|저|무슨|[가-힣]*(?:손주|아들|딸|영감|엄마|아빠|친구|사람|드라마|뉴스|가족|로봇|너의|나의|얘의)[가-힣]*) )(?P<kind>[가-힣]{1,3} ?[가-힣]{0,3}(?:는|은|난|긴|날))? ?(?:이야기|얘기) ?"
+                             r"(?:좀 ?)?(?:하나만?|한 ?개만?|한 ?편만?) ?(?:좀 ?)?(?:더 ?)?(?:해|들려|말해) ?(?:줘|줘봐|봐|달라|줄래|주세요)(?:고|구|니까|요)?\W*")
 MORE_STORY = re.compile(r"\W*(?:(?:또|더|응|재밌다|재미있다|재밌네|재미있네|하하|좋다|좋아)\W*)*(?:하나 ?더|한 ?번 ?더|또|더|다른 ?거|다른 ?이야기|다른 ?얘기)(?: ?(?:좀 ?)?(?:해|들려) ?(?:줘|봐|줄래|주세요))?(?:요)?\W*")
-DULL_STORY = re.compile(r"\W*(?:에이\W*)?(?:별로(?:야|다|네)?|재미 ?없(?:어|다|네)|(?:그거 ?)?(?:아는|들어 ?본|들은) ?(?:거|이야기|얘기)(?:야|네|다)?)(?:요)?\W*")
+DULL_STORY = re.compile(r"\W*(?:(?:에이|아니|그냥|좀|너무|이거|이건|이게|그게|뭐야)\W*)*(?:이상(?:해|하다|하네|한데)(?:고|구)?|재미없다(?:고|구)|안 ?(?:웃겨|웃기|재밌)[가-힣]*|(?:재밌는|재미있는|웃긴) ?(?:거|이야기|얘기)(?:야|냐|니|맞아)[^.]{0,20}|별로(?:야|다|네)?|재미 ?없(?:어|다|네)|(?:그거 ?)?(?:아는|들어 ?본|들은) ?(?:거|이야기|얘기)(?:야|네|다)?)(?:요)?\W*")
 
 
 def story_answer(text, history):
@@ -1269,7 +1277,9 @@ def story_answer(text, history):
     text = text or ""
     told = [m["content"] for m in history if m["role"] == "assistant"]
     just_told = next((kind for kind in (FUNNY_STORIES, OLD_STORIES) if told and any(told[-1].endswith(story) for story in kind)), None)
-    asked = ASK_STORY.fullmatch(text)
+    asked = ASK_STORY.fullmatch(text) or ASK_STORY_ROUGH.fullmatch(text)
+    if not just_told and DULL_STORY.fullmatch(text):           # "이건 또 무슨 일이야?" 하고 나서 "재미없어" 하시기도 한다
+        just_told = next((kind for kind in (FUNNY_STORIES, OLD_STORIES) if any(line.endswith(story) for line in told[-3:] for story in kind)), None)
     dull = bool(just_told and DULL_STORY.fullmatch(text))
     if not asked and not dull and not (just_told and MORE_STORY.fullmatch(text)):
         return None
@@ -2058,7 +2068,7 @@ def wrong_answer(text, history):
 # 못 들었다는 말에는 방금 한 말을 다시 한다 (12/30 "응?" → "제가 인사를 해 드릴까요?"). "응", "네"처럼 물음표가 없으면 대답이다
 SAY_AGAIN = re.compile(r"\W*(?:(?:응|어|엥|네|예|뭐|뭐야|뭐지|뭐요)\?+|(?:뭐라고|뭐라구|뭐라는 ?(?:거야|겨|거여|거니|건지)|뭐라카노|방금 뭐라고)(?: ?(?:했어|그랬어|하셨어|한 거야))?요?|"
                        r"(?:너|네가|니가|넌|모비야?|모비가)\W*(?:는|가)? ?(?:방금|아까)? ?뭐라(?:고|구)? ?(?:했|그랬)(?:어|지|더라|니|냐|나)요?|"
-                       r"다시 (?:한 ?번 ?)?(?:말해|얘기해) ?(?:줘|봐|줄래|주세요)|못 들었어요?|(?:잘 )?안 들려요?)\W*")
+                       r"다시 (?:한 ?번 ?)?(?:말|얘기)(?:을|를)? ?(?:해|좀 ?해) ?(?:줘|봐|줄래|주세요|달라(?:고|구|니까))|못 들었어요?|(?:잘 )?안 들려요?)\W*")
 AGAIN = "다시 말씀드릴게요. "
 
 
@@ -2092,6 +2102,8 @@ MOBI_PAST = [(re.compile(_TO_MOBI + _BEFORE + said + r"\W*"), lines) for said, l
 )]
 # 끙끙 앓는 소리. 웃음("흐흐흐")과 짧은 "음"은 아니다 (1/2 "흐으으으…" → "잠시 눈을 감고 쉬어 보세요")
 MOAN = re.compile(r"(?=.*(?:[으윽끙]\W*){2}|.*(?:흑\W*){2})[으윽끙흐흑아어이고\W]+")
+HESITATE = re.compile(r"\W*(?:(?:음+|흠+)\W*)+")       # "음..." → "어떤 것이 궁금하신가요?" (1/2)
+HESITATE_REPLY = ["네, 천천히 말씀하세요.", "듣고 있어요. 천천히 말씀하세요."]
 MOAN_REPLY = ["괜찮으세요? 어디 불편하세요?", "왜 그러세요? 어디 아프세요?"]
 
 
@@ -2121,6 +2133,10 @@ def did_answer(text):
 
 def moan_answer(text):
     return in_turn(MOAN_REPLY) if MOAN.fullmatch(text or "") else None
+
+
+def hesitate_answer(text):
+    return in_turn(HESITATE_REPLY) if HESITATE.fullmatch(text or "") else None
 
 
 def ability_answer(text):
@@ -3697,7 +3713,7 @@ def pc_line(st, user_text, history, user_id, fallback):
             return bool(RESUGGEST.search(said) or PLAYS_FOR_YOU.search(said) or backup and accepted and re.search(r"(?:볼까요|할까요|볼래요)", said) or accepted and _doing["play"] and re.search(r"(?:시작할게요|할게요|시작해 ?볼까요|해 ?볼까요|해요|좋아요)[.!?~]*$", said))
         if _suggested and ASK_HOW.search(user_text) and PLAYS_FOR_YOU.search(said):
             return True
-        if INSULT_HINT in hints and not re.search(r"속상|서운|상했|상해|슬퍼|슬프|너무해|섭섭|아파", said):      # "바보야"에 "힝, 귀여워요." (12/31)
+        if INSULT_HINT in hints and (not re.search(r"속상|서운|상했|상해|슬퍼|슬프|너무해|섭섭|아파", said) or re.search(r"괜찮|그냥|평온|표정", said)):      # "바보야"에 "힝, 귀여워요." (12/31)
             return True
         if SORRY_HINT in hints and not re.search(r"괜찮|풀렸|아니에요|좋아요", said):      # "미안해"에 "고마워요."
             return True
@@ -3753,12 +3769,37 @@ def plain_words(text):
 AGREES = re.compile(r"\W*(?:(?:응|어|네|예|그래|오케이|ㅇㅋ|좋아|좋지|알았어|알겠어|그러자)(?:요)?\W*){2,}|\W*(?:오케이|알았어|알겠어)(?:요)?\W*")
 
 
+_guessed = {}                   # 잘못 받아쓴 말 → 짐작한 말. 다음 대화에서 앞말을 볼 때도 고친 말로 본다
+
+
+def guess_said(text, history):
+    """받아쓴 말이 이상하면 소리와 앞 대화로 짐작한 말. 그대로 둘 것이면 None"""
+    line = next((m["content"] for m in reversed(history) if m["role"] == "assistant"), "")
+    backup = slm_route()[1] if guess_heard.near_words(text, line) else True
+
+    def ask(system, question):
+        return slm_chat([{"role": "system", "content": system}, {"role": "user", "content": question}], max_tokens=4, temperature=0)
+    try:
+        said = guess_heard.guess(text, line, None if backup else ask)
+    except Exception as e:                    # 모델이 답하지 못하면 들은 대로 대답한다
+        print(f"  [짐작 못 함] {e}")
+        return None
+    if said:
+        print(f"  [발음 짐작] {text} → {said}")
+        if len(_guessed) > 100:
+            _guessed.clear()
+        _guessed[text] = said
+    return said
+
+
 def slm_line(kind, st, user_text, history, fallback):
     """sLM으로 한국어 대사 만들기 (사진 없이 VLM의 판단 결과만 사용)"""
     if kind == "reply":
         user_text = plain_words(user_text)
         if AGREES.fullmatch(user_text or ""):
             user_text = user_text.replace("?", ".")
+    if _guessed:
+        history = [{**m, "content": _guessed.get(m["content"].removeprefix(SAID_TAG), m["content"])} if m["role"] == "user" else m for m in history]
     user_id = current_user_id(st)
     if USE_WEATHER:
         weather.known_weather()               # 인사할 때 미리 받아 둔다
@@ -3784,7 +3825,7 @@ def slm_line(kind, st, user_text, history, fallback):
                   or body_answer(user_text) or daily_answer(user_text)
                   or time_answer(user_text) or in_my_words(small_answer(user_text), user_text) or comfort_answer(user_text) or meal_answer(user_text) or weather_answer(user_text)    # 응급·기억·약·시각·날씨는 코드가 바로 대답
                   or proverb_answer(user_text)
-                  or moan_answer(user_text) or face_answer(user_text) or see_answer(user_text, st)
+                  or moan_answer(user_text) or hesitate_answer(user_text) or face_answer(user_text) or see_answer(user_text, st)
                   or again_answer(user_text, history)
                   or wrong_answer(user_text, history)
                   or told_name_answer(user_text) or name_answer(user_text, history)
@@ -3794,6 +3835,9 @@ def slm_line(kind, st, user_text, history, fallback):
                   or vague_answer(user_text))
         if direct:
             return direct
+        said = guess_said(user_text, history)
+        if said:                              # 짐작한 말은 평소 말 그대로라 다시 짐작하지 않는다
+            return slm_line(kind, st, said, history, fallback)
         if pc and not weather_topic(user_text, history):       # 날씨는 실제 값을 넣어 주는 아래 방식으로
             return pc_line(st, user_text, history, user_id, fallback)
     short = PROMPT_STYLE in ("pc", "short")

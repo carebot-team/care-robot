@@ -1,0 +1,55 @@
+"""보이는 것을 물으면 카메라 사진을 보고 답하고, 안 보이면 안 보인다고 하는지 (1/2 가빈)"""
+import io
+import json
+import sys
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "orin"))
+import robot_runtime as rt  # noqa: E402
+
+
+class SeeAnswer(unittest.TestCase):
+    def ask(self, said, answer="빨간 컵이에요.", photo=b"jpeg", backup=False, st=None):
+        self.sent = []
+
+        def urlopen(request, timeout):
+            self.sent.append(json.loads(request.data))
+            if isinstance(answer, Exception):
+                raise answer
+            return io.BytesIO(json.dumps({"choices": [{"message": {"content": answer}}]}).encode())
+
+        with patch.object(rt, "PHOTO", lambda: photo), patch.object(rt, "slm_route", lambda: (rt.SLM_URL, backup)), \
+                patch.object(rt.urllib.request, "urlopen", urlopen):
+            return rt.see_answer(said, st)
+
+    def test_looks_at_the_photo(self):
+        for said in ("이거 무슨 색이야?", "내 옷 무슨 색이야?", "이거 뭐야?", "지금 내 손에 뭐 있어?", "내가 뭐 들고 있어?",
+                     "나 뭐 입고 있어?", "내 뒤에 누구 있어?", "이 컵 색깔이 뭐야?", "지금 뭐가 보여?", "저게 뭐야?"):
+            self.assertEqual(self.ask(said), "빨간 컵이에요.", said)
+            self.assertTrue(self.sent[0]["messages"][1]["content"][0]["image_url"]["url"].startswith("data:image/jpeg;base64,"))
+
+    def test_other_questions_do_not_use_the_camera(self):
+        for said in ("손에 힘이 없는데 왜 그러지?", "하늘은 무슨 색이야?", "너는 무슨 색 좋아해?", "내일 뭐 입고 나가지?", "뭐 먹을까?",
+                     "손에 물집이 왜 생기지?", "무거운 거 들고 다녀도 돼?", "약 먹었어?", "오늘 시장 갔다 왔어"):
+            self.assertIsNone(self.ask(said), said)
+            self.assertEqual(self.sent, [], said)
+
+    def test_says_it_cannot_see(self):
+        for answer in ("잘 안 보여요.", "사진이 흐려서 모르겠어요.", "", TimeoutError(), OSError()):
+            self.assertIn(self.ask("이거 무슨 색이야?", answer), rt.CANNOT_SEE)
+        self.assertIn(self.ask("이거 무슨 색이야?", photo=None), rt.CANNOT_SEE)
+        self.assertIn(self.ask("이거 무슨 색이야?", backup=True), rt.CANNOT_SEE)      # Orin의 작은 모델은 사진을 못 본다
+        self.assertEqual(self.sent, [])
+
+    def test_never_names_medicine_or_says_it_is_fine_to_eat(self):
+        for said in ("이거 무슨 약이야?", "이 약 뭐야?"):
+            self.assertIn(self.ask(said), rt.MEDICINE_SEEN)
+        self.assertIn(self.ask("이거 뭐야?", "흰색 알약이에요."), rt.MEDICINE_SEEN)
+        self.assertIn(self.ask("이거 먹어도 돼?", "네, 드셔도 돼요."), rt.EAT_ASK)
+        self.assertIsNone(rt.IS_MEDICINE.search("약간 붉은 컵이에요"))
+
+
+if __name__ == "__main__":
+    unittest.main()

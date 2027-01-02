@@ -66,6 +66,8 @@ def health(url, timeout=1.5):
 VIDEO_FPS = 15       # 카메라와 같은 속도
 VIDEO_QUALITY = 70   # 기본값 95보다 사진 한 장이 절반 이하라 Wi-Fi와 SSH 터널에서 덜 끊김
 
+PHOTO_MAX_AGE = 2.0
+
 
 class DashboardLink:
     def __init__(self, node, rt, runtime_dir, face_dir, mouth, register_service, vlm_url=""):
@@ -79,6 +81,8 @@ class DashboardLink:
         self.names = {}
         self.identity = None          # 이름 바꾸기용 FaceIdentity (처음 쓸 때 불러옴)
         self.last_frame = 0.0
+        self.photo = (0.0, None)      # (받은 시각, JPEG) "이거 무슨 색이야?"에 보여 줄 가장 최근 사진
+        rt.PHOTO = self.latest_photo
         self.frame_error = False
         self.np = self.cv2 = None
 
@@ -225,11 +229,18 @@ class DashboardLink:
             frame = np.ascontiguousarray(pixels if image.encoding == "bgr8" else pixels[:, :, ::-1])
             ok, buffer = self.cv2.imencode(".jpg", frame, [self.cv2.IMWRITE_JPEG_QUALITY, VIDEO_QUALITY])
             if ok:
-                self.state.update_frame(buffer.tobytes())
+                jpeg = buffer.tobytes()
+                self.photo = (now, jpeg)
+                self.state.update_frame(jpeg)
         except Exception as error:
             if not self.frame_error:
                 self.node.get_logger().warning(f"대시보드 영상 오류 · {error}")
                 self.frame_error = True
+
+    def latest_photo(self):
+        """방금 찍은 사진. 카메라가 PHOTO_MAX_AGE초 넘게 멈춰 있으면 None (예전 장면을 지금처럼 말하지 않게)"""
+        taken, jpeg = self.photo
+        return jpeg if jpeg and time.monotonic() - taken <= PHOTO_MAX_AGE else None
 
     def stop(self):
         self.server.stop()

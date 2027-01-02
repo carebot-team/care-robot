@@ -52,3 +52,17 @@ def test_page_left_open_while_the_robot_restarts(dashboard):
     dashboard.state.update_frame(b"one")
     number, _, seconds = dashboard.get("?after=5000")
     assert number == 1 and seconds < 0.5
+
+
+def test_old_photo_is_not_used_to_answer():
+    """카메라가 멈추면 예전 사진으로 "이거 무슨 색이야?"에 답하지 않는다."""
+    pytest.importorskip("rclpy")
+    from care_interaction.dashboard_link import DashboardLink, PHOTO_MAX_AGE
+
+    link = DashboardLink.__new__(DashboardLink)
+    link.photo = (time.monotonic(), b"now")
+    assert link.latest_photo() == b"now"
+    link.photo = (time.monotonic() - PHOTO_MAX_AGE - 1, b"old")
+    assert link.latest_photo() is None
+    link.photo = (0.0, None)
+    assert link.latest_photo() is None

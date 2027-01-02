@@ -426,6 +426,22 @@ def test_help_face_is_kept_then_released(robot, other, monkeypatch):
     assert other.shown[-1] == ("sleepy", "hold")
 
 
+def test_stroking_the_head_releases_the_help_face(robot, other, monkeypatch):
+    logs = []
+    logger = types.SimpleNamespace(info=logs.append, warning=logs.append)
+    monkeypatch.setattr(robot.response, "get_logger", lambda: logger)
+    robot.detect_fall((0.1, "도와줘"))
+    until(lambda: talk.FALL_HELP_TEXT in robot.rt.said)
+    for part, gesture in ((Touch.HEAD, Touch.TAP), (Touch.BODY, Touch.STROKE)):
+        robot.response.on_touch(Touch(part=part, gesture=gesture))
+        assert robot.response.alert is not None
+    robot.response.on_touch(Touch(part=Touch.HEAD, gesture=Touch.STROKE))
+    until(lambda: other.shown[-1] == ("neutral", "hold"))
+    other.show("happy")
+    assert other.shown[-1] == ("happy", "hold")
+    assert not any("괜찮다고 다시 알림" in line for line in logs)      # 가족에게는 말로 확인했을 때만 알린다
+
+
 def test_help_face_stays_while_still_lying(robot, other, monkeypatch):
     """일어난 분께는 짧게, 계속 누워 계시면 더 오래 걱정 표정을 짓는다."""
     monkeypatch.setattr(fall_response, "ALERT_HOLD_S", 0.5)
@@ -472,7 +488,9 @@ def test_touching_the_head_ends_only_an_unsure_fall(robot, confidence, ended):
     until(lambda: robot.response.phase != "idle")
     robot.response.on_touch(Touch(part=Touch.BODY, gesture=Touch.TAP))
     assert robot.response.phase != "idle"
-    robot.response.on_touch(Touch(part=Touch.HEAD, gesture=Touch.TAP))
+    robot.response.on_touch(Touch(part=Touch.HEAD, gesture=Touch.TAP))      # 톡 치는 것은 세지 않는다
+    assert robot.response.phase != "idle"
+    robot.response.on_touch(Touch(part=Touch.HEAD, gesture=Touch.STROKE))
     assert (robot.response.phase == "idle") == ended
     if ended:
         until(lambda: RobotAction.FALL_OK in robot.actions)
@@ -483,7 +501,7 @@ def test_touching_the_head_ends_only_an_unsure_fall(robot, confidence, ended):
 def test_only_a_sure_fall_is_taken_right_after_a_touch(robot, confidence, taken):
     robot.detect_fall(confidence=0.5)
     until(lambda: robot.response.phase != "idle")
-    robot.response.on_touch(Touch(part=Touch.HEAD, gesture=Touch.TAP))
+    robot.response.on_touch(Touch(part=Touch.HEAD, gesture=Touch.STROKE))
     robot.response.on_fall(FallEvent(level=FallEvent.CONFIRMED, person_id="user_001", confidence=confidence))
     assert (robot.response.phase != "idle") == taken
 

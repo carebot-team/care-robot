@@ -16,11 +16,11 @@ class DailyTalk(unittest.TestCase):
             change.start()
             self.addCleanup(change.stop)
 
-    def reply(self, text, *answers, backup=False):
+    def reply(self, text, *answers, backup=False, history=()):
         left = list(answers) or ["엉뚱한 말이에요."]
         with patch.object(rt, "slm_chat_fit", lambda *args: left.pop(0) if len(left) > 1 else left[0]), \
                 patch.object(rt, "slm_route", lambda: (rt.SLM_URL, backup)):
-            return rt.slm_line("reply", None, text, [], "네, 듣고 있어요.")
+            return rt.slm_line("reply", None, text, list(history), "네, 듣고 있어요.")
 
     def test_ready_answers(self):        # 2027-01-02 Gemma나 카나나가 엉뚱하게 답한 말
         for said, kept in (("우리 강아지가 죽었어", "아프|허전"), ("어제 친구가 돌아가셨어", "아프|허전"), ("내일이 제사야", "쉬엄"), ("목말라", "물"), ("귀가 잘 안 들려", "이비인후과"),
@@ -63,6 +63,24 @@ class DailyTalk(unittest.TestCase):
         sitting = {**seen, "event": "의자에 앉아 정면을 보고 있다"}      # 1/2 "파란색이에요", "그림이에요"라고 지어냈다
         for said in ("지금 내 손에 뭐 있어?", "이거 무슨 색이야?", "이거 뭐야?", "내 뒤에 누구 있어?"):
             self.assertIn(rt.blind_answer(said, sitting), rt.CANNOT_SEE, said)
+
+    def test_remembers_what_was_just_said(self):           # 1/2 실제 대화. "저녁 메뉴 추천해달라고 하셨어요"라고 했다
+        history = []
+        for said, line in (("저녁 메뉴 추천해줘.", "된장찌개 어떠세요?"), ("오늘 날씨 어때?", "맑아요."),
+                           ("시장에 다녀왔어.", "신선한 거 많이 사 오셨어요?"), ("사과 하나 샀어.", "사과요.")):
+            history += [{"role": "user", "content": said}, {"role": "assistant", "content": line}]
+        for ask in ("내가 뭐라고 했더라?", "내가 아까 뭐라 그랬지?", "우리 무슨 얘기 했지?", "내가 뭐라고 했어"):
+            answer = self.reply(ask, "저녁 메뉴 추천해달라고 하셨어요.", history=history)
+            self.assertTrue("시장에 다녀왔어" in answer and "사과 하나 샀어" in answer, f"{ask} {answer}")
+        self.assertEqual(rt.i_said_answer("내가 방금 뭐라고 했지?", history), "'사과 하나 샀어'라고 하셨어요.")
+        asked = history + [{"role": "user", "content": "내가 뭐라고 했더라?"}, {"role": "assistant", "content": "…"}]
+        self.assertIn("사과 하나 샀어", rt.i_said_answer("내가 뭐라고 했더라?", asked))
+        self.assertIn("날씨", rt.i_said_answer("그전에는?", asked))
+        self.assertIn("시장에 다녀왔", rt.recall_answer("나 어디 갔다 왔지?", history))
+        self.assertIn(rt.i_said_answer("내가 뭐라고 했더라?", []), rt.NEVER_HEARD)
+        self.assertIn("사과요", rt.again_answer("너 방금 뭐라고 했어?", history))
+        for said in ("의사가 뭐라고 했더라?", "내가 뭐 샀다고 했지?", "뭐 먹을까?", "그전에 밥부터 먹자"):
+            self.assertIsNone(rt.i_said_answer(said, history), said)
 
     def test_film_is_not_a_person(self):
         self.assertIn("어떤 게", rt.offline_answer("영화 보고 싶다"))

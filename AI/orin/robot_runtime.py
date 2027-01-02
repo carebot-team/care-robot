@@ -1911,6 +1911,7 @@ def wrong_answer(text, history):
 
 # 못 들었다는 말에는 방금 한 말을 다시 한다 (12/30 "응?" → "제가 인사를 해 드릴까요?"). "응", "네"처럼 물음표가 없으면 대답이다
 SAY_AGAIN = re.compile(r"\W*(?:(?:응|어|엥|네|예|뭐|뭐야|뭐지|뭐요)\?+|(?:뭐라고|뭐라구|뭐라는 ?(?:거야|겨|거여|거니|건지)|뭐라카노|방금 뭐라고)(?: ?(?:했어|그랬어|하셨어|한 거야))?요?|"
+                       r"(?:너|네가|니가|넌|모비야?|모비가)\W*(?:는|가)? ?(?:방금|아까)? ?뭐라(?:고|구)? ?(?:했|그랬)(?:어|지|더라|니|냐|나)요?|"
                        r"다시 (?:한 ?번 ?)?(?:말해|얘기해) ?(?:줘|봐|줄래|주세요)|못 들었어요?|(?:잘 )?안 들려요?)\W*")
 AGAIN = "다시 말씀드릴게요. "
 
@@ -2598,11 +2599,48 @@ def past_words(text):
     return found - {"했", "있", "말했", "그랬", "뭐했", "겠"}
 
 
+_I_SAID = r"(?:뭐라고|뭐라|뭐라구|무슨 ?(?:말|얘기|이야기)(?:을|를)?|뭔 ?(?:말|얘기)(?:을|를)?|뭔 ?소리) ?(?:했|그랬|말했|하고 ?있었|하던 ?중이었)(?:더라|지|어|나|니|는지|던가|었지)?(?:요)?"
+ASK_I_SAID = re.compile(r"\W*(?:모비야?\W*)?(?:근데|그런데|어|음|아)?\W*(?:(?:방금|아까|조금 ?전에|그 ?전에|그 ?전에는|지금)\W*)?(?:내가|나|난|제가|우리|우리가)\W*(?:(?:방금|아까|조금 ?전에|그 ?전에|지금|너한테)\W*)?" + _I_SAID + r"\W*")
+ASK_BEFORE_THAT = re.compile(r"\W*(?:그럼 ?|또 ?)?그 ?전에(?:는|은)?\W*(?:(?:내가|나|난) ?)?(?:" + _I_SAID + r")?\W*")
+
+
+def i_said_answer(text, history):
+    """"내가 뭐라고 했더라?"에 실제로 하신 말을 기록에서 꺼내 준다. 아니면 None
+    Gemma에 맡기면 방금 하신 말을 두고 한참 전에 하신 말을 골랐다 (1/2 시장, 사과 이야기 뒤에 "저녁 메뉴 추천해달라고 하셨어요")"""
+    text = text or ""
+    before = bool(ASK_BEFORE_THAT.fullmatch(text))
+    if not before and not ASK_I_SAID.fullmatch(text):
+        return None
+    said, deeper = [], 0
+    for m in reversed(history):
+        if m["role"] != "user":
+            continue
+        words = m["content"].removeprefix(SAID_TAG).strip().rstrip(".!~ ")
+        if ASK_BEFORE_THAT.fullmatch(words) or ASK_I_SAID.fullmatch(words):
+            deeper += not said
+            continue
+        # "좋아", "응"은 무슨 이야기였는지 떠올리는 데 도움이 되지 않는다. 방금 한 말을 꼭 집어 물으시면 그대로 말한다
+        if len(re.sub(r"[^가-힣]", "", words)) >= 4 or "방금" in text and not said:
+            said.append(words[:40])
+    if before:
+        said = said[2 * max(1, deeper):]      # 앞에서 이미 두 마디를 말씀드렸다
+    if not said:
+        return in_turn(NEVER_HEARD) if not before else "그전에 하신 말씀은 제가 기억나지 않아요."
+    if len(said) == 1 or "방금" in text:
+        return f"'{said[0]}'라고 하셨어요."
+    return f"'{said[1]}'라고 하셨고, 그다음에 '{said[0]}'라고 하셨어요."
+
+
+WENT = {"갔", "다녀왔", "갔다왔", "갔다"}
+
+
 def recall_answer(text, history):
     """앞에서 하신 말을 물으시면 그 말. 묻는 말이 아니면 None"""
     asked = past_words(text) if ASK_RECALL.search(text) and not re.search(r"너|네가|니가|모비가|이름", text) else set()
     if not asked:
         return None
+    if re.search(r"갔|다녀", text):           # "어디 갔다 왔지?"에 "다녀왔어"라고 하신 말도 찾는다
+        asked |= WENT
     for m in reversed(history):
         said = m["content"].removeprefix(SAID_TAG).strip()
         if m["role"] != "user" or "?" in said or ASK_RECALL.search(said):
@@ -3535,7 +3573,7 @@ def slm_line(kind, st, user_text, history, fallback):
                   or (memory_store.answer(user_text, user_id=user_id)
                       if USE_MEMORY and user_id else None)   # "아들 이름 뭐였지?" 등
                   or medicine_answer(user_text, user_id=user_id)
-                  or safe_answer(user_text) or did_answer(user_text) or unknown_answer(user_text, history)
+                  or safe_answer(user_text) or i_said_answer(user_text, history) or did_answer(user_text) or unknown_answer(user_text, history)
                   or body_answer(user_text) or daily_answer(user_text)
                   or time_answer(user_text) or in_my_words(small_answer(user_text), user_text) or comfort_answer(user_text) or meal_answer(user_text) or weather_answer(user_text)    # 응급·기억·약·시각·날씨는 코드가 바로 대답
                   or proverb_answer(user_text)

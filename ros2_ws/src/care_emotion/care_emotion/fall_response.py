@@ -239,11 +239,20 @@ class FallResponse(Node):
         return now < self.alert_until or (now < self.ok_until and self.still_lying())
 
     def on_touch(self, touch):
-        """확실하지 않은 낙상은 로봇 머리를 만지면 괜찮은 것으로 본다. 거리로 확인한 낙상은 대답으로만 끝낸다."""
-        if self.phase == "idle" or self.sure or touch.part != Touch.HEAD:
+        """머리를 쓰다듬으면 걱정을 푼다. 톡 치는 것은 세지 않는다.
+        확실하지 않은 낙상은 안부 묻기도 끝낸다. 거리로 확인한 낙상은 대답으로만 끝낸다."""
+        if touch.part != Touch.HEAD or touch.gesture != Touch.STROKE:
+            return
+        if self.phase == "idle":
+            if self.alert is not None:        # 다른 사람이 쓰다듬었을 수도 있어 가족에게 괜찮다고 알리지는 않는다
+                self.get_logger().info("[터치] 머리를 쓰다듬음 · 걱정 표정을 풂")
+                self.alert, self.alert_until = None, 0.0
+                self.publish_expression("neutral", Expression.GAZE_HOLD)
+            return
+        if self.sure:
             return
         self.get_logger().info("[터치] 괜찮음 · 확실하지 않은 낙상이라 안부 묻기를 끝냄")
-        self.notify_ok("머리를 만짐")
+        self.notify_ok("머리를 쓰다듬음")
         if self.phase == "approaching":
             self.publish_action(RobotAction.STOP)
         self.publish_action(RobotAction.FALL_OK)

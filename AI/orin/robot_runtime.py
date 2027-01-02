@@ -3378,7 +3378,7 @@ def riddle_answer(text):
     if SAY_AGAIN.fullmatch(text) or re.search(r"문제", text) or GO_AHEAD.fullmatch(text) and re.search("줘|좋|봐", text):      # "어, 내줘"
         return again(question)
     if re.search("힌트", text):
-        return again(f"{len(answers[0])}글자이고, '{answers[0][0]}' 자로 시작해요.")
+        return again(f"{' 한두세네'[len(answers[0])]} 글자이고, '{answers[0][0]}' 자로 시작해요.")
     if len(said) <= 14 and (ASK_ANSWER.search(text) or QUESTION.search(text) and len(said) <= 6) or MORE_STORY.fullmatch(text):
         ending = "이에요" if (ord(answers[0][-1]) - 0xAC00) % 28 else "예요"
         return f"정답은 {answers[0]}{ending}. {why} {RIDDLE_AGAIN}"

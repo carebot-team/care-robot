@@ -88,6 +88,12 @@ class Greeting(unittest.TestCase):
         self.assertEqual(rr.spoken("지금 바로 119에 전화해 주세요."), "지금 바로 일일구에 전화해 주세요.")
         self.assertEqual(rr.spoken("112나 109에 전화하세요. 기온은 -3도, 1190원"), "일일이나 일공구에 전화하세요. 기온은 영하 3도, 1190원")
 
+    def test_says_nothing_about_claps(self):              # 1/2 손뼉을 안 쳤는데 "와, 박수 치시네요!"
+        calm = {"present": True, "emotion": "neutral", "action": "none"}
+        for action in ("clap", "hug"):
+            self.assertIsNone(rr.opener_key(calm, dict(calm, action=action)))
+        self.assertEqual(rr.opener_key(calm, dict(calm, action="cover_face")), "cover_face")
+
     def test_strangers_are_met_for_the_first_time(self):
         stranger = dict(CALM, face={"identity": None})
         for _ in range(8):

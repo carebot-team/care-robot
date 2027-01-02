@@ -49,6 +49,7 @@ EMOTION_MAX_AGE_S = 3.0
 FALL_RESULTS = (RobotAction.FALL_OK, RobotAction.FALL_HELP, RobotAction.FALL_URGENT, RobotAction.FALL_NO_RESPONSE)
 GREET_AGAIN_S = 3600.0   # 아는 분은 마지막으로 본 지 이만큼 지나야 다시 인사 (화장실에 다녀오신 정도로는 하지 않게)
 STRANGER_KNOW_S = 8.0    # 오신 지 이만큼 지나도 모르는 얼굴이면 처음 온 분으로 본다 (아는 얼굴을 확정하는 데 5~7초 걸린다)
+STARTING_KNOW_S = 30.0   # 막 켰을 때는 아는 얼굴을 확정하는 데 더 걸린다 (1/2 27초). 켜고 1분 동안은 이만큼 기다린다
 GREET_KNOW_S = 3.0       # 인사하기 전에 누구인지 알아볼 때까지 기다리는 시간 (켜자마자 아는 분께 처음 뵌 것처럼 인사하지 않게)
 FALL_OK_TEXT = "다행이에요. 불편한 곳이 생기면 바로 말씀해 주세요."
 # 혼자 사시는 분이 많아 가까운 분부터 찾으라고 하지 않는다 (1/2 "가까운 사람이 없어")
@@ -110,6 +111,7 @@ class Conversation(Node):
         self.people = PeopleState(rt.opener_key, rt.trend_summary, Person.UNKNOWN_ID)
         self.actions = queue.Queue()
         self.greet_at = 0.0           # 마지막 GREET를 받은 시각
+        self.started_at = time.monotonic()
         self.fall_until = 0.0         # 낙상 때문에 이때까지 먼저 말 걸지 않음
         self.after_fall = float("-inf")   # 도움 필요·무응답으로 낙상 대응이 끝난 시각
         rt.FELL_LATELY = lambda: time.monotonic() - self.after_fall < FELL_TALK_S
@@ -530,7 +532,8 @@ class Conversation(Node):
                     if last_talk > self.people.came_at:
                         pending = None         # 오셔서 벌써 이야기를 나눴다
                     elif not opener_ok("appear") or (
-                            not rt.current_user_id(st_now) and now - self.people.came_at < STRANGER_KNOW_S):
+                            not rt.current_user_id(st_now) and now - self.people.came_at < (
+                                STARTING_KNOW_S if time.monotonic() - self.started_at < 60 else STRANGER_KNOW_S)):
                         with self.people.lock:
                             self.people.pending = self.people.pending or pending   # 아직 이르면 잊지 않고 조금 뒤에 인사한다
                         pending = None

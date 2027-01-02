@@ -440,6 +440,7 @@ def test_no_call_is_needed_after_a_fall(robot, monkeypatch):
 def test_new_person_is_greeted_right_after_someone_known(robot, monkeypatch):
     """아는 분께 인사한 지 얼마 안 됐어도, 가신 뒤 새로 온 분께는 인사한다."""
     monkeypatch.setattr(talk, "STRANGER_KNOW_S", 0.6)
+    robot.node.started_at = float("-inf")
     robot.rt.SAME_OPENER_GAP = 300
     who = ["ga_bin"]
     monkeypatch.setattr(robot.rt, "current_user_id", lambda st: who[0] if st else None)

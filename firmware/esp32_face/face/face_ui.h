@@ -37,6 +37,10 @@ void face_ui_init(lv_obj_t *parent);
 /* 표정을 바꾼다 — 지금 모양에서 새 표정으로 부드럽게 변한다 */
 void face_ui_set_expression(face_expr_t expr);
 
+/* 배터리가 부족한지 알려 준다 — 부족한 동안 10초마다 5초씩 지친 얼굴과 큰 배터리를 보여 준다.
+ * 그 사이 새 표정이 오면 알림을 바로 끝낸다. 걱정 표정일 때는 미룬다. */
+void face_ui_set_battery_low(bool low);
+
 /* 표정 이름 문자열 (디버그 출력용) */
 const char *face_ui_expression_name(face_expr_t expr);
 

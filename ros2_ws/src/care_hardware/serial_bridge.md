@@ -7,6 +7,7 @@
 | `care_hardware/serial_protocol.py` | 프레임 묶기·풀기, CRC-8, 명령 번호와 데이터 형식, 표정 번호표. ROS 없이 쓴다 |
 | `care_hardware/mcu_link.py` | MCU 하나와의 연결: DTR·RTS 끄고 열기, HELLO, 하트비트 500ms, ACK 100ms·같은 SEQ로 2번 재전송, STATUS 3초 감시, 1초마다 다시 열기, 재부팅 감지 뒤 상태 다시 보내기 |
 | `care_hardware/touch_gesture.py` | 터치 프레임 → 톡·쓰다듬기·손 대기 판정 (명령표 3.3장 초안대로 Orin에서 판정) |
+| `care_hardware/battery_monitor.py` | 배터리 전압 → 부족한지 판정. ROS 없이 쓴다 |
 | `care_hardware/serial_bridge.py` | ROS 노드 `serial_bridge` |
 | `care_hardware/fake_mcu.py` | 가짜 ESP32·Nucleo. 가상 시리얼 포트(pty)를 만든다. Linux 전용 |
 | `care_hardware/serial_loop_check.py` | 가짜 MCU + 브리지로 한 바퀴 시험 |
@@ -16,6 +17,7 @@
 | 방향 | 토픽 | 시리얼 |
 |---|---|---|
 | 구독 | `/robot/expression` (`face`만) | `SET_EXPRESSION` → ESP32 |
+| 구독 | `/battery_state` (터틀봇, `voltage`만) | `SET_BATTERY_LOW` → ESP32 |
 | 발행 | `/hardware/touch` | `HEAD_TOUCH`(part=head), `BODY_TOUCH`(part=body) 판정 결과 |
 | 발행 | `/hardware/body` | `BODY_EVENT` |
 
@@ -39,6 +41,13 @@ ros2 run care_hardware serial_bridge --ros-args \
 | `stroke_min_electrodes` | 3 | 몸통: 서로 다른 전극을 이만큼 지나가면 쓰다듬기 |
 | `stroke_min_px` | 120 | 머리: 손가락이 이만큼 움직이면 쓰다듬기 |
 | `body_release_timeout_s`, `head_release_timeout_s` | 0.5, 0.3 | 프레임이 이만큼 안 오면 뗀 것으로 봄 (명령표 3.3장) |
+
+| `battery_topic` | `/battery_state` | 바퀴 배터리 전압 토픽 |
+| `battery_low_v` | 11.0 | 이보다 낮은 전압이 `battery_hold_s` 동안 이어지면 부족. OpenCR 펌웨어의 경고 기준과 같다 |
+| `battery_ok_v` | 11.3 | 이 이상이 `battery_hold_s` 동안 이어지면 부족을 푼다 |
+| `battery_hold_s` | 10 | |
+
+배터리 기준값은 실제 로봇에서 아직 확인하지 않았다. 전압이 10초 동안 안 오거나 7V 이하(USB로만 켬)면 알림을 끈다. 서보와 허브 배터리, 오린 보조배터리는 아직 보지 않는다.
 
 터치 기준값은 부품이 오면 맞춘다. 한 번 닿은 동안 판정은 한 번만 낸다.
 
@@ -71,7 +80,7 @@ ros2 run care_hardware serial_loop_check      # -v: 자식 프로세스 출력�
 
 한 바퀴 시험은 `ROS_DOMAIN_ID=77`, localhost 안에서만 통신하므로 돌고 있는 로봇 노드와 섞이지 않는다.
 확인하는 것: 연결·HELLO, 표정 전달, 몸통 쓰다듬기 → love 표정, 톡, 손 대기, 머리 쓰다듬기·톡, 들어 올림 → surprised,
-ACK 유실 뒤 재전송, 깨진 바이트, MCU 재부팅, ESP32 케이블 뽑힘·다시 꽂힘, Nucleo 응답 멈춤, 브리지 멈춤 → ESP32 sleepy → 복구.
+ACK 유실 뒤 재전송, 깨진 바이트, MCU 재부팅, ESP32 케이블 뽑힘·다시 꽂힘, Nucleo 응답 멈춤, 바퀴 배터리 부족·회복, 브리지 멈춤 → ESP32 sleepy → 복구.
 
 가짜 MCU만 따로 띄워 손으로 시험할 수도 있다. 표준 입력에 `stroke`, `tap`, `hold`, `lift`, `htap`, `hstroke`, `garbage`, `reboot`, `drop-ack 1`, `mute 4` 등을 친다.
 

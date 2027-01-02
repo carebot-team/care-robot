@@ -24,6 +24,7 @@ HELLO_REPLY = 0x82
 # 3.2 ESP32 화면
 SET_EXPRESSION = 0x10
 SET_EYE_GAZE = 0x11
+SET_BATTERY_LOW = 0x12
 HEAD_TOUCH = 0x90
 # 3.3 Nucleo 바디
 SET_IMU_STREAM = 0x20
@@ -47,6 +48,10 @@ TOUCH_DOWN = 0
 TOUCH_MOVE = 1
 TOUCH_UP = 2
 
+# SET_BATTERY_LOW 비트
+BATTERY_BASE = 1 << 0   # 바퀴 (와플 파이)
+BATTERY_SERVO = 1 << 1  # 서보와 USB 허브
+
 # BODY_EVENT kind <-> BodyEvent.msg kind
 BODY_KIND_LIFTED = 1
 BODY_KIND_PUT_DOWN = 2
@@ -66,7 +71,7 @@ EXPRESSIONS = (
 EXPRESSION_IDS = {name: i for i, name in enumerate(EXPRESSIONS)}
 
 # ACK가 필요한 명령 (5.2장). HELLO는 HELLO_REPLY로 답한다.
-NEEDS_ACK = frozenset({SET_EXPRESSION, SET_IMU_STREAM})
+NEEDS_ACK = frozenset({SET_EXPRESSION, SET_BATTERY_LOW, SET_IMU_STREAM})
 
 # 명령별 PAYLOAD 형식 (리틀 엔디언). 길이 검사와 풀기에 쓴다.
 PAYLOAD_FORMATS = {
@@ -77,6 +82,7 @@ PAYLOAD_FORMATS = {
     HELLO_REPLY: "<BBBH",     # device, proto_major, proto_minor, fw_version
     SET_EXPRESSION: "<B",     # expr
     SET_EYE_GAZE: "<bbB",     # x, y, mode
+    SET_BATTERY_LOW: "<B",    # 부족한 배터리 비트
     HEAD_TOUCH: "<BHHI",      # event, x, y, t_ms
     SET_IMU_STREAM: "<B",     # rate_hz
     BODY_TOUCH: "<HI",        # electrodes, t_ms
@@ -87,7 +93,7 @@ PAYLOAD_FORMATS = {
 CMD_NAMES = {
     HEARTBEAT: "HEARTBEAT", HELLO: "HELLO", ACK: "ACK", STATUS: "STATUS",
     HELLO_REPLY: "HELLO_REPLY", SET_EXPRESSION: "SET_EXPRESSION",
-    SET_EYE_GAZE: "SET_EYE_GAZE", HEAD_TOUCH: "HEAD_TOUCH",
+    SET_EYE_GAZE: "SET_EYE_GAZE", SET_BATTERY_LOW: "SET_BATTERY_LOW", HEAD_TOUCH: "HEAD_TOUCH",
     SET_IMU_STREAM: "SET_IMU_STREAM", BODY_TOUCH: "BODY_TOUCH",
     BODY_EVENT: "BODY_EVENT", IMU_SAMPLE: "IMU_SAMPLE",
 }

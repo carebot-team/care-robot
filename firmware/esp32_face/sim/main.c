@@ -6,9 +6,11 @@
  * ESP32 쪽에서는 이 파일 대신 보드 BSP가 화면·터치를 초기화한다.
  *
  * 실행하면 3초마다 다음 표정으로 바뀐다 (터미널에 표정 이름 출력).
+ * ./build/face_sim battery 로 실행하면 기본 표정에서 배터리 부족 알림을 보여준다.
  */
 #define _DEFAULT_SOURCE /* usleep(), clock_gettime() 용 */
 #include <stdio.h>
+#include <string.h>
 #include <time.h>
 #include <unistd.h>
 #include "lvgl.h"
@@ -56,14 +58,13 @@ static void demo_next_expression(lv_timer_t *t)
 
 int main(int argc, char **argv)
 {
-    (void)argc;
-    (void)argv;
 
     lv_init();
     hal_init();
 
     face_ui_init(lv_screen_active());
-    lv_timer_create(demo_next_expression, 3000, NULL); /* 3초마다 표정 바꾸기 (데모) */
+    if(argc > 1 && strcmp(argv[1], "battery") == 0) face_ui_set_battery_low(true);
+    else lv_timer_create(demo_next_expression, 3000, NULL); /* 3초마다 표정 바꾸기 (데모) */
 
     while(1) {
         /* LVGL 할 일(애니메이션·그리기) 처리. 다음 할 일까지 남은 시간(ms)을 돌려준다 */

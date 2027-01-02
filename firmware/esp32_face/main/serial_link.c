@@ -18,10 +18,14 @@
 #define CMD_HELLO          0x02
 #define CMD_SET_EXPRESSION 0x10
 #define CMD_SET_EYE_GAZE   0x11
+#define CMD_SET_BATTERY_LOW 0x12
 #define CMD_ACK            0x80
 #define CMD_STATUS         0x81
 #define CMD_HELLO_REPLY    0x82
 #define CMD_HEAD_TOUCH     0x90
+
+/* SET_BATTERY_LOW에서 쓰는 비트: 0=바퀴(와플 파이), 1=서보와 허브 */
+#define LOW_BATTERY_MASK 0x03
 
 #define RESULT_OK          0
 #define RESULT_UNKNOWN_CMD 1
@@ -66,6 +70,7 @@ static QueueHandle_t s_tx_queue;
 static QueueHandle_t s_uart_events;
 
 static atomic_int s_received = FACE_EXPR_NEUTRAL; /* 마지막으로 받은 표정 */
+static atomic_uint s_low_batteries;              /* 마지막으로 받은 부족한 배터리 비트 */
 static atomic_bool s_heartbeat_lost;
 static atomic_uint s_sticky_errors; /* 다음 STATUS에 한 번 싣고 지우는 비트 */
 static atomic_uint s_tx_dropped;
@@ -146,6 +151,18 @@ static uint8_t set_expression(const frame_t *frame)
     return RESULT_OK;
 }
 
+static uint8_t set_battery_low(const frame_t *frame)
+{
+    if (frame->len != 1) {
+        return RESULT_BAD_LEN;
+    }
+    if (frame->payload[0] & ~LOW_BATTERY_MASK) {
+        return RESULT_RANGE;
+    }
+    atomic_store(&s_low_batteries, frame->payload[0]);
+    return RESULT_OK;
+}
+
 static void handle_frame(const frame_t *frame, uint32_t *last_heartbeat)
 {
     switch (frame->cmd) {
@@ -158,6 +175,9 @@ static void handle_frame(const frame_t *frame, uint32_t *last_heartbeat)
         break;
     case CMD_SET_EXPRESSION:
         send_ack(frame->seq, set_expression(frame));
+        break;
+    case CMD_SET_BATTERY_LOW:
+        send_ack(frame->seq, set_battery_low(frame));
         break;
     case CMD_SET_EYE_GAZE:
         break; /* 팀 합의 전인 선택 기능. ACK가 없는 명령이라 조용히 버린다. */
@@ -261,4 +281,9 @@ esp_err_t serial_link_init(void)
 face_expr_t serial_link_expression(void)
 {
     return atomic_load(&s_heartbeat_lost) ? FACE_EXPR_SLEEPY : (face_expr_t)atomic_load(&s_received);
+}
+
+uint8_t serial_link_low_batteries(void)
+{
+    return atomic_load(&s_heartbeat_lost) ? 0 : (uint8_t)atomic_load(&s_low_batteries);
 }

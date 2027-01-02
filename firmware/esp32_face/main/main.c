@@ -71,7 +71,7 @@ static void demo_next_expression(lv_timer_t *timer)
     face_ui_set_expression(expr);
 }
 
-#else
+#elif !CONFIG_MOBI_DEMO_BATTERY
 
 static void follow_serial(lv_timer_t *timer)
 {
@@ -81,6 +81,14 @@ static void follow_serial(lv_timer_t *timer)
         shown = expr;
         ESP_LOGI(TAG, "expression: %s", face_ui_expression_name(expr));
         face_ui_set_expression(expr);
+    }
+
+    static uint8_t shown_low;
+    const uint8_t low = serial_link_low_batteries();
+    if (low != shown_low) {
+        shown_low = low;
+        ESP_LOGI(TAG, "low batteries: 0x%02X", low);
+        face_ui_set_battery_low(low != 0);
     }
 }
 
@@ -132,6 +140,8 @@ static void lvgl_task(void *arg)
 
 #if CONFIG_MOBI_DEMO
     lv_timer_create(demo_next_expression, DEMO_PERIOD_MS, NULL);
+#elif CONFIG_MOBI_DEMO_BATTERY
+    face_ui_set_battery_low(true);
 #else
     lv_timer_create(follow_serial, 20, NULL);
 #endif

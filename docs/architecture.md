@@ -173,6 +173,7 @@ care-robot/
 | 토픽 | 만드는 쪽 | 쓰는 쪽 |
 |---|---|---|
 | `/scan`, `/odom` | 터틀봇 bringup | SLAM, Nav2 |
+| `/battery_state` | 터틀봇 bringup (바퀴 배터리 전압) | care_hardware → 화면의 배터리 부족 알림 |
 | `/cmd_vel` | Nav2 | 터틀봇 (care 패키지는 직접 보내지 않음) |
 | `/tf`, `/tf_static` | robot_state_publisher, SLAM | 좌표 변환이 필요한 모든 노드 |
 | `/joint_states` | care_hardware (목·팔 서보 각도) | robot_state_publisher → 머리에 달린 카메라 위치 계산 |

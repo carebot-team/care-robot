@@ -84,6 +84,12 @@ class SlurredSpeech(unittest.TestCase):
             with patch.object(rt, "slm_route", lambda: (rt.SLM_URL, False)), patch.object(rt, "slm_chat", lambda messages, **k: answers[messages[0]["content"]]):
                 self.assertEqual(rt.guess_said(text, []), meant, text)
 
+    def test_known_words_are_not_asked_about(self):      # "사과가 달아"를 "사과가 다다"로 고쳐 썼다
+        with patch.object(rt, "slm_route", lambda: (rt.SLM_URL, False)), patch.object(rt, "slm_chat", side_effect=AssertionError("물었다")), \
+                patch.object(rt, "print", lambda line: self.fail(line)):
+            for text in ("사과가 달아.", "손주가 학교 갔어", "심심해 심심해"):
+                self.assertIsNone(rt.guess_said(text, []), text)
+
     def test_guess_is_answered_and_remembered(self):
         self.addCleanup(rt._guessed.clear)
         with patch.object(rt, "slm_route", lambda: (rt.SLM_URL, False)), patch.object(rt, "slm_chat", lambda messages, **k: "X" if messages[0]["content"] == guess_heard.MAKES_SENSE else "2"):

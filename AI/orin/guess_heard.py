@@ -52,6 +52,7 @@ COMMON += [said for food in FOODS for said in (f"{food} 먹었어", f"{food} 샀
 COMMON += [f"{food} 두 마리 샀어" for food in ("고등어", "갈치", "오징어")]
 OFFERED = "싫어/싫다고/싫어 안 해/해볼까/그래 해볼까/해 볼게/못 해/나중에 할게/재미없어/하기 싫어/하기 싫다고/안 할래/좋아/그래/다른 거/다른 거 추천해줘".split("/")      # "~ 어떠세요?" 뒤
 MEAL = "응, 먹었어/{0} 먹었어/나 {0} 먹었어/아직 안 먹었어/안 먹었어/맛있게 먹었어".split("/")      # "점심은 드셨어요?" 뒤
+KNOWN = {re.sub(r"[^가-힣]", "", word) for word in [*COMMON, *OFFERED]}      # 들린 그대로 평소 말이면 모델에게 묻지 않는다
 NEAR_SHORT, NEAR, NEAR_WORD = .7, .8, .88      # 다섯 글자까지 / 그보다 긴 말 / 더한 말. 낮추면 "신발"이 "대파"가 됐다
 ALIKE = .9                      # 모델이 없으면 이만큼 비슷할 때만 바꾼다
 FIX_ALIKE = .94                 # 모델이 고쳐 쓴 말은 이만큼 비슷할 때만 믿는다. 낮추면 "고향"이 "병원"이 됐다
@@ -160,7 +161,7 @@ def guess(text, line, ask=None):
         return near[0][1]
     if ask is None:
         return near[0][1] if near and near[0][0] >= ALIKE else None
-    if not can_guess(text, line):
+    if not can_guess(text, line) or letters(once(text)) in KNOWN:
         return None
 
     def turns(system, *talk):

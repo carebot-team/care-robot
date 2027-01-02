@@ -43,6 +43,13 @@ class SeeAnswer(unittest.TestCase):
         self.assertIn(self.ask("이거 무슨 색이야?", backup=True), rt.CANNOT_SEE)      # Orin의 작은 모델은 사진을 못 본다
         self.assertEqual(self.sent, [])
 
+    def test_dark_photo_and_nobody(self):
+        with patch.object(rt, "too_dark", lambda photo: True):
+            self.assertIn(self.ask("이거 무슨 색이야?", "검은색이에요."), rt.TOO_DARK)      # 1/2 깜깜한 사진에 실제로 한 말
+        self.assertEqual(self.sent, [])
+        self.assertIn(self.ask("내 뒤에 누구 있어?", "사람은 안 보여요."), rt.NOBODY)
+        self.assertFalse(rt.too_dark(b"jpeg"))
+
     def test_never_names_medicine_or_says_it_is_fine_to_eat(self):
         for said in ("이거 무슨 약이야?", "이 약 뭐야?"):
             self.assertIn(self.ask(said), rt.MEDICINE_SEEN)

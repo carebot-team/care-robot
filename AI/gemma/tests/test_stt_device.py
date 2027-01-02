@@ -20,7 +20,7 @@ class Engine:
     broken = False      # GPU 부품이 없거나 메모리가 모자람
 
     def __init__(self, model, *, remote_url, log_transcript, cpu_threads, device="cpu"):
-        self.device = device
+        self.device, self.model = device, model
 
     def transcribe(self, audio, hint=None):
         if self.device == "cuda" and Engine.broken:
@@ -48,6 +48,20 @@ class SttDevice(unittest.TestCase):
             self.assertEqual(self.choose("auto", 1538), "cpu")
         Engine.broken = True
         self.assertEqual(self.choose("auto", 1538), "cpu")
+
+    def test_big_model_gives_way_to_small(self):
+        def choose(free, model="large-v3-turbo", device="auto"):
+            with patch.object(stt_server, "gpu_free_mib", lambda: free):
+                engine = stt_server.make_engine(model, 4, device)
+                return engine.model, engine.device
+
+        self.assertEqual(choose(2600), ("large-v3-turbo", "cuda"))
+        self.assertEqual(choose(1500), ("small", "cuda"))          # 큰 모델이 들어갈 자리가 없음
+        self.assertEqual(choose(700), ("small", "cpu"))
+        self.assertEqual(choose(700, device="cpu"), ("small", "cpu"))
+        self.assertEqual(choose(700, model="D:/whisper-ko"), ("D:/whisper-ko", "cpu"))
+        Engine.broken = True
+        self.assertEqual(choose(2600), ("small", "cpu"))
 
     def test_gpu_test_reports_failure(self):
         with patch.object(stt_server, "gpu_free_mib", lambda: 1538):

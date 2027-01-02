@@ -554,6 +554,15 @@ def spoken(text):
     return re.sub(r"(?<![\d~])[-−](\d+(?:\.\d+)?) ?도", r"영하 \1도", text)
 
 
+PUNCH_PAUSE_S = .8
+
+
+def split_punch(text):
+    """웃긴 이야기면 (앞부분, 웃음이 나는 마지막 따옴표 말). 아니면 (text, "")"""
+    at = text.rfind(" '") if any(text.endswith(story) for story in FUNNY_STORIES) else -1
+    return (text[:at], text[at + 1:]) if at > 0 else (text, "")
+
+
 class Speaker:
     def __init__(self, mode):
         self.mode = mode
@@ -581,7 +590,8 @@ class Speaker:
 
     def say(self, text):
         print(f"AI: {text}")
-        text = spoken(text)
+        text, punch = split_punch(text) if self.mode == "typecast" else (text, "")
+        text, punch = spoken(text), spoken(punch)
         if self.mode == "melo":
             wav = Path(tempfile.gettempdir()) / "voice_chat_out.wav"
             try:
@@ -598,20 +608,30 @@ class Speaker:
             except Exception as e:            # 소리가 안 나도 대화는 계속 (글자는 이미 출력됨)
                 print(f"  [TTS 오류] {type(e).__name__}: {e}")
         elif self.mode == "typecast":
-            if self.backup.ready and time.monotonic() < self.down_until and self.say_backup(text):
+            if self.backup.ready and time.monotonic() < self.down_until and self.say_backup(f"{text} {punch}".strip()):
                 return
             try:
-                body = {"voice_id": TYPECAST_VOICE, "text": text, "model": TYPECAST_MODEL, "language": "kor",
-                        "prompt": {"emotion_type": "preset", "emotion_preset": "normal", "emotion_intensity": 1},
-                        "output": {"audio_tempo": self.tempo, "audio_format": "wav"}}
-                req = urllib.request.Request("https://api.typecast.ai/v1/text-to-speech",
-                                             data=json.dumps(body).encode(),
-                                             headers={"X-API-KEY": self.key, "Content-Type": "application/json"})
-                with urllib.request.urlopen(req, timeout=TYPECAST_TIMEOUT) as r:
-                    sound = r.read()
+                sound, rest, ready = self.typecast(text), None, []
+                if punch:                     # 앞부분을 말하는 동안 마지막 말을 만들어 둔다
+                    def prepare():
+                        try:
+                            ready.append(self.typecast(punch))
+                        except Exception as e:
+                            print(f"  [TTS 오류] {type(e).__name__}: {e}")
+                    rest = threading.Thread(target=prepare)
+                    rest.start()
                 wav = Path(tempfile.gettempdir()) / "voice_chat_out.wav"
                 wav.write_bytes(sound)
                 subprocess.run(PLAY_CMD + [str(wav)], check=True)
+                if rest:
+                    ended = time.monotonic()
+                    rest.join()
+                    if ready:
+                        wav.write_bytes(ready[0])
+                        time.sleep(max(0.0, PUNCH_PAUSE_S - (time.monotonic() - ended)))
+                        subprocess.run(PLAY_CMD + [str(wav)], check=True)
+                    elif self.backup.ready:   # 마지막 말을 빼먹으면 이야기가 안 된다
+                        self.say_backup(punch)
             except subprocess.CalledProcessError as e:                # 소리는 받았는데 스피커 문제
                 print(f"  [TTS 오류] {type(e).__name__}: {e}")
             except Exception as e:            # 인터넷 끊김·크레딧 부족이어도 대화는 계속 (글자는 이미 출력됨)
@@ -619,7 +639,18 @@ class Speaker:
                 self.down_until = time.monotonic() + VOICE_RETRY_SEC
                 if self.backup.ready:
                     print("  [Typecast 안 됨 → Orin 목소리로 말함]")
-                    self.say_backup(text)
+                    self.say_backup(f"{text} {punch}".strip())
+
+    def typecast(self, text):
+        """Typecast가 만든 wav"""
+        body = {"voice_id": TYPECAST_VOICE, "text": text, "model": TYPECAST_MODEL, "language": "kor",
+                "prompt": {"emotion_type": "preset", "emotion_preset": "normal", "emotion_intensity": 1},
+                "output": {"audio_tempo": self.tempo, "audio_format": "wav"}}
+        req = urllib.request.Request("https://api.typecast.ai/v1/text-to-speech",
+                                     data=json.dumps(body).encode(),
+                                     headers={"X-API-KEY": self.key, "Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=TYPECAST_TIMEOUT) as r:
+            return r.read()
 
     def say_backup(self, text):
         """Orin 목소리로 말하기. 첫 문장이 되면 바로 말하고, 말하는 동안 다음 문장을 만든다. 하나도 못 만들면 False"""
@@ -1248,14 +1279,17 @@ _YES = r"(?:응|어|네|예|그럼|그래|맞아|당연하지)"
 _NO = r"(?:아니|아니요|아니야|아뇨|아직)"
 # 이야기해 달라고 하시면 들려드리는 것. Gemma가 지으면 길이 제한에 걸려 중간에 끝났다 (1/2 "곰이 꿀벌 떼를 만났어요."에서 끝)
 # 옛이야기는 널리 알려진 것을 짧게 풀어 썼다. 실제로 있었던 일처럼 말하지 않는다
-FUNNY_STORIES = [        # 끝에 웃음이 나오는 짧은 이야기. 25초짜리는 "이상해", "재미없어" 소리를 들었다 (1/2 가빈)
-    "할아버지가 병원에 가서 '무릎이 아파요' 하셨더니, 의사가 '연세 때문이에요' 했대요. 그러자 할아버지가 그러셨대요. '이상하네. 반대쪽 무릎도 나이가 똑같은데, 걔는 멀쩡해요.'",
+FUNNY_STORIES = [        # 마지막 따옴표 말에서 웃음이 난다. 그 앞에서 잠깐 쉬고 말한다 (Speaker.say). 앞의 다섯 편은 가빈이 고른 이야기 (1/2)
+    "목욕탕 탈의실에서 휴대전화가 울려서 한 남자가 받았대요. 아내가 '여보, 삼백만 원짜리 가방 사도 돼?' 하니까 '그럼, 사야지!' 하고, '자동차도 바꿔도 돼?' 하니까 '이왕이면 좋은 걸로 사!' 했지요. 다들 부럽게 쳐다보는데, 남자가 전화를 끊고 소리쳤대요. '이 휴대전화 주인이 누구세요?'",
+    "한 남자가 차를 몰고 가는데, 다리가 세 개인 닭이 차를 쌩 앞질러 가더래요. 농장까지 쫓아가서 물으니, 주인이 '식구 셋이 다 닭다리만 좋아해서 제가 만든 품종이에요' 하는 거예요. '이야, 맛은 어때요?' 했더니, 주인이 한숨을 쉬었대요. '몰라요. 여태 한 마리도 못 잡았어요.'",
+    "할머니 댁에 온 손자가 자기 전에 큰 소리로 기도를 했대요. '하느님! 생일에 빨간 자전거 주세요!' 형이 '조용히 해. 하느님은 작게 말해도 다 들으셔' 하니까, 동생이 속삭였대요. '나도 알아. 그런데 할머니는 거실에 계시잖아.'",
+    "백 살이 되신 할머니께 기자가 제일 하고 싶은 게 뭐냐고 물었대요. 할머니가 '연애지, 뭐' 하셔서 어떤 분이 좋으시냐고 하니까, '나보다 나이 많은 사람' 하시는 거예요. 그런 분은 찾기 어려우실 텐데요 했더니, 할머니가 한숨을 푹 쉬셨대요. '그러니까 내가 여태 혼자지.'",
+    "어떤 집 앞에 '말하는 강아지, 단돈 만 원'이라고 쓰여 있었대요. 강아지한테 진짜냐고 물으니 '그럼요. 저는 비밀 요원이었어요. 도둑도 수십 명 잡았죠' 하는 거예요. 이렇게 대단한 개를 왜 만 원에 파냐고 했더니, 주인이 고개를 저었대요. '쟤는 입만 열면 거짓말이에요. 이 동네를 나간 적도 없어요.'",
     "버스에서 젊은이가 자리를 비켜 드리니까, 할머니가 '괜찮아, 앉아' 하고 자꾸 도로 앉히셨대요. 세 번을 그러다가 젊은이가 울상이 돼서 그랬대요. '할머니, 저 벌써 세 정거장이나 지나쳤어요!'",
     "할머니가 손주 전화를 받고 그러셨대요. '얘, 내가 지금 전화기를 잃어버려서 찾는 중이다.' 손주가 '지금 들고 계시잖아요!' 하니까, '아이고, 그러네. 너 아니었으면 종일 찾을 뻔했다!' 하셨대요.",
     "할아버지가 한 시간이나 안경을 찾으셨대요. 할머니가 '영감, 지금 쓰고 있잖아요!' 하니까, 할아버지가 시치미를 뚝 떼고 그러셨대요. '어쩐지, 오늘따라 잘 보이더라.'",
     "할머니가 김치를 담그다가 할아버지께 '간 좀 봐 줘요' 하셨대요. 할아버지가 한 접시를 싹 비우고는 그러셨대요. '음, 아직 잘 모르겠네. 한 접시 더 줘 봐요.'",
     "할아버지가 낚시를 가서 한 마리도 못 잡으셨대요. 그래서 생선 가게에 들러 '그 고등어, 나한테 던져 주시오' 하셨지요. 왜 그러냐고 물으니까, '집에 가서 내가 잡았다고 해야 하거든!' 하셨대요.",
-    "손주가 '할머니는 왜 주름이 많아요?' 하니까, 할머니가 '많이 웃어서 그렇지' 하셨대요. 그랬더니 손주가 할아버지를 빤히 보면서, '할아버지는 진짜 웃긴 일이 많았나 봐요!' 하더래요.",
 ]
 OLD_STORIES = [
     "옛날에 호랑이가 마을에 내려왔는데, 우는 아기한테 엄마가 '호랑이 왔다!' 해도 안 그치는 거예요. 그런데 '자, 곶감이다!' 하니까 뚝 그쳤지요. 호랑이는 '곶감이 나보다 무서운 놈이구나!' 하고 줄행랑을 쳤대요.",

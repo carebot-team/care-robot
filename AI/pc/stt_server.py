@@ -22,7 +22,9 @@ MAX_AUDIO_BYTES = STT_MAX_SAMPLES * np.dtype("<f4").itemsize
 MAX_REQUEST_BYTES = 4 * ((MAX_AUDIO_BYTES + 2) // 3) + 8192
 
 
-GPU_FREE_MIB = 1200   # 이보다 적게 남았으면 Gemma를 느리게 하지 않게 CPU로 돌린다 (Whisper small은 1GB 안쪽)
+SMALL = "small"
+# 이보다 적게 남았으면 Gemma를 느리게 하지 않게 그 모델을 GPU에 올리지 않는다 (small은 1GB 안쪽, turbo는 int8로 1.5GB쯤)
+GPU_FREE_MIB = {SMALL: 1200, "large-v3-turbo": 2000}
 
 
 def add_gpu_libraries():
@@ -53,23 +55,28 @@ def gpu_free_mib():
 
 
 def make_engine(model, threads, device):
-    """device가 auto면 GPU에 자리가 있을 때 GPU로 받아써 보고, 안 되면 CPU로 돌린다."""
-    if device != "cpu":
+    """GPU로 받아써 보고, 큰 모델이 들어갈 자리가 없으면 small을 GPU로, 그것도 안 되면 small을 CPU로 돌린다.
+    auto는 GPU에 자리가 있을 때만 써 본다. 큰 모델을 CPU로 돌리면 한마디에 몇 초씩 걸려서 쓰지 않는다."""
+    named = model in GPU_FREE_MIB             # 따로 준비한 모델 폴더는 바꾸지 않는다
+    for name in dict.fromkeys((model, SMALL) if named else (model,)) if device != "cpu" else ():
         free = gpu_free_mib()
         try:
             if device == "auto" and not gpu_libraries_ready():
                 raise RuntimeError("nvidia-cublas-cu12, nvidia-cudnn-cu12가 설치되지 않음")
-            if device == "auto" and free < GPU_FREE_MIB:
+            if device == "auto" and free < GPU_FREE_MIB.get(name, GPU_FREE_MIB[SMALL]):
                 raise RuntimeError(f"남은 GPU 메모리 {free} MiB")
             add_gpu_libraries()
-            engine = WhisperEngine(model, remote_url="", log_transcript=False, cpu_threads=threads, device="cuda")
+            engine = WhisperEngine(name, remote_url="", log_transcript=False, cpu_threads=threads, device="cuda")
             started = time.monotonic()
             engine.transcribe(np.zeros(16000, dtype=np.float32))   # DLL이 없으면 여기서 오류가 난다
-            print(f"[STT] GPU로 실행 · 시험 {time.monotonic() - started:.2f}초 · 남은 GPU 메모리 {gpu_free_mib()} MiB", flush=True)
+            print(f"[STT] {name}를 GPU로 실행 · 시험 {time.monotonic() - started:.2f}초 · 남은 GPU 메모리 {gpu_free_mib()} MiB", flush=True)
             return engine
         except Exception as error:
-            print(f"[STT] GPU를 쓸 수 없어 CPU로 실행 · {type(error).__name__}: {error}", flush=True)
-    return WhisperEngine(model, remote_url="", log_transcript=False, cpu_threads=threads)
+            print(f"[STT] {name}를 GPU로 쓸 수 없음 · {type(error).__name__}: {error}", flush=True)
+            engine = None                     # 반쯤 올라간 모델이 차지한 메모리를 돌려준다
+    name = SMALL if named else model
+    print(f"[STT] {name}를 CPU로 실행", flush=True)
+    return WhisperEngine(name, remote_url="", log_transcript=False, cpu_threads=threads)
 
 
 def gpu_test(model, threads, times=100):
@@ -157,7 +164,8 @@ class SttHandler(BaseHTTPRequestHandler):
 
 def main():
     parser = argparse.ArgumentParser(description="Whisper STT 서버 (SSH 터널용)")
-    parser.add_argument("--model", default="small", help="Whisper 모델 이름 또는 로컬 모델 폴더")
+    parser.add_argument("--model", default=os.environ.get("MOBI_STT_MODEL") or SMALL,
+                        help="Whisper 모델 이름(small, large-v3-turbo) 또는 로컬 모델 폴더. 처음 쓰는 모델은 내려받는다")
     parser.add_argument("--port", type=int, default=8082)
     # 기본값 4개로는 짧은 말도 몇 초가 걸려 물리 코어만큼(최대 8개) 쓴다
     parser.add_argument("--threads", type=int, default=max(4, min(8, (os.cpu_count() or 8) // 2)),

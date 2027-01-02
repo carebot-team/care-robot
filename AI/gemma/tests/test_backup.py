@@ -285,6 +285,27 @@ for line in sys.stdin:
             speaker.say("다시 왔어요.")
         self.assertEqual(self.played, ["voice_chat_out.wav", "voice_chat_backup0.wav", "voice_chat_backup0.wav", "voice_chat_out.wav"])
 
+    def test_pause_before_the_funny_words(self):
+        speaker, asked = self.speaker(self.WORKER), []
+        story, slept = rr.FUNNY_STORIES[0], []
+        front, punch = rr.split_punch(story)
+        speaker.typecast = lambda text: asked.append(text) or b"RIFF"
+        with patch.object(rr.time, "sleep", slept.append):
+            speaker.say(story)
+        self.assertEqual(asked, [rr.spoken(front), rr.spoken(punch)])
+        self.assertEqual(self.played, ["voice_chat_out.wav"] * 2)
+        self.assertTrue(0.5 < slept[-1] <= rr.PUNCH_PAUSE_S, slept)
+
+        def cut(text):                                # 마지막 말을 만들다 인터넷이 끊기면 Orin 목소리로 끝까지 말한다
+            if text == rr.spoken(punch):
+                raise OSError("인터넷 끊김")
+            return b"RIFF"
+        speaker.typecast = cut
+        self.played.clear()
+        speaker.say(story)
+        self.assertEqual(self.played[0], "voice_chat_out.wav")
+        self.assertTrue(self.played[1].startswith("voice_chat_backup"), self.played)
+
     def test_long_talk_starts_with_the_first_sentence(self):
         speaker, asked = self.speaker(self.WORKER), []
         make = speaker.backup.make

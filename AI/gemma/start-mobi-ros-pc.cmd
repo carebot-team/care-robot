@@ -12,6 +12,7 @@ rem   MOBI_WEIGHTS  Gemma 가중치 폴더 (configs/weights.json의 세 파일)
 rem   MOBI_SERVER   llama-server.exe 경로 (PATH에 있으면 생략)
 rem   MOBI_STT_PYTHON  Whisper를 실행할 Python (생략하면 %LOCALAPPDATA%\MobiStt\venv\Scripts\python.exe)
 rem   MOBI_STT_DEVICE  auto(생략, GPU를 쓸 수 있으면 GPU) / cpu / cuda
+rem   MOBI_STT_MODEL   small(생략) / large-v3-turbo. large-v3-turbo는 처음에 1.6GB를 내려받고, GPU 메모리가 모자라면 small로 돌아갑니다
 
 if not defined MOBI_SSH (
     echo Set MOBI_SSH to the SSH alias of your Orin first.
@@ -22,6 +23,7 @@ if not defined MOBI_WEIGHTS (
     goto :fail
 )
 if not defined MOBI_STT_DEVICE set "MOBI_STT_DEVICE=auto"
+if not defined MOBI_STT_MODEL set "MOBI_STT_MODEL=small"
 if not defined MOBI_STT_PYTHON set "MOBI_STT_PYTHON=%LOCALAPPDATA%\MobiStt\venv\Scripts\python.exe"
 set "MOBI_STT_SERVER=%~dp0..\pc\stt_server.py"
 pushd "%~dp0.." || goto :fail
@@ -79,7 +81,7 @@ if not exist "%MOBI_STT_SERVER%" (
     goto :fail_pop
 )
 start "Mobi Whisper STT" "%ComSpec%" /d /k ""%MOBI_STT_PYTHON%" "%MOBI_STT_SERVER%""
-echo Starting Whisper on 127.0.0.1:8082. Model loading can take a minute.
+echo Starting Whisper %MOBI_STT_MODEL% on 127.0.0.1:8082. Model loading can take a minute.
 :whisper_wait_start
 set /a tries=0
 :whisper_wait
@@ -87,8 +89,9 @@ ping -n 3 127.0.0.1 >nul
 call :health 8082
 if not errorlevel 1 goto :whisper_ready
 set /a tries+=1
-if %tries% geq 60 (
-    echo Whisper did not answer /health within about 2 minutes. Check the "Mobi Whisper STT" window.
+rem 처음 쓰는 모델은 내려받느라 오래 걸린다
+if %tries% geq 300 (
+    echo Whisper did not answer /health within about 10 minutes. Check the "Mobi Whisper STT" window.
     goto :fail_pop
 )
 goto :whisper_wait

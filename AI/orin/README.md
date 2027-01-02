@@ -164,7 +164,7 @@ python3 AI/gemma/experiments/type_talk.py --backup    # PC와 끊긴 것처럼 O
 | 파일 | 역할과 연결 관계 |
 | --- | --- |
 | `gemma/start-mobi-ros-pc.cmd` | Windows에서 Gemma(`gemma/inference/serve.py`, 고정 포트 8081)와 Whisper 서버를 켜고 Orin과 SSH 터널을 연결합니다. |
-| `pc/stt_server.py` | Windows에서 Whisper `small`을 실행하고(GPU를 쓸 수 있으면 GPU, 아니면 CPU) `127.0.0.1:8082`에서 음성 인식 요청을 받습니다. |
+| `pc/stt_server.py` | Windows에서 Whisper를 실행하고(기본 `small`, `MOBI_STT_MODEL=large-v3-turbo`면 큰 모델. GPU 자리가 모자라면 `small`, 그다음 CPU) `127.0.0.1:8082`에서 음성 인식 요청을 받습니다. |
 | `../ros2_ws/start-mobi-ros.sh` | Orin에서 외부 STT 주소로 `http://127.0.0.1:18083`을 설정하고 ROS 2를 시작합니다. |
 | `orin/backup-model.sh` | PC와 끊겼을 때 대답할 카나나 1.3B를 `127.0.0.1:18099`에 켭니다. `start-mobi-ros.sh`가 부릅니다. |
 | `orin/setup-backup-voice.sh` | 예비 목소리(Supertonic 3)와 예비 받아쓰기(SenseVoice)를 Orin에 설치합니다. |

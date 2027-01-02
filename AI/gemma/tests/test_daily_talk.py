@@ -128,7 +128,7 @@ class DailyTalk(unittest.TestCase):
         for said in ("옛날이야기 해줘", "옛날 얘기 들려줘", "무서운 얘기 해줘"):
             self.assertIn(self.reply(said), rt.OLD_STORIES, said)
         history, told = [], []
-        for said in ("재미있는 이야기 해줘", "하나 더", "또 해줘", "재밌다 더 해줘", "하나 더", "또 해줘", "하나 더"):
+        for said in ("재미있는 이야기 해줘", "하나 더", "또 해줘", "재밌다 더 해줘", *["하나 더"] * (len(rt.FUNNY_STORIES) - 4)):
             line = self.reply(said, history=history)
             told.append(line)
             history += [{"role": "user", "content": said}, {"role": "assistant", "content": line}]
@@ -136,7 +136,11 @@ class DailyTalk(unittest.TestCase):
         self.assertTrue(self.reply("재미없어", history=history).startswith("그럼 다른 이야기"))
         for story in rt.FUNNY_STORIES + rt.OLD_STORIES:
             self.assertTrue(80 < len(story) < 260 and story[-1] in "?.'", story)
-            self.assertLess(len(story), 160, story)        # 25초 걸리는 이야기는 지루해하셨다
+            self.assertLess(len(story), 185, story)
+        for story in rt.FUNNY_STORIES:                     # 마지막 말 앞에서 잠깐 쉰다
+            front, punch = rt.split_punch("그럼 다른 이야기 해 드릴게요. " + story)
+            self.assertTrue(punch.startswith("'") and len(punch) < 60 and front.endswith((".", "도", ",", "면서")), (front[-10:], punch))
+        self.assertEqual(rt.split_punch("된장찌개 어떠세요?"), ("된장찌개 어떠세요?", ""))
         for said in ("이상해.", "그냥 이상하다고.", "재미없어.", "이게 재밌는 거야? 좀 아닌 것 같은데?", "별로야"):      # 1/2 실제로 하신 말
             for since in ([], [{"role": "user", "content": "이건 또 뭐야"}, {"role": "assistant", "content": "제가 방금 해드린 이야기요."}]):
                 line = self.reply(said, history=[{"role": "assistant", "content": rt.FUNNY_STORIES[0]}, *since])

@@ -2583,6 +2583,10 @@ def name_answer(text, history):
     if not ASK_THEIR_NAME.search(text or ""):
         return None
     person = re.search(PEOPLE, text)[0]
+    for m in reversed(history):              # Gemma는 이름을 맞혀도 자기소개를 덧붙였다 (1/2)
+        said = TELL_NAME.fullmatch(m["content"].removeprefix(SAID_TAG).strip()) if m["role"] == "user" else None
+        if said and said[1] == person and told_name_answer(m["content"].removeprefix(SAID_TAG).strip()):
+            return f"{person} 이름은 {said['name']}{'이' if (ord(said['name'][-1]) - 0xAC00) % 28 else ''}라고 하셨어요."
     told = any(m["role"] == "user" and person in m["content"] and not ASK_THEIR_NAME.search(m["content"])
                and re.search(r"이름|성함|(?:이|가)?(?:야|예요|이에요|라고)\W*$", m["content"]) for m in history)
     return None if told else in_turn(NAME_UNKNOWN)

@@ -86,6 +86,8 @@ class DailyTalk(unittest.TestCase):
         for said, name in (("내 손주의 이름은 은주야.", "은주라는"), ("손주의 이름은 은주.", "은주라는"), ("우리 딸 이름은 지연이야", "지연이라는"),
                            ("아들 이름은 민수예요", "민수라는")):
             self.assertIn(name, self.reply(said, "저는 돌봄 로봇 모비예요."), said)
+        told = [{"role": "user", "content": "내 손주의 이름은 은주야."}, {"role": "assistant", "content": "은주라는 이름이 참 예쁘네요."}]
+        self.assertEqual(rt.name_answer("어? 내 손주 이름이 뭐더라?", told), "손주 이름은 은주라고 하셨어요.")
         for said in ("내 손주 이름이 뭐더라?", "우리 딸 이름 알아?", "이름이 뭐야?", "손주 이름 기억나?", "딸 이름이 예뻐"):
             self.assertIsNone(rt.told_name_answer(said), said)
 

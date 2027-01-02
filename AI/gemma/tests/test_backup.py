@@ -120,7 +120,7 @@ class Backup(unittest.TestCase):
         self.use(DEAD, serve(self, "아드님이 전화를 안 받으시면 엄마 마음이 허전하시죠. 무슨 일이 있었는지 들려주실래요?")[0])
         self.assertIn(self.say("내 아들 이름이 뭐게?"), rr.NAME_UNKNOWN)
         self.assertIn(self.say("우리 손자 이름 알아?"), rr.NAME_UNKNOWN)
-        self.assertIsNone(rr.name_answer("내 아들 이름이 뭐게?", [{"role": "user", "content": "우리 아들 이름은 민수야"}]))
+        self.assertEqual(rr.name_answer("내 아들 이름이 뭐게?", [{"role": "user", "content": "우리 아들 이름은 민수야"}]), "아들 이름은 민수라고 하셨어요.")
         self.assertIsNone(rr.name_answer("너 이름이 뭐야?", []))
         self.assertIn("기다려지시겠어요", self.say("아들이 요즘 전화를 안 해"))
         self.assertIn("쉬세요", self.say("괜찮아 좀 쉬면 돼"))

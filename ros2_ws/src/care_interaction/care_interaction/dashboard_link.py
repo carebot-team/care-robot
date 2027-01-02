@@ -83,6 +83,7 @@ class DashboardLink:
         self.last_frame = 0.0
         self.photo = (0.0, None)      # (받은 시각, JPEG) "이거 무슨 색이야?"에 보여 줄 가장 최근 사진
         rt.PHOTO = self.latest_photo
+        rt.USER_NAME = lambda user_id: self.names.get(user_id)      # 등록하거나 이름을 바꾸면 바로 반영된다
         self.frame_error = False
         self.np = self.cv2 = None
 

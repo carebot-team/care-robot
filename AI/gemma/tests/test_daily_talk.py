@@ -147,8 +147,8 @@ class DailyTalk(unittest.TestCase):
     def test_suggestion_is_not_lost_with_the_first_words(self):
         with patch.object(rt._suggested, "remember", lambda line: None):
             self.assertEqual(rt.suggest("심심하시다면 손가락을 접었다 펴 보세요. 손이 한결 부드러워져요.", True, "손"),
-                             "에이, 그럼 손가락을 접었다 펴 보세요. 손이 한결 부드러워져요.")
-            self.assertEqual(rt.suggest("심심하시군요. 여행 방송 한번 어떠세요?", True, "방송"), "에이, 그럼 여행 방송 한번 어떠세요?")
+                             "그럼 손가락을 접었다 펴 보세요. 손이 한결 부드러워져요.")
+            self.assertEqual(rt.suggest("심심하시군요. 여행 방송 한번 어떠세요?", True, "방송"), "그럼 여행 방송 한번 어떠세요?")
 
 
 if __name__ == "__main__":

@@ -46,8 +46,8 @@ class NaturalIdea(unittest.TestCase):
     def test_refusal_and_food(self):
         self.reply("저녁 뭐 먹을까?", "된장찌개 어떠세요? 속이 편안해져요.")
         self.assertIn("메뉴를 하나", self.asked[0][-1]["content"])
-        self.assertEqual(self.reply("싫어", "에이, 그럼 매콤한 된장찌개 어떠세요?", "에이, 그럼 비빔밥 어떠세요? 입맛이 돌아요."),
-                         "에이, 그럼 비빔밥 어떠세요? 입맛이 돌아요.")
+        self.assertEqual(self.reply("싫어", "그럼 매콤한 된장찌개 어떠세요?", "그럼 비빔밥 어떠세요? 입맛이 돌아요."),
+                         "그럼 비빔밥 어떠세요? 입맛이 돌아요.")
         self.assertIn("싫다는 뜻", self.asked[0][-1]["content"])
         self.assertIn("된장찌개", self.asked[0][-1]["content"])
 

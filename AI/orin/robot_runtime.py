@@ -1245,6 +1245,25 @@ def greetings_now(hour=None):
 
 _YES = r"(?:응|어|네|예|그럼|그래|맞아|당연하지)"
 _NO = r"(?:아니|아니요|아니야|아뇨|아직)"
+USER_NAME = None             # 등록된 ID → 얼굴을 등록할 때 적은 이름. ROS 대화 노드가 넣는다
+ASK_WHO_AM_I = re.compile(r"\W*(?:모비야?\W*)?(?:(?:너|넌) ?)?(?:혹시 ?)?(?:내|제|나의) ?(?:이름|성함)(?:이|은|을)? ?(?:뭐|뭔|알|기억|말해|맞혀|맞춰)[^.?!]{0,8}\W*|\W*(?:모비야?\W*)?(?:(?:너|넌) ?)?(?:내가|나|난|제가) ?(?:누구|누군)(?:야|게|지|니|냐|예요|인지 ?(?:알아|아니|알지|맞혀 ?봐|말해 ?봐)|지 ?(?:알아|알지|맞혀 ?봐))?(?:요)?\W*")
+NAME_NOT_KNOWN = ["제가 아직 성함을 몰라요. 얼굴을 등록할 때 이름을 적어 주시면 불러 드릴게요."]
+
+
+def called(user_id):
+    """부를 이름 ("가빈님"). 한글 이름이 아니면 None ("ga_bin", "사용자3"은 부르지 않는다)"""
+    name = (USER_NAME(user_id) or "").strip().removesuffix("님") if USER_NAME and user_id else ""
+    return f"{name}님" if re.fullmatch(r"[가-힣]{2,5}", name) and name != "사용자" else None
+
+
+def who_am_i_answer(text, user_id):
+    """"내 이름이 뭐야?"에 등록된 이름. 아니면 None"""
+    if not ASK_WHO_AM_I.fullmatch(text or ""):
+        return None
+    name = called(user_id)
+    return f"{name}이시잖아요. 잘 알고 있어요." if name else in_turn(NAME_NOT_KNOWN)
+
+
 # 첫인사로 여쭌 것에 짧게 대답하시면 그 이야기를 잇는다. Gemma는 "잘 잤어"에 "네, 잘 잤어요", "산책 갔다 왔어"에 기온을 말했다 (1/2)
 GREET_REPLY = [(re.compile(asked), [(re.compile(r"\W*(?:" + said + r")(?:요)?\W*"), lines) for said, lines in answers]) for asked, answers in (
     (r"(?:아침|점심|저녁)은 (?:맛있게 |잘 )?드셨", [
@@ -1272,7 +1291,7 @@ GREET_REPLY = [(re.compile(asked), [(re.compile(r"\W*(?:" + said + r")(?:요)?\W
 
 def greet_reply_answer(text, history):
     """모비의 첫인사에 짧게 하신 대답을 잇는 말. 아니면 None"""
-    lines = [m["content"] for m in reversed(history) if m["role"] == "assistant"][:3]
+    lines = [re.sub(r"^[가-힣]{2,5}님, ", "", m["content"]) for m in reversed(history) if m["role"] == "assistant"][:3]
     last = lines[0] if lines else ""
     if re.search(r"먹었(?:어|지|다)", text or ""):      # 잘못 알아들어서 다시 말씀하신 것일 수 있다 (1/2 "점심 먹었다고")
         last = next((line for line in lines if line in ALL_GREETINGS and "드셨" in line), last)
@@ -1304,7 +1323,8 @@ def make_line(kind, st, user_text, image_bytes, history, opener=None):
             # 먼저 거는 말은 이유와 시간에 맞는 정해 둔 말로 한다.
             # Gemma는 얼굴을 가린 분께 "만나서 반가워요", "퍼즐 한 판 어떠세요?"라고 했다 (1/2)
             _greeted.remember(fallback)
-            return fallback
+            name = called(current_user_id(st)) if opener in (None, "appear") else None
+            return f"{name}, {fallback}" if name else fallback
     else:
         emo = st["emotion"] if st else "default"
         fallback = pick_line(REPLY_TEMPLATE, emo, "default")
@@ -2008,7 +2028,7 @@ def again_answer(text, history):
     last = next((m["content"] for m in reversed(history) if m["role"] == "assistant"), "")
     if not last or not SAY_AGAIN.fullmatch(text or ""):
         return None
-    return AGAIN + last.removeprefix(AGAIN).removeprefix("에이, 그럼 ")
+    return AGAIN + last.removeprefix(AGAIN).removeprefix("그럼 ")
 
 
 # 모비에게 뭐 했냐고 물으면 앞에서 권한 일을 자기가 한 것처럼 지어낸다 (1/2 "오늘 뭐 하였다?" → "저는 오늘 색칠하는 그림을 보여 드렸어요").
@@ -2490,7 +2510,7 @@ IDEA_WORDS = re.compile(r"어떠|어때|보실|보시|볼까|드셔|드시|드�
 
 def idea_request(user_text, food, refusing):
     """12/28 시험 때처럼 권하게 하는 말"""
-    why = "방금 권한 것이 싫다는 뜻입니다. '에이, 그럼'처럼 가볍게 받아주고 전혀 다른 것을 권하세요. " if refusing or WANT_OTHER.search(user_text) else ""
+    why = "방금 권한 것이 싫다는 뜻입니다. '그럼'처럼 가볍게 받아주고 전혀 다른 것을 권하세요. " if refusing or WANT_OTHER.search(user_text) else ""
     lines = [IDEA_ASK.format(why=why, what="메뉴" if food else "할 거리")]
     if _suggested:
         lines.append(f"이미 권한 것: {' / '.join(s[:25] for s in _suggested)}. 이것은 빼세요.")
@@ -2582,9 +2602,9 @@ def idea_line(act):
 
 
 # 12/30 "싫어" → "네, 알겠습니다."로 대화가 끊김
-REFUSE_HINT = ("[참고] 방금 네가 한 말을 거절하신 거야. '에이, 그럼 ~ 해 보실래요?'처럼 살갑게 받아주고 바로 다른 것을 하나 권해.")
+REFUSE_HINT = ("[참고] 방금 네가 한 말을 거절하신 거야. '그럼 ~ 해 보실래요?'처럼 살갑게 받아주고 바로 다른 것을 하나 권해.")
 # 음식을 권하던 중이면 "싫어", "다른 거"에 활동 말고 다른 음식을 권한다
-FOOD_HINT = ("[참고] 방금 권한 음식이 싫으신 거야. '에이, 그럼 ○○ 어떠세요?'처럼 살갑게 받아주고 "
+FOOD_HINT = ("[참고] 방금 권한 음식이 싫으신 거야. '그럼 ○○ 어떠세요?'처럼 살갑게 받아주고 "
              "국물, 면, 밥, 고기, 생선처럼 종류가 전혀 다른 메뉴를 하나만 권해. 음식을 만들어 주겠다고 하지 마.")
 FOODS = ["비빔밥", "잔치국수", "생선구이", "계란말이", "김밥", "콩나물국밥", "미역국", "순두부찌개", "두부조림", "칼국수", "소고기 무국", "떡국"]
 _talking_food = False
@@ -2784,7 +2804,7 @@ def offline_answer(text):
         if said.search(text):
             return in_turn(lines)
     if _suggested and ACCEPT.fullmatch(text) and not is_refusal(text):
-        return "맛있게 드세요!" if _suggested[-1].removeprefix("에이, 그럼 ").split(" 어떠세요")[0] in FOODS else in_turn(OFFLINE_YES)
+        return "맛있게 드세요!" if _suggested[-1].removeprefix("그럼 ").split(" 어떠세요")[0] in FOODS else in_turn(OFFLINE_YES)
     return in_turn(OFFLINE_STORY) if is_story(text) else None
 
 
@@ -2974,7 +2994,7 @@ RETRY_LIMIT_SEC = 3.5        # 다시 만드느라 이보다 오래 걸렸으면
 POLITE_END = re.compile(r"(?:요|죠|니다|니까)\W*$")
 DRINK = re.compile(r"막걸리|소주|맥주|와인|술(?:을|도|이|과|한| )|한잔 ?걸치")
 LEAKED = re.compile(r"존댓말|빠짐없이|사용자|지시문|\[참고\]")      # 지시문을 읽어 버린 말 (12/31 "그냥 그래")
-DISLIKED = " 방금 권한 것이 싫다는 뜻이니 '에이, 그럼'처럼 가볍게 받아주고 전혀 다른 것을 권하세요."
+DISLIKED = " 방금 권한 것이 싫다는 뜻이니 '그럼'처럼 가볍게 받아주고 전혀 다른 것을 권하세요."
 _DO = r"(?:하자|할래|할게|그럴게|해 ?보자|해 ?볼까|해 ?볼래|해 ?볼게|먹자|먹을래|먹을게|먹어야겠다)"
 ACCEPT = re.compile(r"\W*(?:(?:응|네|예|그래|어|오키|오|와|아|모비야|그럼|진짜|아주|나|나도|좋아|그것도)\W*)*"
                     r"(?:응|네|예|그래|오키|오케이?|ㅇㅋ|ㅇㅇ|콜|알았어|알겠어|그려|그랴|오냐|해 ?봐야겠다|해 ?봐야지|해 ?보지 ?뭐|좋아|좋지|좋네|좋다|좋겠다|재밌겠다|재미있겠다|맛있겠다|좋은 생각이(?:야|네)|그러자|그럴까|그러지 ?뭐|(?:[가-힣]{2,8} ?)?(?:한번 ?)?" + _DO + r")요?\W*")
@@ -3012,7 +3032,7 @@ SMALL_ANSWERS = [(re.compile(said), lines) for said, lines in (
     (r"\W*(?:모비야?\W*)?(?:너도|넌|너는|모비도)[^.!]{0,6}(?:외로|심심|쓸쓸)", ["저는 이렇게 이야기 나눌 때가 제일 좋아요. 언제든 불러 주세요."]),
     (r"(?!.*\?)(?=.*(?:오늘|내|나)).*(?:생일|생신|귀빠진)", ["생신 축하드려요! 오늘은 맛있는 거 드셨어요?", "우와, 생신이세요? 정말 축하드려요!"]),
     (r"(?:나|난|나는|내가)[^.?!]{0,10}(?:쓸모 ?없|짐만|짐이)", ["그런 마음이 드실 만큼 힘드셨군요. 저한테 이야기해 주세요. 가족분께도 꼭 말씀해 보세요."]),
-    (r"(?:나|난|나는|내가)(?![^.?!]*아니)[^.?!]{0,6}(?:바보|멍청|못났)", ["아니에요, 그런 말씀 마세요. 무슨 일 있으셨어요?", "에이, 아니에요. 누구나 그런 날이 있어요."]),
+    (r"(?:나|난|나는|내가)(?![^.?!]*아니)[^.?!]{0,6}(?:바보|멍청|못났)", ["아니에요, 그런 말씀 마세요. 무슨 일 있으셨어요?", "아니에요. 누구나 그런 날이 있어요."]),
     (r"(?=.*(?:요즘|자꾸|자주|맨날)).*(?:깜빡|까먹|잊어버)", ["깜빡하면 걱정되시죠. 달력에 적어 두시면 도움이 돼요. 자주 그러시면 가족분이나 병원에도 말씀해 보세요."]),
     (r"\W*(?:(?:아이고|아이구|아유|에휴|아)\W*)?(?:힘들어 ?)?죽겠(?:다|네|어)\W*$", ["아이고, 많이 힘드세요? 어디 아프신 데가 있으면 꼭 말씀해 주세요."]),
     (r"(?:오늘|요즘|어제)?[^.?!]{0,4}뭐 ?했는지 ?(?:모르|기억)", ["정신없이 지나가는 날도 있지요. 밥은 챙겨 드셨어요?"]),
@@ -3230,10 +3250,11 @@ def looking_at(user_text, st):
 
 def suggest(line, refusing, act):
     """권한 말로 기억하고, 싫다고 하신 뒤면 가볍게 받아 준다"""
-    if refusing and not re.match(r"에이|아이고|그럼", line):
+    line = re.sub(r"^에이[, ]+(?:그럼 )?", "그럼 ", line)      # 거절하실 때마다 "에이"가 붙어 이상했다 (1/2 가빈)
+    if refusing and not re.match(r"아이고|그럼", line):
         rest = re.sub(r"^(?:심심하|지루하)[^.?!]*[.?!] *", "", line)
-        # 권하는 말이 앞 문장에 있으면 앞말만 뺀다 (1/2 "에이, 그럼 손이 한결 부드러워져요.")
-        line = "에이, 그럼 " + (rest if rest and offers(rest) else re.sub(r"^(?:심심하|지루하)[가-힣]*(?:면|니|니까|데)[,]? +", "", line))
+        # 권하는 말이 앞 문장에 있으면 앞말만 뺀다 (1/2 "그럼 손이 한결 부드러워져요.")
+        line = "그럼 " + (rest if rest and offers(rest) else re.sub(r"^(?:심심하|지루하)[가-힣]*(?:면|니|니까|데)[,]? +", "", line))
     _suggested.load()
     _suggested.remember(line)
     _offered.update(act=act, line=line, step=0)
@@ -3477,7 +3498,7 @@ def pc_line(st, user_text, history, user_id, fallback):
         _offered["step"] += 1
         return steps[2] if _offered["step"] == 1 else in_turn(GO_ON)
     ate, story = bool(ASK_ATE.fullmatch(user_text)), LISTEN_NOTE and not (choosing or accepted or doing or looking or danger) and is_story(user_text)
-    other = refusing or bool(WANT_OTHER.search(user_text) and offered in _suggested)      # 처음 "메뉴 추천해줘"에는 "에이, 그럼"을 붙이지 않는다
+    other = refusing or bool(WANT_OTHER.search(user_text) and offered in _suggested)      # 처음 "메뉴 추천해줘"에는 "그럼"을 붙이지 않는다
     if choosing and not food and not looking:   # 권하는 말도 정해 둔 것이 Gemma가 지은 것보다 자연스러웠다 (12/31 가빈)
         _suggested.load()
         act = next_idea(outside=not bad_outside())
@@ -3538,7 +3559,7 @@ def pc_line(st, user_text, history, user_id, fallback):
         menu = next_food()
         if re.search(r"입맛|속이|소화", user_text):                              # "입맛이 없어" → "김밥 어떠세요?"
             menu = next((soup for soup in SOFT_FOODS if not suggested_before(soup)), SOFT_FOODS[0])
-        line = f"{'에이, 그럼 ' if refusing or other else ''}{menu} 어떠세요?"
+        line = f"{'그럼 ' if refusing or other else ''}{menu} 어떠세요?"
         _suggested.load()
         _suggested.remember(line)
         _offered["menu"] = line
@@ -3554,7 +3575,7 @@ def pc_line(st, user_text, history, user_id, fallback):
         if "영감" in user_text:
             text = re.sub(r"(?<![가-힣])영감(?=[이은을과도])", "영감님", text)
         if choosing:
-            text = re.sub(r"^\s*아니(?:(?:요|에요)?[,.] *(?:그럼 )?|면 )", "에이, 그럼 ", text)
+            text = re.sub(r"^\s*아니(?:(?:요|에요)?[,.] *(?:그럼 )?|면 )", "그럼 ", text)
             text = re.sub(r"(?<![가-힣])저희 ", "", text)
             text = re.sub(r"(?<=[가-힣])[가를] 어떠세요|(?<=[국탕밥면찜])이 어떠세요", " 어떠세요", text).replace("  ", " ")
             text = re.sub(r"(?<=[가-힣])( ?)무국", r"\1뭇국", text)
@@ -3674,7 +3695,7 @@ def pc_line(st, user_text, history, user_id, fallback):
     if not line and recalled:                 # Gemma도 작은 모델도 없을 때
         line = recalled
     if choosing:
-        line = line or f"{'에이, 그럼 ' if refusing else ''}{next_food()} 어떠세요?"
+        line = line or f"{'그럼 ' if refusing else ''}{next_food()} 어떠세요?"
         _suggested.remember(line)
         if food:
             _offered["menu"] = line
@@ -3712,6 +3733,9 @@ def slm_line(kind, st, user_text, history, fallback):
             print(f"  [기억 저장 오류] {e}")
     pc = PROMPT_STYLE == "pc" and pc_dialogue() is not None
     if kind == "reply":
+        who = who_am_i_answer(user_text, user_id)
+        if who:
+            return who
         if USE_MEMORY and not user_id and memory_store.is_personal_question(user_text):
             return "얼굴을 확인하지 못해서 개인 기억을 불러올 수 없어요. 얼굴이 잘 보이게 잠시 봐 주세요."
         direct = (emergency_answer(user_text) or after_fall_answer(user_text) or fine_answer(user_text, history) or greet_reply_answer(user_text, history) or help_answer(user_text, history)
@@ -3853,7 +3877,7 @@ def slm_line(kind, st, user_text, history, fallback):
     if choosing:
         if not line or HANJA.search(line):
             idea = next((f for f in FOODS if not any(f in s for s in _suggested)), FOODS[0]) if food else next_idea()
-            line = f"{'에이, 그럼 ' if refusing else ''}{idea} 어떠세요?"
+            line = f"{'그럼 ' if refusing else ''}{idea} 어떠세요?"
         _suggested.remember(line)
     if not line or HANJA.search(line):
         line = fallback_for(kind, user_text, fallback)

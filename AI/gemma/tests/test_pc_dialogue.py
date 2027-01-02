@@ -102,7 +102,7 @@ class PcDialogue(unittest.TestCase):
         for said in ("심심해", "할 일이 없네", "오늘 뭐 할까?"):
             self.assertEqual(self.idea("뜨개질하기", said=said), rr.IDEA_LINES["뜨개질하기"])
             self.assertEqual(self.asked, [])                 # 모델을 거치지 않아 바로 나온다
-        self.assertEqual(self.idea("종이접기", said="싫어"), "에이, 그럼 " + rr.IDEA_LINES["종이접기"])
+        self.assertEqual(self.idea("종이접기", said="싫어"), "그럼 " + rr.IDEA_LINES["종이접기"])
         self.reply("배고파", "잔치국수 어떠세요?")
         self.assertIn("메뉴를 하나만", self.asked[0][-1]["content"])
 
@@ -322,7 +322,7 @@ class PcDialogue(unittest.TestCase):
             self.assertNotIn(fixed, self.asked[0][0]["content"])          # 문장을 보여 주면 베낀다
             rr._suggested.clear()
             self.assertEqual(self.reply("심심해", "마음이 한가하세요. " + good), good)
-            self.assertEqual(self.reply("싫어", "심심하시죠. " + good), "에이, 그럼 " + good)
+            self.assertEqual(self.reply("싫어", "심심하시죠. " + good), "그럼 " + good)
             for bad in ("창가에 앉아 보시는 건 어떠세요?", "저랑 같이 종이접기를 해 볼까요?", "저랑 같이 종이접기 하시는 건 어떠세요?", "종이접기를 권한다.", "요즘 날씨가 좋으니 종이접기 어떠세요?", "무슨 종이접기 할까요?", "종이접기를 권해요.", "어르신, 종이접기 어떠세요?", OSError("끊김")):
                 rr._suggested.clear()
                 self.assertEqual(self.reply("심심해", bad), fixed)
@@ -342,7 +342,7 @@ class PcDialogue(unittest.TestCase):
             self.assertIsNone(rr.small_answer("그러니까 내 말은 말이야"))
             cold = [{"role": "user", "content": "추워"}, {"role": "assistant", "content": "이불 덮고 계세요."}]
             self.assertEqual([rr.weather_topic(t, cold) for t in ("배고파", "심심해", "고마워", "그럼 뭐 먹지?", "그러게", "내일은?")], [False] * 4 + [True] * 2)
-            self.assertEqual(rr.again_answer("뭐라는겨", [{"role": "assistant", "content": "에이, 그럼 비빔밥 어떠세요?"}]), "다시 말씀드릴게요. 비빔밥 어떠세요?")
+            self.assertEqual(rr.again_answer("뭐라는겨", [{"role": "assistant", "content": "그럼 비빔밥 어떠세요?"}]), "다시 말씀드릴게요. 비빔밥 어떠세요?")
             self.assertEqual(self.reply("고마워", "천만에요. 또 궁금한 점 있으시면 언제든지 말씀해 주세요."), "천만에요. 언제든 불러 주세요.")
             rr._suggested.clear()
             menu = self.reply("저녁 메뉴", "콩나물국 어떠세요?")
@@ -486,7 +486,7 @@ class PcDialogue(unittest.TestCase):
 
     def test_menu_has_a_name(self):
         self.assertEqual(self.reply("배고파", "간단한 밥 어떠세요? 소화가 잘 되는 밥이에요.", "잔치국수 어떠세요?"), "잔치국수 어떠세요?")
-        for vague in ("소고기가 어떠세요?", "에이, 그럼 따뜻한 국물 요리 어떠세요?", "된장찌개 말고 고기 어떠세요?", "따뜻한 식사 한 끼 어떠세요?"):
+        for vague in ("소고기가 어떠세요?", "그럼 따뜻한 국물 요리 어떠세요?", "된장찌개 말고 고기 어떠세요?", "따뜻한 식사 한 끼 어떠세요?"):
             self.assertTrue(rr.PLAIN_FOOD.search(vague), vague)
         for named in ("비빔밥 어떠세요?", "소고기 무국 어떠세요?", "따뜻한 콩나물국 어떠세요?", "맑은 소고기국 어떠세요?", "생선구이 어떠세요?", "김밥 어떠세요?", "불고기 어떠세요?", "과일 샐러드 어떠세요?"):
             self.assertFalse(rr.PLAIN_FOOD.search(named), named)

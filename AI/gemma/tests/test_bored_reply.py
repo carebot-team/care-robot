@@ -70,7 +70,7 @@ class BoredReply(unittest.TestCase):
         rr._last_refusal_t, rr._refusal_count = rr.time.time(), 5   # 앞에서 활동을 여러 번 거절한 뒤
         self.reply("저녁 뭐 먹을까?", "따뜻한 된장찌개 어떠세요?")
         for said in ("싫어", "아니 저녁 메뉴 다른 거 된장찌개 말고", "싫어", "다른 거 추천해줘", "싫어"):
-            self.assertEqual(self.reply(said, "에이, 그럼 비빔밥은 어떠세요?"), "에이, 그럼 비빔밥은 어떠세요?")
+            self.assertEqual(self.reply(said, "그럼 비빔밥은 어떠세요?"), "그럼 비빔밥은 어떠세요?")
             self.assertIn(rr.FOOD_HINT, self.asked[0])
             self.assertIn("된장찌개", self.asked[0])
             self.assertNotIn(rr.BORED_HINT, self.asked[0])
@@ -179,7 +179,7 @@ class BoredReply(unittest.TestCase):
 
     def test_first_refusal_is_received_warmly(self):
         rr._last_refusal_t = 0.0
-        self.assertEqual(self.reply("싫어", "에이, 그럼 스트레칭은 어떠세요?"), "에이, 그럼 스트레칭은 어떠세요?")
+        self.assertEqual(self.reply("싫어", "그럼 스트레칭은 어떠세요?"), "그럼 스트레칭은 어떠세요?")
         self.assertIn(rr.REFUSE_HINT, self.asked[0])
         self.assertEqual(self.reply("싫어", "그럼 우리 손뼉 쳐 볼까요?"), "그럼 우리 손뼉 쳐 볼까요?")
         self.assertIn(self.reply("싫어"), rr.ASK_WISH)           # 세 번째에는 또 권하지 않고 여쭤본다

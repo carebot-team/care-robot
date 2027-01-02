@@ -94,6 +94,19 @@ class Greeting(unittest.TestCase):
             self.assertIsNone(rr.opener_key(calm, dict(calm, action=action)))
         self.assertEqual(rr.opener_key(calm, dict(calm, action="cover_face")), "cover_face")
 
+    def test_calls_the_registered_name(self):
+        with patch.object(rr, "USER_NAME", {"ga_bin": "가빈", "kim": "ga_bin"}.get):
+            self.assertTrue(self.greet(MANY).startswith("가빈님, "))
+            self.assertEqual(rr.slm_line("reply", CALM, "내 이름이 뭐야?", [], "네"), "가빈님이시잖아요. 잘 알고 있어요.")
+            self.assertIsNone(rr.called("kim"))             # 한글 이름이 아니면 부르지 않는다
+            self.assertIsNone(rr.called(None))
+            self.assertIn("뭐 드셨어요", rr.greet_reply_answer("응 먹었어", [{"role": "assistant", "content": "가빈님, 안녕하세요! 점심은 드셨어요?"}]))
+            for said in ("내가 누구야?", "나 누구게?", "너 내 이름 알아?"):
+                self.assertIn("가빈님", rr.who_am_i_answer(said, "ga_bin") or "", said)
+        self.assertIn(rr.who_am_i_answer("내 이름이 뭐야?", "ga_bin"), rr.NAME_NOT_KNOWN)
+        for said in ("네 이름이 뭐야?", "이름이 뭐야?", "내 손주 이름이 뭐야?", "내가 누구한테 전화했지?"):
+            self.assertIsNone(rr.who_am_i_answer(said, "ga_bin"), said)
+
     def test_strangers_are_met_for_the_first_time(self):
         stranger = dict(CALM, face={"identity": None})
         for _ in range(8):

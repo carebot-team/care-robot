@@ -148,6 +148,47 @@ class DailyTalk(unittest.TestCase):
         for said in ("우리 손주 이야기 하나 해줘", "친구 얘기 하나만 해줘", "내 이야기 하나 해 줄래", "내 이야기 좀 들어줘", "이야기하자", "하나 더", "이상해", "재미없어", "친구가 얘기 해줬어", "무슨 이야기 했더라"):
             self.assertIsNone(rt.story_answer(said, []), said)
 
+    def test_goes_on_with_what_mobi_offered(self):        # 1/2 "또 해 드릴까요?" → "해줘" → "어떤 것을 해 드릴까요?"
+        def after(line, said):
+            return self.reply(said, history=[{"role": "user", "content": "음"}, {"role": "assistant", "content": line}])
+        for said in ("해줘.", "응", "어, 해 줘", "그래 해봐"):
+            self.assertIn(after("다른 재미난 이야기 또 해 드릴까요?", said), rt.FUNNY_STORIES, said)
+        for said in ("다른 재미난 이야기 또 알려줘.", "재미있는 이야기 더 해줘"):
+            self.assertIn(self.reply(said), rt.FUNNY_STORIES, said)
+        for said in ("어, 내줘.", "응"):
+            self.assertIn("뭘까요?", after("수수께끼 하나 내 드릴까요?", said), said)
+        self.assertIn(after(rt.FUNNY_STORIES[0], "또 해줘"), rt.FUNNY_STORIES[1:])
+        for said in ("싫어", "아니", "저녁 먹었어"):
+            self.assertEqual(rt.go_ahead(said, [{"role": "assistant", "content": "이야기 하나 해 드릴까요?"}]), said)
+        self.assertEqual(rt.go_ahead("응", [{"role": "assistant", "content": "저녁은 드셨어요?"}]), "응")
+
+    def test_riddles(self):
+        self.addCleanup(rt._riddle.update, now=None, used=[])
+        line = self.reply("수수께끼 하나 내줘.")
+        self.assertTrue(line.startswith("좋아요") and line.endswith("뭘까요?"), line)
+        question, answers = rt._riddle["now"]
+        self.assertIn(self.reply("감자"), rt.RIDDLE_WRONG)
+        self.assertIn(f"'{answers[0][0]}' 자로", self.reply("힌트 줘"))
+        self.assertEqual(self.reply("뭐라고?"), question)
+        self.assertEqual(self.reply("어, 내줘."), question)
+        self.assertRegex(self.reply(answers[0] + "!"), "^딩동댕.*뭘까요\\?$")
+        answers = rt._riddle["now"][1]
+        self.assertRegex(self.reply("모르겠어"), f"^정답은 {answers[0]}(?:였|이었)어요.*뭘까요\\?$")
+        self.assertIn("여기까지", self.reply("그만할래"))
+        self.assertIsNone(rt.riddle_answer("감자"))
+        self.reply("수수께끼 내줘")
+        self.assertRegex(self.reply("가슴이 아파"), "119")       # 놀이보다 응급이 먼저다
+
+    def test_recipe_then_another_menu(self):              # 1/2 "화분에 물 주시는 건 어떠세요?"
+        rt._talking_food = True
+        self.addCleanup(setattr, rt, "_talking_food", False)
+        self.assertEqual(rt.idea_topic("레시피 알려줘"), (False, False, False))
+        self.assertTrue(rt.idea_topic("다른 것도 알려줘.")[2])
+
+    def test_asks_again_kindly(self):
+        for stiff in ("요청하신 내용이 불완전하여 뜻을 알 수 없습니다. 다시 말씀해 주시겠어요?", "말씀하신 내용이 불완전하여 정확한 답변을 드리기 어렵습니다."):
+            self.assertIn(self.reply("어 그게 거시기 뭐냐 그 위에", stiff), rt.ASK_ONCE_MORE)
+
     def test_first_words_match_the_reason(self):          # 1/2 얼굴을 가렸는데 Gemma가 "만나서 반가워요."
         st = {"present": True, "emotion": "neutral", "action": "cover_face", "event": ""}
         with patch.object(rt, "slm_chat_fit", lambda *args: "만나서 반가워요."), patch.object(rt, "slm_route", lambda: (rt.SLM_URL, False)):

@@ -39,8 +39,9 @@ class SeeAnswer(unittest.TestCase):
         photo = cv2.imencode(".jpg", np.full((480, 640, 3), 200, np.uint8))[1].tobytes()
         self.ask("이거 뭐야?", photo=photo)
         self.assertEqual([p["type"] for p in self.sent[0]["messages"][1]["content"]], ["image_url"] * 5 + ["text"])
-        self.ask("내 뒤에 누구 있어?", photo=photo)
-        self.assertEqual([p["type"] for p in self.sent[0]["messages"][1]["content"]], ["image_url", "text"])
+        for said in ("내 뒤에 누구 있어?", "이거 무슨 색이야?"):
+            self.ask(said, photo=photo)
+            self.assertEqual([p["type"] for p in self.sent[0]["messages"][1]["content"]], ["image_url", "text"], said)
 
     def test_other_questions_do_not_use_the_camera(self):
         for said in ("손에 힘이 없는데 왜 그러지?", "하늘은 무슨 색이야?", "너는 무슨 색 좋아해?", "내일 뭐 입고 나가지?", "뭐 먹을까?",

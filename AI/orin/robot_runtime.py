@@ -2517,6 +2517,9 @@ OFFLINE = [(re.compile(said), lines) for said, lines in (
     (r"잘 ?자|잘게|자야겠|자러", ["안녕히 주무세요."]),
     (r"^\W*(?:영화|드라마|연속극|바다|산|꽃|공연)(?:이|도|를)? ?(?:하나 ?|한 ?편 ?|좀 ?)?보고 ?싶(?:다|어|네|어요)\W*$", ["좋지요. 어떤 게 제일 보고 싶으세요?"]),      # 카나나 "같이 지내신 이야기 들려주실래요?"
     (r"몇 ?살|나이", ["저는 로봇이라 나이가 없어요."]),
+    (r"(?:내 ?말|목소리|소리)(?:이|가)? ?(?:잘 ?)?들(?:려|리니|리냐|려요)\W*$", ["네, 잘 들려요."]),
+    (r"(?:너|넌|너는|모비)[^.?!]{0,8}기분[^.?!]{0,4}(?:어때|어떠|어떻|좋)", ["저는 이렇게 이야기하니까 좋아요."]),
+    (r"(?:너|넌|너는|모비)[^.?!]{0,8}(?:사람|로봇|기계|진짜)[^.?!]{0,4}(?:야|이야|이니|니|냐)\W*$", ["저는 말동무 로봇이에요."]),
     (r"(?:전화|연락|소식)(?:가|이|도|를|을)? ?(?:통 ?|잘 ?|요즘 ?)?(?:안 ?(?:해|하|와|오|받)|없|뜸)", ["많이 기다려지시겠어요. 먼저 전화 한번 해 보시는 건 어떠세요?", "소식이 궁금하시겠어요. 별일 없으실 거예요."]),
     (r"쉬면 ?(?:돼|되|괜찮|나아|나을)", ["네, 편하게 쉬세요. 계속 불편하시면 꼭 말씀해 주세요."]),
     (r"샀(?:어|어요|지|네|다)\W*$", ["좋은 걸로 잘 고르셨겠어요.", "사 오시느라 애쓰셨어요."]),
@@ -3082,6 +3085,28 @@ def suggest(line, refusing, act):
     return line
 
 
+# 모르는 것은 모르겠다고 한다 (1/2 가빈). 묻는 말에만 붙인다
+ASKS = re.compile(r"\?\W*$|(?:뭐|뭘|누구|누가|어디|언제|왜|얼마|몇|무슨|어떤|어떻게)(?! ?(?:좀|라도|든|나 ))[^.!?]{0,14}(?:야|(?<!야)지|니|냐|나|까|어|해|돼|요|더라|대)\W*$")
+CHOOSING = re.compile(r"(?:할|만들|먹을|갈|볼|놀|살|입을|부를|탈|하)까(?:요)?\W*$")      # 모르는 것이 아니라 같이 고르자는 말
+HONEST = ("\n[규칙] 직접 보거나 듣지 않은 일, 상대의 집·가족·물건·약속, 지금 벌어지는 일을 물으면 짐작하지 말고 '그건 제가 잘 모르겠어요.'라고 하세요. "
+          "널리 알려진 상식과 계산은 아는 대로 짧게 답하되, 확실하지 않으면 모르겠다고 하세요.")
+NOT_ASKING = re.compile(r"\W*(?:모비야?\W*)?(?:진짜|정말|그래|그래요|응|어|네|뭐|왜|그치|그렇지|맞지|알겠지|알았지|있잖아|저기|여보세요)*\W*")
+DONT_KNOW = ["그건 제가 잘 모르겠어요.", "죄송해요, 그건 제가 잘 몰라요.", "그건 저도 잘 모르겠어요. 가족분께 한번 물어보시면 어떨까요?"]
+ASK_THING = re.compile(r"손에|들고|(?:이거|이게|이건|저거|저게|저건) ?(?:뭐|무슨|무엇)|무슨 색|입고|입은|몇 명|누가 있|누구 있|뭐 ?(?:가 ?)?(?:보여|보이)")
+CANNOT_SEE = ["지금은 제가 잘 안 보여요. 카메라 앞에서 한 번 더 보여 주시겠어요?"]
+
+
+def asks(text):
+    """답을 알아야 하는 물음인지. "진짜?", "그치?"처럼 맞장구로 묻는 말은 아니다"""
+    return bool(ASKS.search(text or "")) and not NOT_ASKING.fullmatch(text) and not CHOOSING.search(text)
+
+
+def blind_answer(text, st):
+    """카메라로 본 장면이 없는데 보이는 것을 물으시면. 아니면 None"""
+    seen = st and st.get("present") and st.get("event")
+    return in_turn(CANNOT_SEE) if not seen and ASK_THING.search(text or "") and ASKS.search(text) else None
+
+
 def pc_line(st, user_text, history, user_id, fallback):
     prompts, guide, unused_topics = pc_dialogue()
     recalled, sure = recall_answer(user_text, history), SURE.search(user_text) or MISSING_SAY.search(user_text) or ASK_ATE.fullmatch(user_text)
@@ -3159,6 +3184,10 @@ def pc_line(st, user_text, history, user_id, fallback):
         prompt = prompt.replace(prompts.SUGGEST, "")
     if any(DANGER_TALK.search(text) for text in [user_text, *(m["content"] for m in turns[-2:] if m["role"] == "user")]):
         system += SLM_EMERGENCY_GUIDANCE
+    if asks(user_text) and not (choosing or accepted or doing or looking or ate or system == prompts.IDENTITY):
+        if slm_route()[1] and not recalled:   # 작은 모델은 묻는 말에 자주 지어낸다. 정해 둔 답이 없으면 모르겠다고 한다
+            return offline_answer(user_text) or in_turn(DONT_KNOW)
+        system += HONEST
 
     hints = hints_for(user_text)
     feeling = INSULT_HINT in hints or SORRY_HINT in hints
@@ -3381,7 +3410,7 @@ def slm_line(kind, st, user_text, history, fallback):
                   or body_answer(user_text) or daily_answer(user_text)
                   or time_answer(user_text) or in_my_words(small_answer(user_text), user_text) or comfort_answer(user_text) or meal_answer(user_text) or weather_answer(user_text)    # 응급·기억·약·시각·날씨는 코드가 바로 대답
                   or proverb_answer(user_text)
-                  or moan_answer(user_text)
+                  or moan_answer(user_text) or blind_answer(user_text, st)
                   or again_answer(user_text, history)
                   or wrong_answer(user_text, history)
                   or name_answer(user_text, history)

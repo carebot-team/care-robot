@@ -41,6 +41,24 @@ class DailyTalk(unittest.TestCase):
         for said in ("문 닫았어", "창문 닫았어", "불 껐어", "아들이 왔어", "딸이 내일 온대", "화장실 어디 있어?", "나 어제 시장 갔어", "너 어디 있어?", "우리 집에 놀러 와", "병원 어디 있어?"):
             self.assertIsNone(rt.unknown_answer(said, []), said)
 
+    def test_says_it_does_not_know(self):
+        for said in ("저 산 이름이 뭐야?", "삼각형 넓이는 어떻게 구해", "김장은 언제 하지?", "저 가수 이름이 뭐더라"):
+            self.assertIn(self.reply(said, "벌써 3월이에요.", backup=True), rt.DONT_KNOW, said)      # 작은 모델에는 묻지 않는다
+        asked = []
+        with patch.object(rt, "slm_chat_fit", lambda messages, temperature: asked.append(messages[0]["content"]) or "한글을 만드신 분이에요."), \
+                patch.object(rt, "slm_route", lambda: (rt.SLM_URL, False)):
+            self.assertIn("한글", rt.slm_line("reply", None, "세종대왕이 누구야?", [], "네."))
+            rt.slm_line("reply", None, "오늘 병원 갔다 왔어", [], "네.")
+        self.assertTrue(asked[0].endswith(rt.HONEST) and not asked[1].endswith(rt.HONEST))
+        for said in ("뭐라도 먹어야지", "어디 좀 다녀왔어", "진짜?", "그치?", "우리 뭐 할까?", "오늘 시장 갔다 왔어"):
+            self.assertFalse(rt.asks(said), said)
+
+    def test_sees_nothing_without_a_scene(self):
+        for said in ("지금 내 손에 뭐 있어?", "이거 뭐야?", "내 옷 무슨 색이야?"):
+            self.assertIn(self.reply(said, "컵이에요."), rt.CANNOT_SEE, said)
+        seen = {"present": True, "emotion": "neutral", "action": "none", "event": "A person is holding a cup."}
+        self.assertIsNone(rt.blind_answer("지금 내 손에 뭐 있어?", seen))
+
     def test_film_is_not_a_person(self):
         self.assertIn("어떤 게", rt.offline_answer("영화 보고 싶다"))
 

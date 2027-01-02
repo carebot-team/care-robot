@@ -165,7 +165,8 @@ class BoredReply(unittest.TestCase):
             self.assertEqual(self.reply("심심해", said + "\n종이접기 해 보실래요?"), "종이접기 해 보실래요?")
         for said in ("편안하게 앉아 계세요.", "제가 옆에 있을게요.", "좋아하는 꽃 이야기 나눠 볼까요?"):
             self.assertEqual(rr.drop_unseen(said), said)
-        self.assertEqual(self.reply("이거 뭐야?", "손에 들고 계신 건 컵이에요."), "손에 들고 계신 건 컵이에요.")
+        seen = {"present": True, "emotion": "neutral", "action": "none", "event": "A person is holding a cup."}
+        self.assertEqual(self.reply("이거 뭐야?", "손에 들고 계신 건 컵이에요.", st=seen), "손에 들고 계신 건 컵이에요.")
         self.assertTrue(rr.cannot_do("네, 어르신. 제가 가까이 갈게요."))
 
     def test_admits_being_wrong(self):

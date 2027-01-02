@@ -1944,11 +1944,29 @@ MY_PAST = re.compile(r"(?:내가|나|난|제가) ?[^.?!]{0,8}?(?:뭐|뭘|무엇�
 NEVER_HEARD = ["그건 제가 못 들었어요. 기억나시는 것부터 천천히 말씀해 보세요.", "제가 그건 몰라요. 생각나시면 저한테 이야기해 주세요."]
 
 
+# 지금 자리에 있는 사람. 2027-01-02에 2027년 신년사 기사와 국무총리비서실 누리집에서 확인했다.
+# 바뀌면 이름과 날짜를 함께 고친다. 날짜가 지나면 옛 이름을 지금이라고 말하지 않고 모른다고 한다
+OFFICE_NOW = [(re.compile(r"대통령"), "지금 우리나라 대통령은 이재명 대통령이에요.", "2028-01-01"),
+              (re.compile(r"총리"), "지금 국무총리는 한성숙 총리예요.", "2027-07-01")]
+ASK_OFFICE = re.compile(r"(?:대통령|국무총리|총리)(?:님)?(?:이|은|는)? ?(?:이름이? ?|성함이? ?)?(?:지금 ?|요즘 ?|현재 ?)?(?:누구|누군|뭐|알아)")
+OTHER_OFFICE = re.compile(r"미국|중국|일본|러시아|북한|프랑스|독일|영국|외국|다른 ?나라|초대|첫|옛날|예전|지난|전직|전 ?대통령|역대|다음|\d+ ?대|때|부인|아들|딸|되고|될")
+
+
+def office_answer(text):
+    """"대통령이 누구야?"에 확인해 둔 이름. 다른 나라나 지난 사람이면 None"""
+    if not ASK_OFFICE.search(text or "") or OTHER_OFFICE.search(text):
+        return None
+    return next((line for office, line, until in OFFICE_NOW if office.search(text) and datetime.now().isoformat() < until), None)
+
+
 def unknown_answer(text, history):
     """모비가 보거나 들은 적이 없는 일을 물으실 때. 아니면 None"""
     text = text or ""
     if len(re.sub(r"\W", "", text)) > 24:
         return None
+    office = office_answer(text)
+    if office:
+        return office
     lines = next((lines for said, lines in UNKNOWN_TALK if said.search(text)), None)
     if lines is None and MY_PAST.fullmatch(text.strip()) and not any(m["role"] == "user" for m in history):
         lines = NEVER_HEARD                       # 앞에서 하신 말이 있으면 거기서 찾아 대답한다

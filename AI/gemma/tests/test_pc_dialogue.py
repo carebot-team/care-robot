@@ -388,7 +388,7 @@ class PcDialogue(unittest.TestCase):
         for said, word in (("너 이름이 뭐야?", "모비"), ("너는 뭘 할 수 있어?", "말동무"), ("손주가 상 받았대", "축하"), ("허리가 아파", "병원"), ("좀 어지러워", "앉거나"),
                            ("바보야", "속상"), ("고마워", "고마워"), ("안녕", "안녕"), ("잘 자", "주무세요"), ("밥은 먹었어?", "로봇이라"), ("나 오늘 시장 다녀왔어", "그러셨군요")):
             self.assertIn(word, self.reply(said, *off), said)
-        self.assertEqual(self.reply("대통령이 누구야?", *off), "그건 제가 잘 모르겠어요. 바뀌기도 하니까 뉴스에서 확인해 보시면 확실해요.")
+        self.assertIn("바뀌기도", self.reply("서울 시장이 누구야?", *off))
         for said in ("저녁 뭐 먹을까?", "싫어", "배고파"):
             line = self.reply(said, *off)
             self.assertTrue(any(food in line for food in rr.FOODS), line)
@@ -461,8 +461,8 @@ class PcDialogue(unittest.TestCase):
         self.assertRegex(self.reply("창문 닫았어", "창문 닫았어요."), "아늑|바람")
         self.assertRegex(self.reply("영감이 보고 싶네", "영감님이 곁에 있었으면 좋겠어요."), "보고 싶|그리우")
 
-    def test_president_is_simply_not_known(self):
-        self.assertIn("모르겠", self.reply("대통령이 누구야?", "어떤 나라의 대통령을 말씀하시는지 알려주시겠어요?"))
+    def test_asked_who_holds_an_office(self):
+        self.assertIn("모르겠", self.reply("서울 시장이 누구야?", "어느 도시의 시장을 말씀하시는지 알려주시겠어요?"))
 
     def test_mobi_does_not_offer_to_read(self):
         rr._suggested.append("책 한 권 읽어 보시는 건 어떠세요?")

@@ -437,6 +437,36 @@ def test_no_call_is_needed_after_a_fall(robot, monkeypatch):
     assert robot.rt.said[-1] == "대답:가까운 사람이 없어"
 
 
+def test_new_person_is_greeted_right_after_someone_known(robot, monkeypatch):
+    """아는 분께 인사한 지 얼마 안 됐어도, 가신 뒤 새로 온 분께는 인사한다."""
+    monkeypatch.setattr(talk, "STRANGER_KNOW_S", 0.6)
+    robot.rt.SAME_OPENER_GAP = 300
+    who = ["ga_bin"]
+    monkeypatch.setattr(robot.rt, "current_user_id", lambda st: who[0] if st else None)
+    seen = {"present": True, "emotion": "neutral", "action": "none", "face": {"visible": True}}
+    robot.node.observation = lambda: seen
+    robot.show_face()
+    robot.node.set_parameters([Parameter("proactive", value=True)])
+
+    def come(name):
+        who[0] = name
+        robot.node.people.came_at = time.time()
+        robot.node.people.pending = ("appear", seen)
+
+    come("ga_bin")
+    until(lambda: len(robot.rt.said) == 1)
+    come(None)
+    time.sleep(0.3)
+    assert len(robot.rt.said) == 1                         # 아직 누구인지 모른다
+    until(lambda: len(robot.rt.said) == 2)
+    come(None)                                             # 모르는 분이 들락날락해도 되풀이하지 않는다
+    time.sleep(1.2)
+    assert len(robot.rt.said) == 2
+    come("ga_bin")                                         # 잠깐 자리를 비웠던 아는 분
+    time.sleep(0.5)
+    assert len(robot.rt.said) == 2
+
+
 def test_small_talk_waits_longer_while_still_lying(robot, monkeypatch):
     monkeypatch.setattr(talk, "FALL_ALERT_S", 0.2)
     robot.node.after_fall = time.monotonic() - 1.0

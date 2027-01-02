@@ -45,6 +45,7 @@ class PeopleState:
         self.last_timeline = float("-inf")
         self.last_seen = float("-inf")
         self.left_at = float("-inf")          # 마지막으로 아무도 안 보이게 된 시각
+        self.came_at = float("-inf")          # 아무도 없다가 사람이 보이기 시작한 시각
         self.last_message = float("-inf")
         self.people = []
         self.state = None                     # {"present", "emotion", "action"}
@@ -72,6 +73,8 @@ class PeopleState:
             if state != self.state:
                 # 기존 Observer와 같음: 바로 직전 확정 상태와 비교해서 먼저 말 걸 이유를 정한다
                 key = self.opener_key(self.state, state)
+                if state["present"] and not (self.state and self.state["present"]):
+                    self.came_at = now
                 self.prev, self.state = self.state, state
                 if key:
                     self.pending = (key, self._st(state))

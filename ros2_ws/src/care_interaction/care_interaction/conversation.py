@@ -48,6 +48,7 @@ from care_perception.people_utils import SCENE_ACTIONS, SCENE_EVENT_MAX_CHARS
 EMOTION_MAX_AGE_S = 3.0
 FALL_RESULTS = (RobotAction.FALL_OK, RobotAction.FALL_HELP, RobotAction.FALL_URGENT, RobotAction.FALL_NO_RESPONSE)
 GREET_AGAIN_S = 3600.0   # 아는 분은 마지막으로 본 지 이만큼 지나야 다시 인사 (화장실에 다녀오신 정도로는 하지 않게)
+STRANGER_KNOW_S = 8.0    # 오신 지 이만큼 지나도 모르는 얼굴이면 처음 온 분으로 본다 (아는 얼굴을 확정하는 데 5~7초 걸린다)
 GREET_KNOW_S = 3.0       # 인사하기 전에 누구인지 알아볼 때까지 기다리는 시간 (켜자마자 아는 분께 처음 뵌 것처럼 인사하지 않게)
 FALL_OK_TEXT = "다행이에요. 불편한 곳이 생기면 바로 말씀해 주세요."
 # 혼자 사시는 분이 많아 가까운 분부터 찾으라고 하지 않는다 (1/2 "가까운 사람이 없어")
@@ -408,7 +409,7 @@ class Conversation(Node):
         def opener_ok(reason):
             """먼저 말 걸어도 되는지. 스스로 말 걸 때와 GREET 요청이 같은 간격 규칙을 쓴다."""
             now = time.time()
-            return (now - last_by_key.get(reason, 0.0) >= rt.SAME_OPENER_GAP
+            return ((reason == "appear" or now - last_by_key.get(reason, 0.0) >= rt.SAME_OPENER_GAP)
                     and now - last_opener > rt.PROACTIVE_COOLDOWN and now - last_talk > rt.QUIET_AFTER_TALK)
 
         def came_back_soon(st, times):
@@ -418,6 +419,12 @@ class Conversation(Node):
         def greeted(st):
             if rt.current_user_id(st):
                 last_greeted[rt.current_user_id(st)] = time.time()
+            else:
+                last_by_key["stranger"] = time.time()
+
+        def met_stranger_lately(st):
+            """모르는 분께 방금 인사했는지. 아는 분께 한 인사와 따로 센다 (1/2 가빈에게 인사한 뒤 5분 동안 새로 온 분께 인사하지 않았다)"""
+            return rt.current_user_id(st) is None and time.time() - last_by_key.get("stranger", 0.0) < rt.SAME_OPENER_GAP
 
         def answer(user_text):
             st = self.observation()
@@ -478,8 +485,8 @@ class Conversation(Node):
                     if not greet:
                         self.get_logger().info("인사 요청 건너뜀 · 얼굴이 보이지 않음")
                         continue
-                    if action.type == RobotAction.GREET and came_back_soon(st, last_greeted):
-                        self.get_logger().info("인사 요청 건너뜀 · 1시간 안에 인사한 분")
+                    if action.type == RobotAction.GREET and (came_back_soon(st, last_greeted) or met_stranger_lately(st)):
+                        self.get_logger().info("인사 요청 건너뜀 · 얼마 전에 인사한 분")
                         continue
                     key, history = session(st)
                     if action.type == RobotAction.CHECK_ON:
@@ -494,7 +501,6 @@ class Conversation(Node):
                     else:
                         line, t_line = self.say("opener", st, "", history, opener="appear")
                         greeted(st)
-                        last_by_key["appear"] = time.time()
                     history.append({"role": "assistant", "content": line})
                     memory.keep(key, history)
                     write("낙상안부" if action.type == RobotAction.CHECK_ON else "인사", st, "", line, t_line)
@@ -518,6 +524,14 @@ class Conversation(Node):
                         pending, last_trend_opener = ("trend_down", st_now), now
                     elif rt.face_mood(st_now) and rt.face_mood(st_now)[0] == "down":
                         pending, last_trend_opener = ("trend_down", st_now), now
+                if pending and pending[0] == "appear" and st_now and st_now["present"]:
+                    if last_talk > self.people.came_at:
+                        pending = None         # 오셔서 벌써 이야기를 나눴다
+                    elif not opener_ok("appear") or (
+                            not rt.current_user_id(st_now) and now - self.people.came_at < STRANGER_KNOW_S):
+                        with self.people.lock:
+                            self.people.pending = self.people.pending or pending   # 아직 이르면 잊지 않고 조금 뒤에 인사한다
+                        pending = None
                 if pending and pending[0] == "appear" and opener_ok("appear"):
                     st_now, greet = self.wait_to_know()
                     if st_now is None or not st_now["present"]:
@@ -532,6 +546,9 @@ class Conversation(Node):
                         pending = None
                     elif came_back_soon(st_now, last_seen):
                         self.get_logger().info("인사하지 않음 · 잠깐 자리를 비웠던 분")
+                        pending = None
+                    elif met_stranger_lately(st_now):
+                        self.get_logger().info("인사하지 않음 · 얼마 전에 모르는 분께 인사함")
                         pending = None
                     else:
                         pending = ("appear", st_now)

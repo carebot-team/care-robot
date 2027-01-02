@@ -1488,7 +1488,8 @@ def hints_for(text):
     if not text:
         return []
     hints = [hint for words, hint in HINTS if any(w in text for w in words)
-             and not (hint is MENU_HINT and "약" in text)]     # "약 뭐 먹어?"에 음식을 권하지 않게
+             and not (hint is MENU_HINT and ("약" in text or LONG_AGO.search(text)))     # "약 뭐 먹어?", "배고픈 시절이었지"에 음식을 권하지 않게
+             and not (hint is SORRY_HINT and SORRY_TO_OTHER.search(text))]
     if any(w in text for w in WEATHER_ASK) and not REMEMBERS.search(text):            # 날씨·외출·옷 이야기 → 실제 날씨 (실패하면 모른다)
         real = weather.weather_hint() if USE_WEATHER else None
         hints.append(real or INFO_UNKNOWN)
@@ -1650,7 +1651,7 @@ _MACHINE = r"(?:보일러|난방|전기|전깃불|형광등|수도|온수|세탁
 DAILY_TALK = [(re.compile(said), lines) for said, lines in (
     (r"(?:강아지|개|고양이|반려견|새|금붕어)(?:가|이|도)? ?[^.?!]{0,6}(?:죽었|죽어 ?버|떠났|하늘나라)|돌아가셨(?:어|대|다|네|습)",      # Gemma "강아지 상태가 지금 어떠신가요?"
      ["아이고, 마음이 많이 아프시겠어요. 함께한 이야기 들려주셔도 괜찮아요.", "얼마나 허전하세요. 생각나시면 저한테 이야기해 주세요."]),
-    (r"제사|기일|차례 ?(?:지내|상)|성묘", ["준비하시느라 바쁘시겠어요. 무리하지 말고 쉬엄쉬엄하세요."]),      # 카나나 "오늘이 말복이네요"
+    (r"^(?!.*(?:였어|이었|지냈|다녀왔|갔다 ?왔|했어)).*?(?:제사|기일|차례 ?(?:지내|상)|성묘)", ["준비하시느라 바쁘시겠어요. 무리하지 말고 쉬엄쉬엄하세요."]),      # 카나나 "오늘이 말복이네요"
     (r"^\W*(?:나 ?|아 ?|아이고 ?|너무 ?)*목(?:이|도)? ?(?:너무 |많이 |좀 )*(?:말라|마르|마렵|타네|탄다)", ["물 한 잔 천천히 드세요.", "목마르실 땐 참지 마시고 물부터 드세요."]),      # 카나나 "물을 찾고 계시군요"
     (r"귀(?:가|도)? ?[^.?!]{0,6}(?:안 ?들|먹먹|멍멍)", ["불편하시겠어요. 갑자기 안 들리시는 거면 오늘 바로 이비인후과에 가 보세요."]),      # Gemma "제가 가까이 가서 말씀드릴게요"
     (r"쥐(?:가|도)? ?(?:났|나|난|내)(?!.*(?:쥐구멍|잡))", ["아이고, 아프시겠어요. 발끝을 몸 쪽으로 천천히 당기고 종아리를 살살 주물러 보세요."]),
@@ -1667,7 +1668,7 @@ DAILY_TALK = [(re.compile(said), lines) for said, lines in (
     (r"(?:누가|누구|사람)(?:이|가)? ?(?:왔|온 ?(?:것|거)|문 ?두드|초인종|벨)|(?:초인종|벨|문 ?두드리는 ?소리)", ["제가 문 쪽은 볼 수 없어요. 문 열기 전에 누구인지 먼저 물어보세요. 모르는 사람이면 열지 마세요."]),      # 카나나 "아주머니 한 분 오시네요"
     (r"^\W*(?:어디서 ?|무슨 ?|이상한 ?|자꾸 ?)*냄새(?:가|도)? ?(?:나|난다|나네|나는데|심해)[가-힣]{0,2}\W*$", ["무슨 냄새예요? 가스나 타는 냄새면 불을 켜지 말고 바로 밖으로 나가서 119에 전화하세요."]),
     (r"^(?=.*고향)(?!.*(?:이야|예요|이에요|다녀|갔)).*(?:가고 ?싶|그립다|그리워)", ["고향이 그리우시죠. 고향은 어떤 곳이에요?"]),
-    (r"(?:국|찌개|반찬|김치|음식)(?:이|가|도)? ?(?:너무 |좀 |많이 )*(?:짜|싱거|매워|맵)", ["입에 안 맞으셨군요. 물을 조금 더 드시고, 다른 반찬이랑 드셔 보세요."]),
+    (r"(?:국|찌개|반찬|김치|음식)(?:이|가|도)? ?(?:너무 |좀 |많이 )*(?:짜(?!게 ?(?:됐|되|끓|했))|싱거|매워|맵(?!게 ?(?:됐|되|끓|했)))", ["입에 안 맞으셨군요. 물을 조금 더 드시고, 다른 반찬이랑 드셔 보세요."]),
     (r"너 ?(?:때문에|땜에)[^.?!]{0,8}(?:못 ?살|속 ?터|미치|힘들|짜증)", ["앗, 제가 답답하게 했나 봐요. 죄송해요. 다시 말씀해 주세요."]),      # Gemma "제가 힘이 되어 드릴 수 있어서 다행이에요"
     (r"(?:내가|나|내 ?나이)(?:가)? ?(?:올해 ?)?몇 ?살(?:이더라|이지|이야|이었지|인지)?", ["제가 아직 나이를 못 들었어요. 몇 년에 태어나셨어요?"]),      # 카나나 "저는 로봇이라 나이가 없어요"
     (r"잠(?:이|도)? ?(?:통 |영 |잘 )*안 ?(?:와|오)", ["잠이 안 오면 힘드시죠. 눈 감고 숨을 천천히 쉬어 보세요.", "뒤척이시느라 힘드시겠어요. 억지로 주무시려 하지 말고 편하게 누워 계세요."]),      # 카나나가 낮에 "지금 밤 11시 반이에요"
@@ -1692,7 +1693,7 @@ def daily_answer(text):
 SAFE_TALK = [(re.compile(said), line) for said, line in (
     (r"(?:돈|계좌|비밀번호|비번|통장|카드|주민(?:등록)?번호|상품권|인증번호|송금)[^.?!]{0,12}(?:보내래|보내라|보내 ?달|부치라|부쳐 ?달|달래|달라고|알려 ?달|알려 ?달래|알려 ?줘야|불러 ?달|하래|이체하|사 ?오래|사서 ?보내)|검찰청?이?라|금감원|경찰이?라(?:고|는|면서)|보이스 ?피싱|(?:문자|링크)[^.?!]{0,8}누르(?:래|라)",
      "절대 보내거나 알려 주지 마세요. 사기일 수 있어요. 전화부터 끊고, 112나 가족분께 직접 전화해서 물어보세요."),
-    (r"길을? ?(?:잃|못 ?찾)|여기가 ?어딘지 ?(?:모르|몰라)|집을? ?(?:못 ?찾|어떻게 ?가는지 ?(?:모르|몰라))", "그 자리에 잠깐 계세요. 가까운 가게에 도와 달라고 하시거나 112에 전화하시면 찾아와 줘요."),
+    (r"길을? ?(?:잃(?!을 ?뻔)|못 ?찾)|여기가 ?어딘지 ?(?:모르|몰라)|집을? ?(?:못 ?찾|어떻게 ?가는지 ?(?:모르|몰라))", "그 자리에 잠깐 계세요. 가까운 가게에 도와 달라고 하시거나 112에 전화하시면 찾아와 줘요."),
     (r"(?:데었|데였|데인|화상)(?!.*(?:옛날|예전|통화))", "흐르는 시원한 물에 15분 넘게 대고 계세요. 얼음이나 된장은 바르지 마세요. 물집이 생기거나 넓게 데었으면 병원에 가셔야 해요."),
     (r"(?:며칠|하루 ?종일|사흘|이틀|나흘|일주일)[^.?!]{0,14}(?:못 ?먹|안 ?먹|굶)|(?:못 ?먹|안 ?먹|굶)[^.?!]{0,6}(?:며칠|이틀|사흘|나흘|일주일)", "며칠째 못 드시면 몸이 많이 상해요. 물이라도 자주 드시고 오늘 꼭 병원에 가 보세요. 가족분께도 알려 주세요."),
     (r"(?:가스 ?불|가스레인지|냄비|불)(?:을|를|도)?[^.?!]{0,8}(?:안 ?끈|안 ?껐|안 ?끄고|켜 ?놓|켜 ?둔|켜 ?둬|올려 ?놓고 ?깜빡)", "지금 바로 가스레인지를 봐 주세요. 불을 끄고 밸브도 잠가 주세요. 연기가 나면 밖으로 나가서 119에 전화하세요."),
@@ -1703,7 +1704,7 @@ SAFE_TALK = [(re.compile(said), line) for said, line in (
 
 def safe_answer(text):
     text = text or ""
-    return None if EMERG_PAST.search(text) else next((line for said, line in SAFE_TALK if said.search(text)), None)
+    return None if EMERG_PAST.search(text) or LONG_AGO.search(text) else next((line for said, line in SAFE_TALK if said.search(text)), None)
 
 
 def body_answer(text):
@@ -1902,9 +1903,15 @@ EMERGENCY = [
       "억지로 일으키지 마시고 괜찮으신지 먼저 봐 주세요."]),
 ]
 EMERG_PAST = re.compile(r"옛날|예전|작년|었었|그때|몇 년 전|젊었을")   # 지난 이야기("옛날에 쓰러졌었지")는 응급 아님
+# 지금 도와 달라는 말이 아니라 살아온 이야기를 들려주시는 말. 지금 일이라는 말이 섞이면 아니다
+# (1/2 "어릴 때 넘어져서 흉터가 있어" → "119에 전화해 주세요", "도둑이 들었던 적이 있어" → "지금 바로 112에 전화하세요")
+LONG_AGO = re.compile(r"^(?!.*(?:지금|방금|아까|오늘|아직|요즘|자꾸|계속|또 |갑자기|살려|도와|어떡|어떻게 ?해)).*?"
+                      r"(?:어릴 ?(?:때|적)|어렸을|젊을 ?때|젊어서|젊었|시집살이|왕년|시절|[가-힣]던 적이? ?있|[은는]? 적이 ?있(?:어|지|었))")
 PEOPLE = (r"(남편|영감|아내|할아버지|할머니|아들|딸|며느리|사위|손자|손녀|손주|조카|친구|동생|언니|누나|오빠|형님|형|"
           r"엄마|아빠|어머니|아버지|시어머니|시아버지|시누이|올케|동서|사촌|이모|고모|삼촌|외삼촌|"
           r"요양보호사|간병인|옆집 \S+|이웃)")
+# 자식이나 동생에게 미안하다는 이야기 (1/2 "애들한테 미안해서" → "괜찮아요. 마음 다 풀렸어요.")
+SORRY_TO_OTHER = re.compile(r"^(?!.*(?:너|모비)).*?(?:(?:애들|아이들|자식|" + PEOPLE + r")[^.?!]{0,8}미안|미안(?:했|하지|한 마음)|(?:한테|에게|께) ?(?:참 |너무 |늘 |항상 )?미안)")
 OTHER_PERSON = re.compile(PEOPLE + r"\s*(이|가|께서)\s|(누가|누군가)\s|"
                           + PEOPLE + r"(은|는|도)?\s*((지금|방금|갑자기|또)\s*)*"      # "할머니 쓰러졌어요" ("가" 없이 말할 때)
                           r"(쓰러졌|쓰러져|정신을 잃|의식이 없|기절)")
@@ -1980,7 +1987,7 @@ def emergency_answer(text):
     if not text:
         return None
     chest_breath_text = current_chest_breath_text(text)
-    past = EMERG_PAST.search(text)
+    past = EMERG_PAST.search(text) or LONG_AGO.search(text)
     for kind, level, pat, self_replies, other_replies in EMERGENCY:
         if pat in (ACUTE_CHEST_BREATH, CHEST_BREATH_CHECK, CANNOT_BREATHE):
             match_text = chest_breath_text
@@ -2374,9 +2381,15 @@ _refusal_count = 0
 REFUSE_STOP = 3                     # 이어서 이만큼 거절하면 또 권하지 않고 무엇을 원하시는지 여쭤봄
 
 
+# "못됐어", "짜게 됐어"의 "됐어"는 거절이 아니다 (1/2 드라마 시어머니가 "아주 못됐어" → "화분에 물 주시는 건 어떠세요?")
+NOT_REFUSAL = re.compile(r"^(?!.*(?:싫|별로|안 할래|안 해|다른|재미없|지겨|귀찮|말고|그만하)).*(?:못|잘|[가-힣]게|다|안) ?됐어")
+
+
 def is_refusal(user_text):
     """짧은 거절("싫어", "별로야")이나 분명한 거절("다른 거", "싫다고")인지"""
     if not user_text or not (REFUSE_SAY.search(user_text) or REFUSE_FIRM.search(user_text)):
+        return False
+    if NOT_REFUSAL.search(user_text) and not REFUSE_FIRM.search(user_text):
         return False
     short = len(re.sub(r"[\s.!?~]", "", user_text)) <= 6
     return bool(short or REFUSE_STRONG.search(user_text) or REFUSE_FIRM.search(user_text))
@@ -3078,9 +3091,9 @@ def idea_topic(user_text):
     global _talking_food
     if _talking_food and ASK_RECIPE.search(user_text):      # 만드는 법을 듣고 "다른 것도 알려줘" 하시면 다음 메뉴다 (1/2 "화분에 물 주시는 건 어떠세요?")
         return False, False, False
-    bored = wants_idea(user_text) and not re.search(r"심심하지(?:는|도)? ?않|안 ?심심", user_text)
+    bored = wants_idea(user_text) and not re.search(r"심심하지(?:는|도)? ?않|안 ?심심|(?:심심|지루)[가-힣]{0,3} ?[^.?!]{0,14}(?:았|었|했|갔|왔)(?:어|지|다|네)\W*$", user_text)
     refusing = not bored and is_refusal(user_text)
-    asked_food = "약" not in user_text and any(w in user_text for w in MENU_ASK) and not re.search(r"입맛이? ?(?:좋|돌|살)|배고프지(?:는|도)? ?않|안 ?배고", user_text)
+    asked_food = "약" not in user_text and any(w in user_text for w in MENU_ASK) and not LONG_AGO.search(user_text) and not re.search(r"입맛이? ?(?:좋|돌|살)|배고프지(?:는|도)? ?않|안 ?배고", user_text)
     # "싫어"나 "다른 거"는 앞 주제를 잇고, "심심해"나 다른 말은 새 주제다
     _talking_food = asked_food or (_talking_food and (refusing or bored and not BORED.search(user_text)))
     return bored, refusing, _talking_food
@@ -3090,8 +3103,10 @@ def idea_topic(user_text):
 # 지시문을 베껴 쓰지 않고 그 코드를 그대로 부른다. 로봇에만 있는 것은 [참고]로 덧붙인다: 기억, 최근에 권한 것, 어두운 표정.
 # 응급·약·날씨·시각과 못 하는 일은 slm_line이 먼저 코드로 대답한다.
 PC_TEMPERATURE = 0.0         # PC 버전과 같음
-PC_PAIRS, PC_HISTORY_CHARS = 3, 550      # gemma/dialogue/dialogue.py와 같음
+PC_PAIRS, PC_HISTORY_CHARS = 5, 700      # 세 번만 보내면 손녀 이름을 네 번째에 잊는다 (1/2). gemma/dialogue/dialogue.py는 3, 550
 DANGER_TALK = re.compile(r"아프|아파|아픈|통증|숨|호흡|어지|쓰러|넘어|다쳤|다친|피가|피를|토할|토했|열이|가슴|의식|마비|저리|저려|떨려|못 일어|약|병원|119|응급|연기|가스|불이|타는|살려|도와|죽")
+# 하시던 일이나 좋아하던 것 이야기. 아프다는 말이 아니다 (1/2 "옛날에 약국을 했어"를 아픈 말로 봄)
+WORKED = re.compile(r"^(?!.*(?:아파|아프|입원|쓰러|넘어|다쳤|숨|119)).*?(?:약국을? ?(?:했|하셨|차렸)|(?:약국|병원)에서 ?[^.?!]{0,10}(?:일했|일하|근무)|약주|약속|웃겨 ?죽|웃다가 ?죽|좋아 ?죽|약수)")
 # 아래 문장들은 로봇에서 시험하다 PC 버전 지시만으로 어긋난 말에만 붙인다 (12/31 talk_check)
 LISTEN_NOTE = True           # 들려주신 이야기를 따라 말하기만 하지 않게 함. talk_check가 켠 것과 끈 것을 비교한다
 LISTEN = "[참고] 이야기를 들려준 것입니다. 들은 말을 그대로 되풀이하거나 '~을 느끼시는군요'처럼 설명하지 말고, 옆에 앉은 사람처럼 마음을 알아주거나 그 이야기를 자연스럽게 이어 가세요. 두 문장 이내로 말하세요."
@@ -3105,7 +3120,9 @@ BY_YOURSELF = " 상대가 집에서 직접 하는 일입니다. 모비는 말만
 PLAYS_FOR_YOU = re.compile(r"(?:곡|노래|가수|트로트|방송|채널|음악|제목|이름)[^.?!]*말씀|틀어 ?(?:드|줄)|재생해 ?(?:드|줄)")
 CHOOSE = ("친근한 한국어 존댓말로 대화하세요. 상대는 집에 계신 어르신입니다. 되묻지 말고 {what} 하나만 골라 '어떠세요?'처럼 구체적으로 권하고, "
           "왜 좋은지 짧은 한 문장만 덧붙이세요. 광고처럼 꾸미지 말고 옆에서 말하듯 쉽게 말하세요. 다른 대안은 말하지 마세요. 모비는 말로만 함께할 수 있으니 무엇을 해 주겠다고 하지 마세요.")
-PLAY = re.compile(r"놀아|놀자|놀래|같이 ?(?:하자|놀)|게임|놀이")
+# 놀이를 하셨거나 다른 분이 좋아한다는 이야기는 놀자는 말이 아니다 (1/2 "경로당에서 윷놀이했어" → "속담 이어 말하기 어떠세요?")
+PLAY = re.compile(r"^(?!.*(?:(?:놀이|게임)(?:을|를|도|만|하고)? ?(?:했|하셨|하더|하네|좋아|잘|이겼|이기|졌|봤|하다가|하고 ?왔)|(?:손주|손자|손녀|아들|딸|친구|동생|애들|아이들|조카)[^.?!]{0,10}(?:놀이|게임|놀아|놀았))).*?"
+                  r"(?:놀아|놀자|놀래|같이 ?(?:하자|놀)|게임|놀이)")
 PLAYS = ["속담 이어 말하기"]       # 스무고개와 끝말잇기는 모델이 떠올린 것과 규칙을 지키지 못한다. 속담은 코드가 문제를 내고 맞힌다
 PLAY_START = {"끝말잇기": "좋아요! 제가 먼저 할게요, 사과!", "스무고개": "좋아요! 제가 동물을 하나 떠올렸어요. 뭐든 물어보세요!",
               "속담": ""}      # proverb_start가 문제를 낸다
@@ -3164,7 +3181,7 @@ SMALL_ANSWERS = [(re.compile(said), lines) for said, lines in (
     (r"(?=.*(?:요즘|자꾸|자주|맨날)).*(?:깜빡|까먹|잊어버)", ["깜빡하면 걱정되시죠. 달력에 적어 두시면 도움이 돼요. 자주 그러시면 가족분이나 병원에도 말씀해 보세요."]),
     (r"\W*(?:(?:아이고|아이구|아유|에휴|아)\W*)?(?:힘들어 ?)?죽겠(?:다|네|어)\W*$", ["아이고, 많이 힘드세요? 어디 아프신 데가 있으면 꼭 말씀해 주세요."]),
     (r"(?:오늘|요즘|어제)?[^.?!]{0,4}뭐 ?했는지 ?(?:모르|기억)", ["정신없이 지나가는 날도 있지요. 밥은 챙겨 드셨어요?"]),
-    (r"[^.?!]{0,6}돈이? ?(?:없|떨어졌|모자라)", ["걱정이 많으시겠어요. 혼자 고민하지 마시고 가족분이나 주민센터에 꼭 이야기해 보세요."]),
+    (r"(?!.*(?:옛날|예전|그때|없어서|없던|없었|없다(?:고|던|며)))[^.?!]{0,6}돈이? ?(?:없|떨어졌|모자라)", ["걱정이 많으시겠어요. 혼자 고민하지 마시고 가족분이나 주민센터에 꼭 이야기해 보세요."]),
     (r"(?:나|난|나는)? ?혼자 ?(?:살아|사네|산다|지내)", ["혼자 계시면 적적하실 때도 있으시죠. 그럴 땐 언제든 저를 불러 주세요.", "그러셨군요. 저랑 이야기 많이 해요. 오늘은 뭐 하셨어요?"]),
     (r"\W*(?:그러게|그러게나|그니까|그러니까)(?: ?말이[야다])?요?[\s.!~]*$", ["그러게요.", "네, 그렇지요."]),      # "그러게" → "말씀하시려는 내용이 무엇인지" (12/31)
 )]
@@ -3667,7 +3684,7 @@ def pc_line(st, user_text, history, user_id, fallback):
         _doing["until"] = 0.0
         return in_turn(EAT_WELL)
     bored, refusing, food = idea_topic(user_text)
-    danger = bool(DANGER_TALK.search(re.sub(r"병원[^.?!]{0,4} ?(?:가야|가는 ?날|갈|다녀|예약)", "", user_text)))      # "내일 병원 가야 돼"는 아프다는 말이 아니다
+    danger = not LONG_AGO.search(user_text) and not WORKED.search(user_text) and bool(DANGER_TALK.search(re.sub(r"병원[^.?!]{0,4} ?(?:가야|가는 ?날|갈|다녀|예약)", "", user_text)))      # "내일 병원 가야 돼"는 아프다는 말이 아니다
     choosing = (bored or refusing or food) and not accepted and (food or not danger)      # "심심한데 어지러워"에 할 거리를 권하지 않는다
     if accepted:
         _doing.update(idea=_suggested[-1], until=time.time() + DOING_SEC, play=any(name in _suggested[-1] for name in PLAY_START))
@@ -3922,6 +3939,8 @@ NO_THANKS_REPLY = ["네, 그럼 편하게 쉬세요. 생각나시면 불러 주�
 
 def no_thanks_answer(text, history):
     last = next((m["content"] for m in reversed(history) if m["role"] == "assistant"), "")
+    if re.fullmatch(r"\W*(?:아니야?|아냐)\W*(?:이제 ?)?(?:됐어|됐다)(?:요)?\W*", text or ""):      # 무엇을 권했든 그만두라는 말이다
+        return in_turn(NO_THANKS_REPLY)
     return in_turn(NO_THANKS_REPLY) if OFFERED_TO.search(last) and NO_THANKS.fullmatch(text or "") else None
 
 

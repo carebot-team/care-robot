@@ -52,11 +52,10 @@ class PcDialogue(unittest.TestCase):
     def test_sends_exactly_what_the_pc_version_sends(self):
         calm = {"present": True, "emotion": "neutral", "action": "none", "event": "A person holding a cup", "qwen_scene": True,
                 "robot_emotion": ("happy", 0.5, 0.9)}
-        for said in ("오늘 좀 외롭네", "손주가 상 받았대", "그걸로 뭐 만들까?", "너는 누구야?"):
+        for said in ("김치찌개 끓이는 법 알려 줘", "너는 누구야?"):      # 길게 답할 말과 소개만 PC 버전 지시 그대로
             rr._suggested.clear()
             rr._reply_count.clear()
-            with patch.object(rr, "LISTEN_NOTE", False):
-                self.reply(said, "그러셨군요. 이야기 더 들려주세요.", history=ROBOT, st=calm)
+            self.reply(said, "그러셨군요. 이야기 더 들려주세요.", history=ROBOT, st=calm)
             system, prompt, turns = dialogue_request(said, PC)
             self.assertEqual(self.asked[0], [{"role": "system", "content": system}, *turns, {"role": "user", "content": prompt}], said)
 
@@ -131,7 +130,18 @@ class PcDialogue(unittest.TestCase):
             self.assertEqual(self.asked[0][1:-1], rr.COMPANION_TALK, said)
             self.assertEqual(self.asked[0][-1]["content"], said)
             self.assertNotIn("활동 추천을 요청하면", self.asked[0][-1]["content"], said)
-        for said in ("내가 어디 갔다고 했지?", "안녕", "이걸로는...", "아니 그게 아니고", "허리가 아파", "너 이름이 뭐야?", "대통령이 누구야?"):
+        # 짧은 대답도 말동무로 답한다 (1/2 "은주야" → "혹시 저에게 어떤 질문을 하고 싶으신 건가요? 좀 더 구체적으로")
+        for said in ("은주야", "삼십 년", "엄청", "닫았어", "이걸로는...", "아니 그게 아니고", "허리가 아파", "하늘은 왜 파래?"):
+            self.reply(said, "그러셨어요? 좋으셨겠어요.")
+            self.assertTrue(self.asked[0][0]["content"].startswith(rr.COMPANION), said)
+        self.reply("허리가 아파", "많이 불편하세요?")
+        self.assertIn(rr.SLM_EMERGENCY_GUIDANCE, self.asked[0][0]["content"])
+        self.reply("하늘은 왜 파래?", "햇빛이 공기에 흩어져서 그래요.")
+        self.assertIn(rr.HONEST, self.asked[0][0]["content"])
+        for said in ("안녕", "안녕하세요"):                # "안녕히 계세요"라고 했다 (1/2)
+            self.assertRegex(self.reply(said, "안녕히 계세요. 편안한 저녁 시간 보내세요."), "^안녕하세요", said)
+            self.assertEqual(self.reply(said, "안녕하세요! 반가워요."), "안녕하세요! 반가워요.", said)
+        for said in ("내가 어디 갔다고 했지?", "너 이름이 뭐야?", "대통령이 누구야?"):
             self.reply(said, *["말씀해 주세요."] * 2)
             self.assertFalse(self.asked and self.asked[0][0]["content"].startswith(rr.COMPANION), said)
         for said in ("영감이 보고 싶네", "손주가 보고 싶다", "엄마 생각나네"):
@@ -247,7 +257,7 @@ class PcDialogue(unittest.TestCase):
         for said in ("화나", "졸려", "배불러", "강아지가 짖어", "너 귀엽다", "나 오늘 예뻐?", "내일 병원 가야 돼"):
             self.reply(said, "그러셨어요? 좋으셨겠어요.")
             self.assertTrue(self.asked[0][0]["content"].startswith(rr.COMPANION), said)
-        for said in ("하늘은 왜 파래?", "김치찌개 어떻게 끓여?"):
+        for said in ("편지 쓰는 법 알려 줘", "김치찌개 어떻게 끓여?"):
             self.reply(said, "네, 말씀드릴게요. 잠시만요.")
             self.assertFalse(self.asked[0][0]["content"].startswith(rr.COMPANION), said)
         with patch.object(rr, "USE_WEATHER", True):

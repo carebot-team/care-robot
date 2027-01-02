@@ -1944,7 +1944,7 @@ UNKNOWN_TALK = [(re.compile(said), lines) for said, lines in (
     (PEOPLE + r"(?:이|가|은|는|도)? ?(?:지금 ?|오늘 ?)?(?:언제 ?(?:온|와|오)|어디 ?(?:갔|있|야|가)|뭐 ?(?:해|하)|왜 ?안 ?(?:와|오))[가-힣 ]{0,5}\W*$",
      ["그건 제가 몰라요. 전화해서 직접 물어보시는 게 제일 좋아요."]),      # 카나나 "벌써 3월 중순이에요", "오늘따라 더 안 보이세요"
     (PEOPLE + r"(?:이|가|은|는)? ?몇 ?살(?:이지|이더라|이야|인가|이었지)", ["제가 아직 못 들었어요. 몇 살이에요?"]),
-    (r"^(?!.*(?:여기|너|넌|병원|약국|화장실|어디 ?(?:아프|가)))\W*(?:내 ?|우리 ?)?[가-힣]{1,7}(?: ?[가-힣]{1,4})?(?:이|가|은|는|을|를)? ?어디(?:다|에|로)? ?(?:있|갔|뒀|놨|두었|놓았)(?:어|지|니|냐|나|더라|을까)(?:요)?\W*$",
+    (r"^(?!.*(?:여기|너|넌|병원|약국|화장실|어디 ?(?:아프|가)|제주|독도|울릉|부산|서울|대구|인천|광주|대전|울산|강릉|경주|전주|여수|속초|백두산|한라산|설악산|지리산|미국|일본|중국|베트남|[가-힣](?:공원|해수욕장|역|궁)(?:은|는|이|가)? ?어디))\W*(?:내 ?|우리 ?)?[가-힣]{1,7}(?: ?[가-힣]{1,4})?(?:이|가|은|는|을|를)? ?어디(?:다|에|로)? ?(?:있|갔|뒀|놨|두었|놓았)(?:어|지|니|냐|나|더라|을까)(?:요)?\W*$",
      ["저는 못 봤어요. 마지막으로 쓰신 데부터 천천히 찾아보세요."]),      # 카나나 "찾으려고 보니 안 보이네요"
     (r"(?:병원|예약|진료|검진)[^.?!]{0,8}언제(?:지|야|더라|였지|니|예요)", ["저는 예약을 볼 수 없어요. 달력을 보시거나 병원에 전화해서 물어보세요."]),
     (r"^\W*(?:모비야?\W*)?(?:너는?|넌|너도|모비는)? ?(?:가족|엄마|아빠|부모님?|형제|자식)(?:이|은|도)? ?(?:있|누구)(?:어|니|냐|나|야)(?:요)?\W*$", ["저는 로봇이라 가족은 없어요. 이렇게 이야기 나누는 게 좋아요."]),      # 카나나 "네, 가족 있어요"
@@ -3169,6 +3169,11 @@ COMPANION_TALK = [{"role": role, "content": text} for said, answer in (
 ) for role, text in (("user", said), ("assistant", answer))]
 SHORT_FEELING = re.compile(r"\W*(?:아이고|아이구|아유|에휴|나|난|너무|좀|진짜)?\W*(?:화나|화났어|졸려|졸리네|배불러|배부르다|목말라|무섭네|무서워|힘들어|힘드네|슬퍼|서러워|속상해|짜증나|답답해|신난다|기뻐|죽겠다|죽겠네)\W*")
 ABOUT_MOBI = re.compile(r"(?=.*(?:너|넌|네가|니가|모비))(?=.*(?:외로|심심|좋아|싫어|무서|힘들|귀엽|예쁘|이쁘|똑똑|착하|재밌|재미있|행복|슬프|기분))|나[^?]{0,6}(?:예뻐|이뻐|고와|멋져|어때)\W*$")
+HELLO = re.compile(r"\W*(?:모비야?\W*)?안녕(?:하세요|하신가|하십니까|하셔)?\W*(?:모비야?\W*)?")
+HELLO_BACK = ["안녕하세요! 오늘은 뭐 하셨어요?", "안녕하세요! 오늘 기분은 어떠세요?"]
+# 길고 자세한 답을 바라는 말. 이것만 질문용 지시로 보내고 나머지는 말동무로 답한다.
+# 질문용 지시로 보낸 20개 중 16개가 "조금 더 자세히 설명해 주시겠어요?" 같은 상담원 말투였고, 말동무 지시는 17개 중 0개였다 (1/2 LoRA 없이 비교)
+WANTS_DETAIL = re.compile(r"알려 ?(?:줘|주|줄)|가르쳐|설명|읽어 ?(?:줘|주|줄)|써 ?(?:줘|주세|줄래)|번역|(?:하는|만드는|끓이는|쓰는) ?(?:법|방법)")
 # 두 모델 모두 어긋난 말 (12/31 비교: "생일이야" → "5월 12일이네요", "어디 가지 마" → "어디로 가라는 말씀이신가요?")
 OF_SOMEONE = re.compile(PEOPLE)
 SMALL_ANSWERS = [(re.compile(said), lines) for said, lines in (
@@ -3760,12 +3765,12 @@ def pc_line(st, user_text, history, user_id, fallback):
         if refused_now():
             notes.append(f"[참고] 거절한 것: {', '.join(refused_now())}. 이것도 빼세요.")
     backup = slm_route()[1]
-    chatty = not (choosing or accepted or doing or looking or danger or feeling or ate or recalled) and system != prompts.IDENTITY and (
-        story or bool(SHORT_FEELING.fullmatch(user_text) or ABOUT_MOBI.search(user_text)))
+    chatty = not (choosing or accepted or doing or looking or feeling or ate or recalled or WANTS_DETAIL.search(user_text) or ASK_RECIPE.search(user_text)
+                  or prompt.startswith("사용자가 이미 계획을 바꿨습니다")) and not system.startswith(prompts.IDENTITY)
     if chatty and not backup:                 # 카나나는 돌봄 대화로 학습해서 원래 지시로도 다정하다
-        system = COMPANION + (SLM_EMERGENCY_GUIDANCE if SLM_EMERGENCY_GUIDANCE in system else "")
+        system = COMPANION + "".join(rule for rule in (SLM_EMERGENCY_GUIDANCE, HONEST) if rule in system)
         turns, prompt = [*COMPANION_TALK, *turns], user_text
-        notes = [note for note in notes if note is not LISTEN and INFO_UNKNOWN not in note]
+        notes = [note for note in notes if note is not LISTEN and (asks(user_text) or INFO_UNKNOWN not in note)]
     if notes:
         prompt = "\n".join(notes) + "\n" + prompt
     if backup and food and choosing and not DANGER_TALK.search(user_text):       # 12/31 카나나 "생선구수는 어떠세요?", "배고파"에 늘 죽
@@ -3782,6 +3787,8 @@ def pc_line(st, user_text, history, user_id, fallback):
 
     def passed(text):
         """PC 버전처럼 길이는 자르지 않고, 못 하는 약속과 지어낸 말만 지운 대답"""
+        if HELLO.fullmatch(user_text) and re.search(r"안녕히|주무세요", text):                     # "안녕" → "안녕히 계세요" (1/2)
+            return in_turn(HELLO_BACK)
         text = re.sub(r",? ?사용자님(?=\s*[!.,?~])", "", text)                      # "안녕하세요, 사용자님!"
         text = re.sub(r"사용자님(?:께서는?|이|은|께|의)? ?", "", text)
         text = re.sub(r"(꺼내|틀어|켜) ?볼까요\?", r"\1 보세요.", text)                   # 직접 하시라는 말로

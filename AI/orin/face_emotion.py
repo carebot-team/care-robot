@@ -10,6 +10,7 @@ analyze(JPEG 바이트) → {"emotion": "기쁨", "prob": 0.46, "valence": +0.51
 
 단독 테스트:  python face_emotion.py 사진.jpg
 """
+import os
 import sys
 import urllib.request
 from pathlib import Path
@@ -33,15 +34,20 @@ _fer = None
 
 
 def use_gpu(recognizer, model_path):
-    """HSEmotion은 CPU로만 켜지므로 같은 모델의 GPU 세션으로 바꾼다. onnxruntime-gpu가 없으면 CPU 스레드를 제한한다."""
+    """HSEmotion은 CPU로만 켜지므로 같은 모델의 GPU 세션으로 바꾼다. onnxruntime-gpu가 없으면 CPU 스레드를 제한한다.
+
+    MOBI_FACE_DEVICE=cpu면 GPU가 있어도 CPU로 돌린다 (Orin 메모리를 비울 때. 카메라 영상이 빠지지 않는지 함께 본다).
+    """
     import onnxruntime as ort
     options = ort.SessionOptions()
     options.intra_op_num_threads = THREADS
     options.add_session_config_entry("session.intra_op.allow_spinning", "0")
-    wanted = ("CUDAExecutionProvider", "CPUExecutionProvider")
-    providers = [name for name in wanted if name in ort.get_available_providers()]
+    gpu, providers = "CUDAExecutionProvider", ["CPUExecutionProvider"]
+    if os.environ.get("MOBI_FACE_DEVICE") != "cpu" and gpu in ort.get_available_providers():
+        # Orin은 GPU와 메모리를 같이 쓰므로 필요한 만큼만 잡는다. 기본값은 두 배씩 늘려 잡는다
+        providers.insert(0, (gpu, {"arena_extend_strategy": "kSameAsRequested"}))
     recognizer.ort_session = ort.InferenceSession(model_path, options, providers=providers)
-    return "GPU" if recognizer.ort_session.get_providers()[0] == wanted[0] else "CPU"
+    return "GPU" if recognizer.ort_session.get_providers()[0] == gpu else "CPU"
 
 
 def _load():

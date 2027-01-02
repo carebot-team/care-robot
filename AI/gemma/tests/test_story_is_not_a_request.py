@@ -49,6 +49,14 @@ class StoryIsNotARequest(unittest.TestCase):
             with self.subTest(said):
                 self.assertIn("어떠세요", self.reply(said))
 
+    def test_place_is_not_a_lost_thing(self):    # "제주도는 어디에 있어?" → "마지막으로 쓰신 데부터 천천히 찾아보세요."
+        for said in ("제주도는 어디에 있어?", "부산 어디 있어?", "서울역은 어디 있어?"):
+            with self.subTest(said):
+                self.assertEqual(self.reply(said), MODEL)
+        for said in ("우산 어디 있어?", "내 안경 어디 뒀지", "접시 어디 있어"):
+            with self.subTest(said):
+                self.assertIn("찾아보세요", self.reply(said))
+
     def test_remembers_five_exchanges(self):     # 세 번만 기억해서 "은주"라는 이름을 잊었다
         self.assertEqual(rt.PC_PAIRS, 5)
 

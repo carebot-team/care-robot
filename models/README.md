@@ -1,6 +1,6 @@
 # 모비 프로젝트 전체 모델
 
-모비의 모델은 모두 12종입니다. **대화·장면 이해 1종, 음성 2종, 신체·얼굴·표정 인식 4종, 월드모델 2종**이 기본이고, PC나 인터넷과 끊기면 **예비 모델 3종**이 대신합니다. 지금 쓰는 것은 11종이고, TD-MPC2는 연결 코드까지 만들었고 Orin 시험이 남았습니다. Typecast는 외부 음성 합성 서비스입니다.
+모비의 모델은 모두 11종입니다. **대화·장면 이해 1종, 음성 2종, 신체·얼굴·표정 인식 4종, 월드모델 2종**이 기본이고, PC와 끊기면 **예비 모델 2종**이 대신합니다. 지금 쓰는 것은 9종이고, Orin용 Gemma와 TD-MPC2는 연결 코드까지 만들었고 Orin 시험이 남았습니다. 인터넷은 날씨를 볼 때만 씁니다.
 
 ## 모델 관계도
 
@@ -28,20 +28,19 @@ PC와 끊기면 누구인지 알아보기와 낙상 감지는 그대로 되고, 
 | ---: | --- | --- | --- | --- |
 | 1 | 대화·시각 | [Gemma 4 E4B IT](../AI/gemma/README.md) | 한국어 질문에 답하고 장면 속 사람·행동·물체 관계를 설명 | Windows PC · Q4_K_M + Q LoRA |
 | 2 | 음성 인식 | [Whisper small](../AI/pc/stt_server.py) | 마이크 음성을 한국어 텍스트로 변환 | Orin 마이크 → PC의 faster-whisper |
-| 3 | 음성 합성 | [Typecast SSFM v30](../AI/gemma/voice/orin_peer.py) | 답변을 음성으로 합성 | Orin에서 외부 API 호출 후 스피커 재생 |
+| 3 | 음성 합성 | [Supertonic 3](../AI/orin/sarah_voice.py) | 답변을 음성으로 합성 | Orin · Sarah 목소리 · 인터넷 없이 동작 |
 | 4 | 신체 관측 | [YOLO11n-Pose](../AI/orin/pose_tensorrt_test.py) | 사람과 관절 위치를 검출해 [사람 번호 붙이기(MOT)](../AI/orin/person_mot.py)와 [낙상 판단](../AI/orin/pose_fall_runtime.py)에 제공 | Orin · TensorRT |
 | 5 | 얼굴 검출 | [YuNet](../AI/orin/face_identity.py) | 화면에서 얼굴 영역과 특징점 검출 | Orin · OpenCV |
 | 6 | 인물 식별 | [SFace](../AI/orin/face_identity.py) | 얼굴 특징을 등록된 프로필과 비교 | Orin · OpenCV |
 | 7 | 표정 인식 | [HSEmotion](../AI/orin/face_emotion.py) | 얼굴 이미지에서 표정별 점수 추정 | Orin · `enet_b0_8_va_mtl` |
 | 8 | 월드모델 | [STORM](../rl_training/world_model/storm.py) | 관측 이력으로 상태 변화를 예측하고 상위 행동 후보 평가 | Orin · ONNX Runtime · [`mobi-face.sh`](../AI/orin/README.md)로 켬 · 이동 명령은 시험용 토픽으로만 보냄 |
 | 9 | 월드모델·연속 제어 | [TD-MPC2](../rl_training/world_model/tdmpc2.py) | 짧은 시간의 상태 변화와 비용을 예측해 연속 행동 후보 비교 | Orin 연결 코드 있음 · 모델 파일을 바꾸면 켜짐 ([내보내는 방법](../rl_training/README.md#storm과-td-mpc2를-함께-내보내기)) · Orin 시험 전 |
-| 10 | 예비 대화 | [Kanana 1.3B](../AI/orin/backup-model.sh) | PC와 끊기면 Gemma 대신 대화 (화면은 보지 못함) | Orin · Q4_K_M · llama.cpp |
+| 10 | 예비 대화·시각 | [Gemma 4 E4B IT QAT](../AI/orin/backup-model.sh) | PC와 끊기면 Orin 안에서 대화하고 화면을 봄 | Orin · q4_0 · llama.cpp · Orin 시험 전 |
 | 11 | 예비 음성 인식 | [SenseVoice](../AI/orin/backup_ear.py) | PC와 끊기면 Whisper 대신 받아쓰기 | Orin |
-| 12 | 예비 음성 합성 | [Supertonic 3](../AI/orin/backup_voice.py) | 인터넷과 끊기면 Typecast 대신 말하기 | Orin · Sarah 목소리 |
 
 ## 모델 간 연결
 
-- **대화** — Whisper가 받아쓴 질문을 Gemma가 처리하고 Typecast가 답변을 읽습니다. 끊겼을 때 바뀌는 기능은 [연결이 끊겼을 때](../AI/orin/README.md#연결이-끊겼을-때)에 있습니다.
+- **대화** — Whisper가 받아쓴 질문을 Gemma가 처리하고 Supertonic 3이 답변을 읽습니다. 끊겼을 때 바뀌는 기능은 [연결이 끊겼을 때](../AI/orin/README.md#연결이-끊겼을-때)에 있습니다.
 - **관측** — Gemma의 장면 해석과 신체·얼굴 관측은 출처와 시각을 구분합니다. 표정 점수는 사람의 실제 감정을 확정하는 값으로 쓰지 않습니다.
 - **상태와 행동** — [StateAggregator](../rl_training/common/state_aggregator.py)가 관측을 모읍니다. [월드모델 설계](../rl_training/MODEL_SPEC.md)에서 STORM의 Actor-Critic은 상위 행동을, TD-MPC2는 연속 제어를 담당합니다. [SafetyShield](../rl_training/common/safety_shield.py)는 행동에 안전 제약을 적용합니다.
 

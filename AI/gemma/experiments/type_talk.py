@@ -1,7 +1,7 @@
 """모비에게 글자로 말 걸기. 마이크와 스피커를 쓰지 않아 조용한 곳에서도 시험할 수 있다. 모비의 기억에는 남기지 않는다.
 
   python3 AI/gemma/experiments/type_talk.py             # 평소처럼 (PC Gemma)
-  python3 AI/gemma/experiments/type_talk.py --backup    # PC와 끊긴 것처럼 (Orin 카나나. backup-model.sh나 mobi.sh가 켜져 있어야 함)
+  python3 AI/gemma/experiments/type_talk.py --backup    # PC와 끊긴 것처럼 (Orin Gemma. backup-model.sh나 mobi.sh가 켜져 있어야 함)
 빈 줄이나 Ctrl+C로 끝낸다. 대화는 ~/mobi_type_talk.txt에 저장된다.
 """
 
@@ -55,7 +55,7 @@ def main():
                 break
             started = time.monotonic()
             line = rt.slm_line("reply", None, said, talk, "네, 듣고 있어요.")
-            who = "카나나" if rt.slm_route()[1] else "모비"
+            who = "Orin 모비" if rt.slm_route()[1] else "모비"
             print(f"{who}: {line}   ({time.monotonic() - started:.1f}초)")
             out.write(f"나: {said}\n  {who}: {line}\n")
             talk += [{"role": "user", "content": said}, {"role": "assistant", "content": line}]

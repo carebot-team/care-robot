@@ -42,14 +42,14 @@ class DailyTalk(unittest.TestCase):
             self.assertIsNone(rt.unknown_answer(said, []), said)
 
     def test_says_it_does_not_know(self):
-        for said in ("저 산 이름이 뭐야?", "삼각형 넓이는 어떻게 구해", "김장은 언제 하지?", "저 가수 이름이 뭐더라"):
-            self.assertIn(self.reply(said, "벌써 3월이에요.", backup=True), rt.DONT_KNOW, said)      # 작은 모델에는 묻지 않는다
         asked = []
         with patch.object(rt, "slm_chat_fit", lambda messages, temperature: asked.append(messages[0]["content"]) or "한글을 만드신 분이에요."), \
                 patch.object(rt, "slm_route", lambda: (rt.SLM_URL, False)):
             self.assertIn("한글", rt.slm_line("reply", None, "세종대왕이 누구야?", [], "네."))
             rt.slm_line("reply", None, "오늘 병원 갔다 왔어", [], "네.")
         self.assertTrue(asked[0].endswith(rt.HONEST) and not asked[1].endswith(rt.HONEST))
+        for said in ("저 산 이름이 뭐야?", "삼각형 넓이는 어떻게 구해", "김장은 언제 하지?", "저 가수 이름이 뭐더라"):
+            self.assertTrue(rt.asks(said), said)
         for said in ("뭐라도 먹어야지", "어디 좀 다녀왔어", "진짜?", "그치?", "우리 뭐 할까?", "오늘 시장 갔다 왔어"):
             self.assertFalse(rt.asks(said), said)
 
@@ -113,11 +113,9 @@ class DailyTalk(unittest.TestCase):
 
     def test_backup_talk_on_the_robot(self):              # 1/2 PC와 끊고 카나나와 나눈 실제 대화
         for said in ("나 가스 불 건나 기억이 안 나.", "가스 불 껐나 모르겠네", "가스 켜 놓고 나온 것 같아", "다리미 껐는지 깜빡했어"):
-            self.assertIn("눈으로 꼭 확인", self.reply(said, "가스 불 건드린 거면 더 위험할 수 있어요.", backup=True), said)
+            self.assertIn("눈으로 꼭 확인", self.reply(said, "가스 불 건드린 거면 더 위험할 수 있어요."), said)
         for said in ("세종 대왕이 누구게.", "저기가 어디게", "오늘 무슨 요일이게"):
             self.assertTrue(rt.asks(said), said)
-        self.assertIn(self.reply("세종 대왕이 누구게.", "세종 대왕은 조선의 5대 왕이에요.", backup=True), rt.DONT_KNOW)
-        self.assertNotIn(self.reply("응 오케이 좋아?", "좋아요!", backup=True), rt.DONT_KNOW)
         for said in ("가스 요금이 올랐어", "불고기 먹었어"):
             self.assertIsNone(rt.unknown_answer(said, []), said)
 
@@ -271,10 +269,11 @@ class DailyTalk(unittest.TestCase):
                      "오늘 비 와?", "눈 온다"):
             self.assertIsNone(rt.daily_answer(said), said)
 
-    def test_small_model_does_not_make_up_time_or_holidays(self):
-        for wrong in ("아, 오늘이 말복이네요.", "지금 밤 11시 반이에요.", "천천히 한 숟."):
-            self.assertNotIn(wrong[:6], self.reply("내일 딸이 온대", wrong, backup=True))
-        self.assertIn("추석", self.reply("추석에 딸이 온대", "추석에 오신다니 반가우시겠어요.", backup=True))
+    def test_does_not_say_the_opposite(self):            # 1/2 "짜더라" → "아이고, 싱거우셨군요."
+        self.assertNotIn("싱거", self.reply("짜더라", "아이고, 싱거우셨군요. 다음엔 간을 좀 더 보셔야겠어요."))
+        self.assertIn("짜", self.reply("라면이 짜더라", "짜셨군요. 물을 좀 드세요."))
+        self.assertIn("추", self.reply("밖이 추워", "많이 추우시지요. 따뜻하게 입으세요."))
+        self.assertIn("어머니", self.reply("어머니 팔순 잔치를 했어", "어머니 팔순이셨군요. 많이 축하드렸어요."))
 
     def test_suggestion_is_not_lost_with_the_first_words(self):
         with patch.object(rt._suggested, "remember", lambda line: None):

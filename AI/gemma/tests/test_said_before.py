@@ -36,6 +36,13 @@ class SaidBefore(unittest.TestCase):
     def test_not_sent_for_other_talk(self):
         self.assertNotIn("앞서 하신 말", self.sent("오늘은 기분이 좋네")[-1]["content"])
 
+    def test_sample_talk_is_not_mixed_in(self):      # 1/2 보기 대화의 시금치를 어르신이 심었다고 했다
+        for said in ("내가 오늘 뭐 했다고 했지?", "내 고향이 어디게?", "우리 딸이 어디 산다고 했지?"):
+            whole = "\n".join(m["content"] for m in self.sent(said))
+            self.assertNotIn("시금치", whole, said)
+            self.assertNotIn("여수", whole, said)
+        self.assertIn("시금치", "\n".join(m["content"] for m in self.sent("우리 손주가 상을 받았어")))
+
     def test_recent_talk_is_still_sent_once(self):
         messages = self.sent("내가 아까 어디 다녀왔다고 했지?")
         whole = "\n".join(m["content"] for m in messages)

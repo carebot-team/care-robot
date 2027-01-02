@@ -50,7 +50,7 @@ ros2 topic echo /navigation/result
 | `care_perception` | `people_tracker`는 D435 영상에서 등록 얼굴·표정·위치를 읽고 PC의 Gemma 4 E4B로 장면(표정·동작)을 판단해 `/perception/people`(5Hz)에 보냅니다. Gazebo는 모형에 맞춰 모의 `FallEvent`를 보냅니다. Orin은 D435 컬러와 정렬된 Depth를 기존 `FallPoseProcessor`에 연결하고, 낙상 의심 상태에서 시간상 가까운 3D 하강 근거가 있으면 `confirmed`를 보냅니다. |
 | `care_emotion` | `/perception/fall`의 `confirmed`에서 걱정 표정과 `approach`를 보냅니다. 같은 번호의 `/navigation/result`가 `succeeded`면 `check_on`을 보냅니다. 실물에서는 안부 뒤 `/interaction/heard`를 보고 괜찮음이면 표정을 되돌리고, 도움 요청·무응답이면 걱정 표정을 유지하며 `[모의] 가족 알림 발생`을 남깁니다(실제 발송 없음). 대답이 없으면 한 번 더 묻고, 결과를 `fall_*` 행동으로 대화 노드에 보냅니다. |
 | `care_navigation` | TF로 사람 위치를 `map`으로 변환해 Nav2 `NavigateToPose`에 요청하고, 도착 거리를 확인합니다. `sound_turn`은 도움을 부르는 소리 쪽으로 제자리 회전(Nav2 `Spin`)을 요청합니다. 주행 속도 토픽 `/cmd_vel`은 Nav2가 보냅니다. |
-| `care_interaction` | `conversation`: 기존 AI 대화 앱(`robot_runtime.py` + Whisper 실행본)을 ROS에 연결한 대화 노드. `/perception/people`을 보고 먼저 말 걸기·대답하고, `check_on`이면 "괜찮으세요? 다치거나 아픈 곳이 있나요?"(Typecast)를 말하고, `fall_*` 결과에 맞는 안내를 말하며 대시보드에 낙상 상태를 표시합니다. `/interaction/state`, `/interaction/heard`를 보냅니다. `fall_check_in`: Gazebo 시험용 안부 음성과 모의 응답입니다. |
+| `care_interaction` | `conversation`: 기존 AI 대화 앱(`robot_runtime.py` + Whisper 실행본)을 ROS에 연결한 대화 노드. `/perception/people`을 보고 먼저 말 걸기·대답하고, `check_on`이면 "괜찮으세요? 다치거나 아픈 곳이 있나요?"를 말하고, `fall_*` 결과에 맞는 안내를 말하며 대시보드에 낙상 상태를 표시합니다. `/interaction/state`, `/interaction/heard`를 보냅니다. `fall_check_in`: Gazebo 시험용 안부 음성과 모의 응답입니다. |
 | `care_hardware` | `/robot/expression`에 따라 Gazebo LED를 켜고 끕니다. |
 | `care_bringup` | 시뮬레이션과 실물의 실행 설정입니다. Gazebo는 기존 집 구조에서 만든 지도와 초기 위치를 사용합니다. |
 
@@ -160,8 +160,8 @@ ros2 topic echo /perception/people
 | --- | --- |
 | 호출 | `wake_gate.py`. "모비야"라고 부르면 대답 |
 | 듣기 | `voice_vision_chat_whisper.py`의 Whisper (마이크·녹음 설정은 `robot_runtime.py` 그대로) |
-| 대사 | `robot_runtime.make_line` (PC의 Gemma, 기억·약·응급·날씨·시간 대답은 코드가 바로 함. Gemma가 끊기면 Orin의 카나나 1.3B, 그것도 없으면 고정 문장) |
-| 말하기 | `robot_runtime.Speaker` (Typecast 은경, 인터넷이 끊기면 Supertonic 3 Sarah) |
+| 대사 | `robot_runtime.make_line` (PC의 Gemma, 기억·약·응급·날씨·시간 대답은 코드가 바로 함. PC와 끊기면 Orin의 Gemma, 그것도 없으면 고정 문장) |
+| 말하기 | `robot_runtime.Speaker` (Orin 안의 Supertonic 3 Sarah. 인터넷을 쓰지 않음) |
 | 관찰 | 카메라 대신 `/perception/people` 구독. 장면 판단은 `people_tracker`만 요청합니다 |
 | 먼저 말 걸기 | 기존 규칙 그대로 (사람 등장·웃음·얼굴 가림·표정 흐름, 간격 설정 포함) |
 
@@ -170,7 +170,7 @@ ros2 topic echo /perception/people
 - 그 밖에 부르지 않은 말은 받아쓴 뒤 버립니다. 내용을 화면, 로그, 기록, `/interaction/heard`에 남기지 않습니다. 기다리는 동안 `/interaction/state`는 `idle`이고 대시보드 마이크 상태는 `'모비야' 기다리는 중`입니다. 호출어 없이 쓰려면 `wake_word:=false`를 지정합니다.
 - Gemma 서버 문맥이 2048토큰이라 시스템 문장, 대화 기록, 이번 질문을 합쳐 1500자(`SLM_PROMPT_CHARS`)를 넘으면 오래된 대화부터 뺍니다. 글자 수는 토큰 수의 어림값이라, 서버가 400(문맥 초과 등)으로 거절하면 대화 기록을 빼고 한 번 더 요청합니다. 그래도 안 되면 그 한 번만 고정 문장으로 답합니다.
 - 대답이 8초(`SLM_TIMEOUT`)를 넘기면 그 한 번은 고정 문장입니다. 이때 Gemma `/health`가 1초 안에 답하면(서버는 살아 있고 바쁨) 다음 대답은 바로 다시 시도하고, `/health`도 답이 없을 때만 30초(`SLM_RETRY_SEC`) 동안 고정 문장으로 답합니다.
-- `start-mobi-ros.sh`는 Orin에 작은 모델(카나나 1.3B, `AI/orin/backup-model.sh`, 포트 18099)도 켜 둡니다. PC와 끊기면 이 모델이 대답하고 Orin의 SenseVoice(설치하지 않았으면 느린 Whisper)가 받아쓰며, PC가 돌아오면 10초 안에 다시 PC를 씁니다. 메모리가 모자라면 켜지 않습니다. `MOBI_BACKUP=0`이면 쓰지 않습니다. 인터넷이 끊겨 Typecast를 못 쓰면 Orin의 Supertonic 3(Sarah)로 말합니다. `bash AI/orin/setup-backup-voice.sh`로 한 번 설치해야 합니다.
+- `start-mobi-ros.sh`는 Orin에 Gemma(구글 QAT 4B, `AI/orin/backup-model.sh`, 포트 18099)도 켜 둡니다. PC와 끊기면 이 모델이 대답하고 Orin의 SenseVoice(설치하지 않았으면 느린 Whisper)가 받아쓰며, PC가 돌아오면 10초 안에 다시 PC를 씁니다. 메모리가 모자라면 켜지 않습니다. `MOBI_BACKUP=0`이면 쓰지 않습니다. 목소리는 `bash AI/orin/setup-voice.sh`로 한 번 설치해야 합니다.
 - 대화 모델 주소는 `robot_runtime.py`의 `SLM_URL`(기본 Gemma 18081)이며 Orin에서 `MOBI_SLM_URL` 환경 변수로 바꿀 수 있습니다.
 - 기존 대화 앱(`AI/orin/robot-start.sh`)과 동시에 켜지 않습니다. 마이크와 스피커를 같이 쓰기 때문입니다.
 - `memory.db`, `chat_log.csv`는 `talk_runtime_dir`(`run-real.sh`에서 기본 `AI/orin`)에 그대로 씁니다.
@@ -230,7 +230,7 @@ ReSpeaker는 한 프로그램만 열 수 있어서, 대화 노드가 듣는 녹�
 | 카메라 영상 | D435 컬러 토픽 (`color_topic`) |
 | 사용자·표정·동작 | `/perception/people` |
 | 대화 내용·마이크 상태·대화 일시정지 | 대화 노드 |
-| 기억 보기·삭제, 목소리 설정 | 대화 노드 (`memory_store`, Typecast) |
+| 기억 보기·삭제, 목소리 설정 | 대화 노드 (`memory_store`, `robot_runtime.Speaker`) |
 | 얼굴 등록 | `/perception/register_face` 액션 → `people_tracker`가 카메라로 등록 (피드백으로 진행률, 실패 이유는 `reason`) |
 | 사용자 목록·이름 바꾸기 | `runtime_dir`의 얼굴 특징값 파일 |
 
@@ -241,5 +241,5 @@ ReSpeaker는 한 프로그램만 열 수 있어서, 대화 노드가 듣는 녹�
 
 ## 실행 설정 (`run-real.sh`)
 
-- `~/.config/care-robot/env`(Typecast 키, 대시보드 PIN)를 `AI/orin/robot-start.sh`처럼 자동으로 읽습니다.
+- `~/.config/care-robot/env`(장비마다 다른 설정, 대시보드 PIN)를 `AI/orin/robot-start.sh`처럼 자동으로 읽습니다.
 - `python_site_packages:=`를 적지 않으면 `~/pyvenv/lib/python3.12/site-packages`를 자동으로 씁니다(`ROBOT_VENV`로 바꿀 수 있음).

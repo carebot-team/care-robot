@@ -53,8 +53,8 @@ class SeeAnswer(unittest.TestCase):
         for answer in ("잘 안 보여요.", "사진이 흐려서 모르겠어요.", "", TimeoutError(), OSError()):
             self.assertIn(self.ask("이거 무슨 색이야?", answer), rt.CANNOT_SEE)
         self.assertIn(self.ask("이거 무슨 색이야?", photo=None), rt.CANNOT_SEE)
-        self.assertIn(self.ask("이거 무슨 색이야?", backup=True), rt.CANNOT_SEE)      # Orin의 작은 모델은 사진을 못 본다
         self.assertEqual(self.sent, [])
+        self.assertNotIn(self.ask("이거 무슨 색이야?", backup=True), rt.CANNOT_SEE)   # Orin의 Gemma도 사진을 본다
 
     def test_dark_photo_and_nobody(self):
         with patch.object(rt, "too_dark", lambda photo: True):

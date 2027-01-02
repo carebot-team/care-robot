@@ -52,7 +52,7 @@ class PcDialogue(unittest.TestCase):
     def test_sends_exactly_what_the_pc_version_sends(self):
         calm = {"present": True, "emotion": "neutral", "action": "none", "event": "A person holding a cup", "qwen_scene": True,
                 "robot_emotion": ("happy", 0.5, 0.9)}
-        for said in ("김치찌개 끓이는 법 알려 줘", "너는 누구야?"):      # 길게 답할 말과 소개만 PC 버전 지시 그대로
+        for said in ("너는 누구야?",):                     # 소개만 PC 버전 지시 그대로
             rr._suggested.clear()
             rr._reply_count.clear()
             self.reply(said, "그러셨군요. 이야기 더 들려주세요.", history=ROBOT, st=calm)
@@ -375,15 +375,12 @@ class PcDialogue(unittest.TestCase):
             rr._suggested.clear()
             self.assertEqual(self.reply("저녁 뭐 먹을까?", "김치찌개 어떠세요? 칼칼해서 속을 든든하게 채워 드릴게요."), "김치찌개 어떠세요?")
             self.assertFalse(rr.about("화분에 물 주기", "창밖의 꽃잎이 싱싱해지도록 물 좀 주시는 건 어떠세요?"))
-            self.assertIn(self.reply("나 바보 같지", "아니에요. 오늘은 햇볕이 참 좋더라고요."), rr.SMALL_ANSWERS[5][1])
+            self.assertIn(self.reply("나 바보 같지", "아니에요. 오늘은 햇볕이 참 좋더라고요."), rr.SMALL_ANSWERS[6][1])
             self.assertRegex(self.reply("생일이야 오늘", "맛있는 거 드셨어요?"), "축하")
             for said in ("약 두 번 먹은 것 같아", "약 먹었는지 기억이 안 나", "뜨거운 물에 데었어", "말이 어눌해졌어", "모르는 사람이 돈 보내래", "손이 저려", "요즘 자꾸 깜빡깜빡해", "나는 쓸모없어", "나 추워", "영감이 보고 싶네"):
                 with patch.object(rr, "ALERT_LOG", rr.os.devnull):
                     self.assertTrue(self.reply(said))
                 self.assertEqual(self.asked, [], said)          # 틀리면 안 되는 말은 모델을 거치지 않는다
-        with patch.object(rr, "OWN_WORDS", True), patch.object(rr, "slm_route", lambda: (rr.BACKUP_URL, True)):
-            self.assertIn(self.reply("뭐해?"), rr.SMALL_ANSWERS[0][1])
-            self.assertEqual(self.asked, [])
 
     def test_tea_is_not_dinner(self):
         self.assertEqual(self.reply("배고파", "어떠세요? 김치찌개예요.", "김치찌개 어떠세요?"), "김치찌개 어떠세요?")
@@ -391,8 +388,10 @@ class PcDialogue(unittest.TestCase):
         self.assertEqual(self.reply("저녁 뭐 먹을까?", "따뜻한 차 한 잔 어떠세요?", "잔치국수 어떠세요?"), "잔치국수 어떠세요?")
 
     def test_no_activity_when_hurt(self):
-        self.assertNotIn("이미 권한", self.reply("심심한데 좀 어지러워", *["먼저 앉으세요. 많이 어지러우세요?"] * 2) + self.asked[0][-1]["content"])
-        self.assertNotIn("하나만 '어떠세요?'", self.asked[0][-1]["content"])
+        self.assertIn("앉거나 누우세요", self.reply("심심한데 좀 어지러워", "끝말잇기 어떠세요?"))
+        self.assertEqual(self.asked, [])
+        self.reply("심심한데 허리가 아파", "많이 불편하시겠어요. 오늘은 무리하지 마세요.")
+        self.assertNotIn("하나만 '어떠세요?'", self.asked[0][-1]["content"] if self.asked else "")
 
     def test_leaked_instructions_and_third_person(self):
         self.assertEqual(self.reply("그냥 그래", "친근한 한국어 존댓말로 대화하고 요청하신 정보를 빠짐없이 답변해 드릴게요.", "그런 날도 있지요."), "그런 날도 있지요.")

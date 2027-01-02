@@ -91,6 +91,26 @@ class DailyTalk(unittest.TestCase):
         for said in ("내 손주 이름이 뭐더라?", "우리 딸 이름 알아?", "이름이 뭐야?", "손주 이름 기억나?", "딸 이름이 예뻐"):
             self.assertIsNone(rt.told_name_answer(said), said)
 
+    def test_alone_after_a_fall(self):                    # 1/2 "가까운 사람이 없어" → "외로우시겠어요. 제가 옆에 있을게요."
+        with patch.object(rt, "FELL_LATELY", lambda: True):
+            for said, must in (("가까운 사람이 없어.", "119"), ("아니 가까운 사람 없다니까", "119"), ("주변에 아무도 없어", "119"), ("혼자 있어", "119"),
+                               ("전화기가 없어", "도와주세요"), ("핸드폰이 멀리 있어", "도와주세요"), ("네가 전화해줘", "전화를 걸 수 없어요"),
+                               ("어떡하지?", "119"), ("움직일 수가 없어", "119"), ("허리가 아파", "119")):
+                for backup in (False, True):
+                    self.assertIn(must, self.reply(said, "외로우시겠어요.", backup=backup), said)
+            for said in ("괜찮아", "이제 안 아파", "응 괜찮아. 괜찮다고."):
+                self.assertIn(self.reply(said, "많이 불편하시겠어요."), rt.FINE_REPLY, said)
+            self.assertIn("모비", self.reply("이름이 뭐야?"))
+        with patch.object(rt, "FELL_LATELY", None):
+            self.assertIsNone(rt.after_fall_answer("집에 아무도 없어"))
+
+    def test_fine_after_being_asked(self):                # 1/2 "괜찮아." → "혹시 괜찮으신지 제가 확인할 수 있을까요?"
+        asked = [{"role": "assistant", "content": rt.OPENERS["cover_face"][1]}]
+        for said in ("괜찮아.", "괜찮다고. 괜찮아.", "아니야 괜찮아"):
+            self.assertIn(self.reply(said, "제가 확인할 수 있을까요?", history=asked), rt.FINE_REPLY, said)
+        self.assertIsNone(rt.fine_answer("괜찮아", []))
+        self.assertIsNone(rt.fine_answer("안 괜찮아", asked))
+
     def test_first_words_match_the_reason(self):          # 1/2 얼굴을 가렸는데 Gemma가 "만나서 반가워요."
         st = {"present": True, "emotion": "neutral", "action": "cover_face", "event": ""}
         with patch.object(rt, "slm_chat_fit", lambda *args: "만나서 반가워요."), patch.object(rt, "slm_route", lambda: (rt.SLM_URL, False)):

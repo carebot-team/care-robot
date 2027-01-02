@@ -50,13 +50,15 @@ FALL_RESULTS = (RobotAction.FALL_OK, RobotAction.FALL_HELP, RobotAction.FALL_URG
 GREET_AGAIN_S = 3600.0   # 아는 분은 마지막으로 본 지 이만큼 지나야 다시 인사 (화장실에 다녀오신 정도로는 하지 않게)
 GREET_KNOW_S = 3.0       # 인사하기 전에 누구인지 알아볼 때까지 기다리는 시간 (켜자마자 아는 분께 처음 뵌 것처럼 인사하지 않게)
 FALL_OK_TEXT = "다행이에요. 불편한 곳이 생기면 바로 말씀해 주세요."
-FALL_HELP_TEXT = "가까운 분에게 도움을 요청해 주세요."
+# 혼자 사시는 분이 많아 가까운 분부터 찾으라고 하지 않는다 (1/2 "가까운 사람이 없어")
+FALL_HELP_TEXT = "억지로 일어나지 마세요. 많이 아프시면 119에 전화하시고, 곁에 누가 계시면 도와 달라고 하세요."
 FALL_NO_RESPONSE_STATUS = "응답 없음 · 사람 확인 필요"
 WAKE_TEXT = "네, 말씀하세요."
 SAME_WAY_RAD = math.radians(60)   # 보이는 사람과 이만큼 안에서 난 말은 그 사람의 말로 봄
 FALL_RESULT_WAIT_S = 1.0    # 낙상 대답을 보낸 뒤 care_emotion의 판정을 기다리는 시간
 FALL_CHECK_MAX_S = 60.0     # 안부를 물은 뒤 이 시간 동안 판정이 없으면(감정 노드 멈춤 등) 일반 대화로 돌아감
 FALL_ALERT_S = 30.0         # 도움 필요·무응답 뒤 인사나 심심풀이 말을 먼저 걸지 않는 시간 (걱정 표정을 지키는 시간과 같음)
+FELL_TALK_S = 180.0         # 이때까지는 "아무도 없어" 같은 말을 넘어지신 일로 알아듣는다
 FALL_LYING_S = 120.0        # 계속 누워 계셔서 care_emotion이 걱정 표정을 지키면 이때까지
 # 걱정되는 모습이면 마지막 말 뒤 이만큼만 기다렸다가 묻는다. 넘어지신 뒤에도 묻는다 (1/2 30초는 너무 늦었다)
 WORRY_WAIT_S = {"cover_face": 5.0, "sad": 10.0}
@@ -108,6 +110,7 @@ class Conversation(Node):
         self.greet_at = 0.0           # 마지막 GREET를 받은 시각
         self.fall_until = 0.0         # 낙상 때문에 이때까지 먼저 말 걸지 않음
         self.after_fall = float("-inf")   # 도움 필요·무응답으로 낙상 대응이 끝난 시각
+        rt.FELL_LATELY = lambda: time.monotonic() - self.after_fall < FELL_TALK_S
         self.worried_face = False         # care_emotion이 낙상 걱정 표정을 지키는 중인지
         rt.FALL_WORRY = lambda: time.monotonic() < self.fall_until or self.quiet_after_fall()      # "왜 걱정하고 있어?"에 넘어지신 일을 말하게
         self.check_ids = set()        # 대답을 기다리는 안부(CHECK_ON)의 action_id
@@ -457,6 +460,11 @@ class Conversation(Node):
                     line, t_line = self.say("fall_result", st, "", [], line=self.fall_line(action.type, heard),
                                             person_id=action.target_person_id)
                     write("낙상응답", st, heard, line, t_line)
+                    key, history = session(st)
+                    if heard:
+                        history.append({"role": "user", "content": heard})
+                    history.append({"role": "assistant", "content": line})
+                    memory.keep(key, history)
                     last_talk = time.time()
                     continue
                 checking = fall_check is not None or time.monotonic() < self.fall_until      # 안부를 묻고 결과를 기다리는 중
@@ -563,6 +571,8 @@ class Conversation(Node):
                     continue
                 action_id = fall_check.action_id if fall_check else 0
                 listen_to = fall_check.target_person_id if fall_check else rt.current_user_id(self.observation())
+                if self.quiet_after_fall():
+                    self.gate.touch()      # 넘어지신 뒤에는 "모비야"라고 부르지 않아도 듣는다
                 self.gate.begin(fall_reply=bool(fall_check))
                 self.publish_state(InteractionState.LISTENING if self.gate.open else InteractionState.IDLE,
                                    listen_to, action_id)

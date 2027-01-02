@@ -1604,8 +1604,8 @@ def alert_line(reply, kind, text):
 
 
 FALL_HELP_REPLY = (
-    "가까운 분에게 지금 바로 도움을 요청하고 119에 전화해 주세요. "
-    "직접 전화하기 어려우시면 가까운 분께 대신 전화해 달라고 해 주세요."
+    "지금 바로 119에 전화해 주세요. 억지로 일어나지 마시고, "
+    "곁에 누가 계시면 대신 전화해 달라고 하세요."
 )
 
 FALL_CANNOT_RISE = re.compile(
@@ -1879,7 +1879,7 @@ ASK_BODY = re.compile(
     r"(?:재미있는|재밌는|옛날|무서운|웃긴|슬픈) ?(?:이야기|얘기)(?:를|도)? ?(?:좀 ?|하나 ?)?(?:들려|해)" + ASK)
 ASK_LIFT = re.compile(r"(?:일으켜|부축해|업어|잡아)" + ASK)
 ASK_HUG = re.compile(r"안아" + ASK)
-LIFT_REPLY = "제가 일으켜 드릴 수 없어요. 가까운 분을 불러 주시고, 급하면 119에 전화해 주세요."
+LIFT_REPLY = "제가 일으켜 드릴 수 없어요. 억지로 일어나지 마시고, 아프시면 119에 전화해 주세요."
 HUG_REPLY = "제가 안아 드릴 수는 없지만, 옆에 있을게요."
 # 다가갈지는 대화가 아니라 정책(care_emotion, care_policy_node)이 정한다. 움직이는 로봇이라 못 간다고 하지 않고,
 # 아직 부른 말로 움직이게 이어지지 않아 간다고 약속하지도 않는다. 이어지면 "네, 갈게요."로 바꾼다 (12/31)
@@ -2578,6 +2578,17 @@ def told_name_answer(text):
     return f"{name}{'이라는' if (ord(name[-1]) - 0xAC00) % 28 else '라는'} 이름이 참 예쁘네요. 어떤 분인지 더 들려주세요."
 
 
+FINE_SAID = re.compile(r"\W*(?:(?:응|어|네|예|아니|아니야|아냐|나|난|그냥|진짜|정말|이제)\W*)*(?:(?:괜찮|멀쩡)(?:아|아요|습니다|다|다고|다니까|해|해요)|안 ?아파|아무렇지도 ?않아|별일 ?(?:없어|아니야))(?:요)?(?:\W*(?:괜찮|멀쩡)(?:아|아요|다|다고|다니까|해))*\W*")
+FINE_REPLY = ["다행이에요. 불편하시면 언제든 말씀해 주세요.", "그러시군요, 마음이 놓여요. 필요하시면 불러 주세요."]
+
+
+def fine_answer(text, history):
+    """괜찮으신지 여쭌 뒤 "괜찮아"라고 하시면. Gemma는 "제가 확인할 수 있을까요?"라고 했다 (1/2). 아니면 None"""
+    asked = [m["content"] for m in history if m["role"] == "assistant"][-2:]
+    worried = any(line in OPENERS["cover_face"] + OPENERS["sad"] + FINE_REPLY for line in asked)
+    return in_turn(FINE_REPLY) if (worried or FELL_LATELY and FELL_LATELY()) and FINE_SAID.fullmatch(text or "") else None
+
+
 def name_answer(text, history):
     """가족 이름을 물으시는데 들은 적이 없으면 못 들었다고 한다. 앞에서 이름 이야기를 하셨으면 None (모델이 앞 대화를 보고 대답)"""
     if not ASK_THEIR_NAME.search(text or ""):
@@ -3184,6 +3195,29 @@ def blind_answer(text, st):
 
 
 FALL_WORRY = None            # 낙상 때문에 걱정 표정을 짓는 중인지 돌려주는 함수. ROS 대화 노드가 넣는다
+FELL_LATELY = None           # 얼마 전에 넘어져서 도움이 필요하다고 하셨거나 대답이 없었는지 돌려주는 함수. ROS 대화 노드가 넣는다
+# 넘어지신 뒤 이어지는 말. "가까운 사람이 없어"에 "외로우시겠어요"라고 했다 (1/2). 모비는 전화를 못 걸어서 스스로 하실 수 있는 것을 알려 드린다
+SHOUT = "'도와주세요' 하고 크게 외치시거나, 벽이나 바닥을 세게 두드려 보세요."
+AFTER_FALL = [(re.compile(said), lines) for said, lines in (
+    (r"(?:전화|휴대폰|핸드폰|폰)(?:기)?(?:가|이|를|을|도|는|은)? ?(?:지금 ?|손에 ?|옆에 ?)?(?:없|멀|안 ?(?:닿|보|돼|되|터|켜|잡)|못 ?(?:해|하|찾|집|잡|걸)|꺼[져졌]|고장|어디)|(?:손|팔)이 ?안 ?닿|번호(?:를|도)? ?(?:못|안) ?(?:눌|누르)",
+     ["그럼 억지로 움직이지 마시고, " + SHOUT]),
+    (r"(?:네가|니가|너가|너|모비가?|대신)[^.?!]{0,10}(?:전화|신고|불러|연락|도와)|(?:전화|신고|연락|사람|누구|구급차)(?:를|좀|한테)?[^.?!]{0,6}(?:해 ?[줘주]|걸어 ?[줘주]|불러 ?[줘주])",
+     ["죄송해요, 저는 전화를 걸 수 없어요. 119에 직접 전화해 주세요. 어려우시면 " + SHOUT]),
+    (r"(?:사람|분|가족|이웃|누구)(?:이|도|은|는)? ?(?:지금 ?|아무도 ?|하나도 ?)?(?:없|안 ?(?:계|와|보))|아무도|혼자|나 ?밖에",
+     ["혼자 계시면 지금 바로 119에 전화해 주세요. 전화가 어려우시면 " + SHOUT]),
+    (r"어떡|어떻게 ?(?:해|하)|어쩌|무서|겁나|큰일", ["억지로 일어나지 마시고, 지금 119에 전화해 주세요. 어려우시면 " + SHOUT]),
+    (r"못 ?(?:움직|일어|걷|걸)|움직(?:일|이)[^.?!]{0,4}(?:없|못|않)|아파|아프|아픈|통증|어지러|피 ?(?:가 ?)?나", ["억지로 일어나지 마시고, 많이 아프시면 지금 바로 119에 전화해 주세요."]),
+)]
+NOT_HURT_NOW = re.compile(r"안 ?아[파프]|아프지(?:는|도)? ?않|괜찮|다 ?나았")
+
+
+def after_fall_answer(text):
+    """넘어져서 도움이 필요하다고 하신 뒤에 하시는 말씀. 아니면 None"""
+    if not (FELL_LATELY and FELL_LATELY()) or not text or NOT_HURT_NOW.search(text):
+        return None
+    return next((in_turn(lines) for said, lines in AFTER_FALL if said.search(text)), None)
+
+
 ASK_MY_FACE = re.compile(r"(?:표정|얼굴)[^.?!]{0,10}(?:왜|무서|무섭|걱정|슬[퍼프픈]|화[난나]|이상|안 ?좋|어두|굳)|왜[^.?!]{0,8}(?:표정|걱정하|걱정이|얼굴)|(?:너|넌|모비)[^.?!]{0,6}왜[^.?!]{0,6}(?:걱정|슬[퍼프]|시무룩|울상)")
 NOT_MY_FACE = re.compile(r"(?:^|[ ,.])(?:내|나|제|저|우리|딸|아들|손주|손자|손녀|며느리|사위|영감|할멈|남편|아내|친구|그 ?사람|의사)(?:가|는|의|도|이)? ?[^.?!]{0,8}(?:표정|얼굴|걱정)")
 FALL_FACE = ["아까 넘어지신 것 같아서 걱정하고 있었어요. 괜찮으시면 '괜찮아'라고 말씀해 주세요."]
@@ -3591,7 +3625,7 @@ def slm_line(kind, st, user_text, history, fallback):
     if kind == "reply":
         if USE_MEMORY and not user_id and memory_store.is_personal_question(user_text):
             return "얼굴을 확인하지 못해서 개인 기억을 불러올 수 없어요. 얼굴이 잘 보이게 잠시 봐 주세요."
-        direct = (emergency_answer(user_text) or help_answer(user_text, history)
+        direct = (emergency_answer(user_text) or after_fall_answer(user_text) or fine_answer(user_text, history) or help_answer(user_text, history)
                   or (memory_store.answer(user_text, user_id=user_id)
                       if USE_MEMORY and user_id else None)   # "아들 이름 뭐였지?" 등
                   or medicine_answer(user_text, user_id=user_id)

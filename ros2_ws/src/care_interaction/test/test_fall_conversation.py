@@ -425,6 +425,18 @@ def test_worry_is_asked_soon_but_small_talk_waits(robot, monkeypatch):
     assert len(robot.rt.said) == 2
 
 
+def test_no_call_is_needed_after_a_fall(robot, monkeypatch):
+    monkeypatch.setattr(wake_gate, "TALK_S", 0.0)          # 평소라면 부르지 않은 말은 넘어간다
+    robot.detect_fall((0.1, "도와줘"))
+    until(lambda: talk.FALL_HELP_TEXT in robot.rt.said)
+    assert robot.rt.FELL_LATELY()
+    monkeypatch.setattr(wake_gate, "TALK_S", 5.0)
+    robot.node.gate.open_until = float("-inf")
+    time.sleep(0.3)
+    hear(robot, "가까운 사람이 없어")
+    assert robot.rt.said[-1] == "대답:가까운 사람이 없어"
+
+
 def test_small_talk_waits_longer_while_still_lying(robot, monkeypatch):
     monkeypatch.setattr(talk, "FALL_ALERT_S", 0.2)
     robot.node.after_fall = time.monotonic() - 1.0

@@ -386,7 +386,7 @@ def test_no_opener_after_help_until_alert_ends(robot, monkeypatch):
 
 def test_worry_is_asked_soon_after_a_fall(robot, monkeypatch):
     """넘어지신 뒤 30초 안이라도 얼굴을 가리면 묻고, 인사나 다른 이유로는 말을 걸지 않는다."""
-    monkeypatch.setattr(talk, "WORRY_AFTER_TALK_S", 0.5)
+    monkeypatch.setitem(talk.WORRY_WAIT_S, "cover_face", 0.5)
     robot.node.set_parameters([Parameter("proactive", value=True)])
     robot.response.set_parameters([Parameter("reply_timeout_s", value=5.0)])
     robot.detect_fall((1.5, "도와줘"))
@@ -394,21 +394,35 @@ def test_worry_is_asked_soon_after_a_fall(robot, monkeypatch):
     robot.node.people.pending = ("cover_face", None)      # 대답을 기다리는 동안에는 끼어들지 않는다
     time.sleep(0.5)
     assert robot.rt.said == [ASK]
-    robot.node.people.pending = None
-    until(lambda: talk.FALL_HELP_TEXT in robot.rt.said)
-    assert robot.rt.said == [ASK, talk.FALL_HELP_TEXT]
-    time.sleep(0.7)
+    until(lambda: len(robot.rt.said) == 3)                # 대답하신 뒤에도 계속 가리고 계시면 묻는다
+    assert robot.rt.said[:2] == [ASK, talk.FALL_HELP_TEXT]
     robot.node.people.pending = ("happy", None)
-    time.sleep(0.4)
-    assert robot.rt.said == [ASK, talk.FALL_HELP_TEXT]
-    robot.node.people.pending = ("cover_face", None)
-    until(lambda: len(robot.rt.said) == 3)
+    time.sleep(0.7)
+    assert len(robot.rt.said) == 3
     seen = {"present": True, "emotion": "neutral", "action": "none"}
     robot.node.observation = lambda: seen                 # 이미 손을 떼셨으면 묻지 않는다
     time.sleep(0.7)
     robot.node.people.pending = ("cover_face", None)
     time.sleep(0.4)
     assert len(robot.rt.said) == 3
+
+
+def test_worry_is_asked_soon_but_small_talk_waits(robot, monkeypatch):
+    """평소에도 얼굴을 가리면 30초를 기다리지 않는다."""
+    monkeypatch.setitem(talk.WORRY_WAIT_S, "cover_face", 0.8)
+    robot.rt.QUIET_AFTER_TALK = robot.rt.PROACTIVE_COOLDOWN = 30
+    robot.node.set_parameters([Parameter("proactive", value=True)])
+    hear(robot, "모비야, 몇 시야?")
+    robot.node.people.pending = ("happy", None)
+    time.sleep(0.3)
+    robot.node.people.pending = ("cover_face", None)      # 아직 이르면 잊지 않고 기다렸다가 묻는다
+    time.sleep(0.2)
+    assert robot.rt.said == ["대답:몇 시야?"]
+    until(lambda: len(robot.rt.said) == 2, timeout=3)
+    robot.rt.SAME_OPENER_GAP = 300
+    robot.node.people.pending = ("cover_face", None)      # 금방 또 묻지는 않는다
+    time.sleep(1.5)
+    assert len(robot.rt.said) == 2
 
 
 def test_small_talk_waits_longer_while_still_lying(robot, monkeypatch):

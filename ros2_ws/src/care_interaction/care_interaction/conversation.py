@@ -58,8 +58,8 @@ FALL_RESULT_WAIT_S = 1.0    # 낙상 대답을 보낸 뒤 care_emotion의 판정
 FALL_CHECK_MAX_S = 60.0     # 안부를 물은 뒤 이 시간 동안 판정이 없으면(감정 노드 멈춤 등) 일반 대화로 돌아감
 FALL_ALERT_S = 30.0         # 도움 필요·무응답 뒤 인사나 심심풀이 말을 먼저 걸지 않는 시간 (걱정 표정을 지키는 시간과 같음)
 FALL_LYING_S = 120.0        # 계속 누워 계셔서 care_emotion이 걱정 표정을 지키면 이때까지
-WORRY_REASONS = ("cover_face", "sad")   # 넘어지신 뒤라도 이런 모습이면 괜찮으신지 묻는다
-WORRY_AFTER_TALK_S = 10.0   # 넘어지신 뒤에는 말이 끝나고 이만큼만 기다렸다가 묻는다
+# 걱정되는 모습이면 마지막 말 뒤 이만큼만 기다렸다가 묻는다. 넘어지신 뒤에도 묻는다 (1/2 30초는 너무 늦었다)
+WORRY_WAIT_S = {"cover_face": 5.0, "sad": 10.0}
 GREET_MAX_AGE_S = 10.0      # 듣거나 말하느라 이보다 늦어진 인사 요청은 버림
 
 
@@ -494,7 +494,10 @@ class Conversation(Node):
 
                 # 1) 먼저 말 걸기 (기존 main()과 같은 규칙)
                 pending = self.people.take_pending() if self.get_parameter("proactive").value else None
-                if fall_quiet and (checking or not pending or pending[0] not in WORRY_REASONS):
+                if checking and pending and pending[0] in WORRY_WAIT_S:
+                    with self.people.lock:     # 안부를 묻는 동안에는 끼어들지 않고, 끝난 뒤에도 그러고 계시면 묻는다
+                        self.people.pending = self.people.pending or pending
+                if fall_quiet and (checking or not pending or pending[0] not in WORRY_WAIT_S):
                     pending = None   # 낙상 대응 중에는 먼저 말 걸지 않음. 넘어지신 뒤 얼굴을 가리거나 슬퍼 보이면 묻는다
                 st_now = self.observation()
                 if pending and pending[0] in ("sad", "angry") and rt.vlm_dark_doubtful(st_now):
@@ -524,11 +527,12 @@ class Conversation(Node):
                         pending = None
                     else:
                         pending = ("appear", st_now)
-                if pending and fall_quiet and st_now and pending[0] not in (st_now["action"], st_now["emotion"]):
-                    pending = None   # 안부를 묻는 동안 가렸다가 이미 손을 떼셨다
-                worry_now = (pending and fall_quiet and now - last_talk > WORRY_AFTER_TALK_S
+                worry = bool(pending) and pending[0] in WORRY_WAIT_S
+                if worry and st_now and pending[0] not in (st_now["action"], st_now["emotion"]):
+                    pending, worry = None, False   # 말하거나 듣는 동안 가렸다가 이미 손을 떼셨다
+                worry_now = (worry and now - max(last_talk, last_opener) > WORRY_WAIT_S[pending[0]]
                              and now - last_by_key.get(pending[0], 0.0) >= rt.SAME_OPENER_GAP)
-                if pending and (worry_now or opener_ok(pending[0])):
+                if pending and (worry_now or not worry and opener_ok(pending[0])):
                     reason, st = pending
                     if reason == "appear":
                         greeted(st)
@@ -541,8 +545,8 @@ class Conversation(Node):
                     memory.keep(key, history)
                     write("먼저말걸기", st, "", line, t_line)
                     last_opener = time.time()
-                elif (pending and pending[0] == "cover_face" and st_now and st_now["action"] == "cover_face"):
-                    with self.people.lock:     # 방금 말해서 못 물었어도, 아직 가리고 계시면 때가 됐을 때 묻는다
+                elif worry:
+                    with self.people.lock:     # 방금 말해서 못 물었어도, 아직 그러고 계시면 때가 됐을 때 묻는다
                         self.people.pending = self.people.pending or pending
 
                 # 아직 얼굴이 안 보여 인사를 미룬 분은 "방금 본 분"으로 치지 않는다

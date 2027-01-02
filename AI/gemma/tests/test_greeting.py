@@ -1,6 +1,7 @@
 """인사가 켤 때마다, 사람마다 달라지는지 확인한다. Gemma는 가짜다."""
 
 from pathlib import Path
+import re
 import sys
 import tempfile
 import unittest
@@ -44,38 +45,31 @@ class Greeting(unittest.TestCase):
 
     def test_different_after_every_restart(self):
         said = []
-        for _ in range(3):
+        for _ in range(6):
             self.restart()
             said.append(self.greet(MANY))
-        self.assertEqual(sorted(said), sorted(["좋은 저녁이에요! 저녁은 드셨어요?", "오셨네요! 보고 싶었어요.", "반가워요, 별일 없으셨죠?"]))
+        self.assertEqual(len(set(said)), 6, said)
+        self.assertTrue(set(said) <= set(rr.greetings_now()), said)
+        self.assertEqual(self.asked, [])            # 1/2 Gemma가 "편히 앉으셨어요?"라고 지어서 정해 둔 인사만 한다
 
-    def test_different_even_when_gemma_only_offers_tea_or_fails(self):    # 2026-12-30 늘 같은 인사가 나온 까닭
-        for answer in ("따뜻한 차 한 잔 드릴까요?", OSError("서버 꺼짐")):
-            said = []
-            for _ in range(4):
-                self.restart()
-                said.append(self.greet(answer))
-            self.assertEqual(len(set(said)), 4, said)
-
-    def test_calm_scene_and_past_greetings_are_not_sent(self):
-        self.greet(MANY)
-        self.greet(MANY)
-        self.assertNotIn("보이는 모습", self.asked[0])
-        self.assertNotIn("저녁은 드셨어요", self.asked[0])
-        self.assertIn("전에도 뵌 분", self.asked[0])
+    def test_fits_the_time_of_day(self):
+        meals = {"아침": range(5, 10), "점심": range(11, 17), "저녁": range(17, 23)}
+        for hour in range(24):
+            lines = rr.greetings_now(hour)
+            self.assertGreaterEqual(len(lines), 2)
+            for line in lines:
+                self.assertTrue(re.search(r"[?!]$|이야기해요\.$|있었어요\.$", line), line)
+                for word, hours in meals.items():
+                    self.assertFalse(word in line and hour not in hours, f"{hour}시 {line}")
+        self.assertIn("안 주무셨어요", rr.greetings_now(2)[0])
 
     def test_strangers_are_met_for_the_first_time(self):
         stranger = dict(CALM, face={"identity": None})
-        many = "오셨네요! 기다리고 있었어요.\n또 뵙네요!\n안녕하세요, 저는 모비예요. 처음 뵙겠습니다!\n별일 없으셨죠?"
-        self.assertEqual(self.greet(many, stranger), "안녕하세요, 저는 모비예요. 처음 뵙겠습니다!")
-        self.assertIn("처음 뵙는 분", self.asked[0])
-        self.assertNotIn("전에도 뵌", self.asked[0])
         for _ in range(8):
-            line = self.greet(OSError("서버 꺼짐"), stranger)
+            line = self.greet(MANY, stranger)
             self.assertIn(line, rr.OPENERS["meet"])
             self.assertIn("모비", line)
             self.assertIsNone(rr.KNOWS_YOU.search(line), line)
-            self.assertIn(self.greet(OSError("서버 꺼짐")), rr.OPENERS["appear"])
 
     def test_sad_face_is_still_noticed(self):
         with patch.object(rr, "vlm_dark_doubtful", lambda st: False):

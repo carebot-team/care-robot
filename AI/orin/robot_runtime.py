@@ -228,9 +228,9 @@ EMOJI = re.compile("[\U0001F000-\U0001FAFF☀-➿️‍]")
 # 고정 문장 (템플릿 모드, 그리고 대화 모델이 안 될 때 = C플랜). 이유마다 2~3개를 차례대로 돌아가며 씀 (pick_line)
 OPENERS = {
     "appear": ["안녕하세요! 오늘 기분은 어떠세요?",                    # 아는 분
-               "또 뵈니까 좋네요! 오늘 하루는 어떻게 보내고 계세요?",
+               "또 뵈니까 좋네요! 오늘은 어떻게 지내고 계세요?",
                "어서 오세요! 기다리고 있었어요.",
-               "오셨어요? 오늘 있었던 일 저한테도 들려주세요.",
+               "안녕하세요! 몸은 좀 어떠세요?",
                "반가워요! 별일 없으셨죠?",
                "오셨네요! 심심하시면 저랑 이야기해요."],
     "meet": ["안녕하세요, 처음 뵙겠습니다! 저는 모비예요.",             # 모르는 분
@@ -258,6 +258,16 @@ OPENERS = {
                    "아까보다 기운이 없어 보이세요. 제가 옆에 있을게요.",
                    "요즘 좀 힘드세요? 이야기하고 싶으시면 언제든 말씀하세요."],
 }
+# 아는 분께 하는 시간대 인사 (시작 시각, 끝 시각, 말). Gemma는 "편히 앉으셨어요?", "편하게 계셔요."처럼 뜬금없이 지었다 (1/2)
+GREET_BY_TIME = [
+    (5, 10, ["좋은 아침이에요! 잘 주무셨어요?", "안녕하세요! 아침은 드셨어요?", "일찍 일어나셨네요! 오늘은 뭐 하실 거예요?", "좋은 아침이에요! 오늘 몸은 좀 어떠세요?"]),
+    (10, 11, ["안녕하세요! 오늘은 뭐 하실 거예요?", "오전 잘 보내고 계세요?"]),
+    (11, 14, ["안녕하세요! 점심은 드셨어요?", "점심때네요! 오늘은 뭐 드세요?", "안녕하세요! 오전에는 뭐 하셨어요?"]),
+    (14, 17, ["안녕하세요! 점심은 맛있게 드셨어요?", "오후 잘 보내고 계세요?", "안녕하세요! 오늘 바깥에는 다녀오셨어요?", "좋은 오후예요! 오늘 재미있는 일 있으셨어요?"]),
+    (17, 20, ["안녕하세요! 저녁은 드셨어요?", "저녁때네요! 오늘은 뭐 드실 거예요?", "오늘 하루 어떠셨어요?"]),
+    (20, 23, ["안녕하세요! 오늘 하루 잘 보내셨어요?", "좋은 저녁이에요! 오늘은 뭐가 제일 좋으셨어요?", "오늘 하루도 고생 많으셨어요. 저녁은 잘 드셨어요?"]),
+]
+GREET_AT_NIGHT = ["아직 안 주무셨어요? 어디 불편하신 데는 없으세요?", "늦은 시간이네요. 잠이 잘 안 오세요?"]      # 23시~5시
 REPLY_TEMPLATE = {
     "sad": ["많이 힘드셨겠어요. 제가 옆에 있을게요.",
             "그러셨군요. 천천히 이야기해 주세요.",
@@ -1212,6 +1222,12 @@ def state_text(st):
             f"scene={st['event']}")
 
 
+def greetings_now(hour=None):
+    """아는 분께 지금 할 수 있는 인사"""
+    hour = datetime.now().hour if hour is None else hour
+    return next((lines + OPENERS["appear"] for start, end, lines in GREET_BY_TIME if start <= hour < end), GREET_AT_NIGHT)
+
+
 def make_line(kind, st, user_text, image_bytes, history, opener=None):
     """kind: 'opener'(먼저 말 걸기) | 'reply'(대답)"""
     if kind == "reply" and user_text and (FALL_CANNOT_RISE.search(user_text) or SUICIDE_RISK.search(user_text)):
@@ -1223,11 +1239,13 @@ def make_line(kind, st, user_text, image_bytes, history, opener=None):
         options = OPENERS.get(opener) or OPENERS["appear"]
         if options is OPENERS["appear"] and not current_user_id(st):
             options = OPENERS["meet"]
+        elif options is OPENERS["appear"] and REPLY_MODE == "slm":
+            options = greetings_now()
         unused = [line for line in options if line not in _greeted]
         # 최근에 하지 않은 인사, 다 했으면 가장 오래된 인사
         fallback = random.choice(unused) if unused else min(options, key=lambda line: max(i for i, old in enumerate(_greeted) if old == line))
-        if REPLY_MODE == "slm" and options not in (OPENERS["appear"], OPENERS["meet"]):
-            # 얼굴을 가리거나 슬퍼 보여서 거는 말은 그 이유에 맞아야 한다.
+        if REPLY_MODE == "slm":
+            # 먼저 거는 말은 이유와 시간에 맞는 정해 둔 말로 한다.
             # Gemma는 얼굴을 가린 분께 "만나서 반가워요", "퍼즐 한 판 어떠세요?"라고 했다 (1/2)
             _greeted.remember(fallback)
             return fallback

@@ -50,6 +50,10 @@ class SlurredSpeech(unittest.TestCase):
             self.assertEqual(unslur(heard), meant)
 
     def test_hint_read_back_from_noise_is_dropped(self):
+        for said in ("히로.", "히어로.", "힐러.", "힐아."):           # 1/2 실제로 받아쓴 말
+            self.assertEqual(unslur(said), "싫어.", said)
+        for said in ("히어로 영화 봤어", "짐 실어 줘", "힐러리"):
+            self.assertEqual(unslur(said), said)
         remember_asked("안녕하세요! 점심은 맛있게 드셨어요?")
         self.assertTrue(listening_hint().endswith("점심은 맛있게 드셨어요? 응, 먹었어. 점심 먹었어. 아직 안 먹었어."), listening_hint())
         self.assertTrue(echoed_hint("응, 먹었어. 점심 먹었어. 아직 안 먹었어."))

@@ -2,3 +2,4 @@
 faster-whisper==1.2.1
 ctranslate2==4.9.4
 numpy
+sounddevice==0.5.2  # PC microphone mode only (start-mobi-gemma-pc.cmd)

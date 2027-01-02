@@ -24,6 +24,7 @@ import json
 import math
 import time
 import uuid
+from collections import Counter, deque
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +38,7 @@ from rl_training.common.schema import (
     DEPTH_GRID_SIZE,
     ESP32_FACES,
     GEMMA_SCHEMA_VERSION,
+    NUM_INTENTS,
     QWEN_SCENE_ACTIONS,
     TOTAL_ACTION_DIM,
     CameraPerceptionPacket,
@@ -75,8 +77,8 @@ try:  # Guard ROS 2 & care_interfaces imports so Windows unit tests run cleanly
     from nav_msgs.msg import Odometry
     from rclpy.node import Node
     from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy
-    from sensor_msgs.msg import LaserScan
-    from std_msgs.msg import String
+    from sensor_msgs.msg import JointState, LaserScan
+    from std_msgs.msg import Float32, String
 
     try:
         from nav2_msgs.msg import SpeedLimit
@@ -94,6 +96,14 @@ except ImportError:  # pragma: no cover - Windows host without rclpy
     SpeedLimit = None  # type: ignore[assignment]
     Node = object  # type: ignore[misc, assignment]
 
+
+# care_hardware/servo_motion.py joints. Yaw + is left on both sides, but + tilt looks DOWN there and UP in the policy
+NECK_PAN_JOINT = "neck_pan_joint"
+NECK_TILT_JOINT = "neck_tilt_joint"
+# servo_node puts this in /joint_states header.frame_id when it has no motors: the camera did not really turn
+MOCK_SERVO_FRAME = "mock_servo"
+# person_approach.py never stops closer than this
+MIN_APPROACH_DIST_M = 0.7
 
 # Official Expression.msg / care_hardware/servo_motion.py gesture vocabulary (6 gestures)
 ROS_EXPRESSION_GESTURES = frozenset({"none", "nod", "shake", "wave", "flap", "droop"})
@@ -188,14 +198,167 @@ def can_publish_approach(
     return -0.25 <= age <= max_age_sec
 
 
+class SteadyFace:
+    """Pick the face to show from the 10 Hz stream of chosen faces, so it does not flip back and forth.
+
+    A face stays for at least HOLD_SEC. A resting face then gives way at once, so reactions are not late;
+    any other face gives way to the most frequent one of the last WINDOW_SEC.
+    """
+
+    WINDOW_SEC = 1.0
+    SHARE = 0.6  # a new face needs this share of the window
+    HOLD_SEC = 2.0
+    STUCK_SEC = 3.0  # with no clear winner, drop a face that was not chosen for this long
+    RESTING = frozenset({"neutral", "sleepy", "confused"})
+    URGENT = frozenset({"surprised"})  # shown at once
+
+    def __init__(self) -> None:
+        self.reset()
+
+    def reset(self) -> None:
+        self._recent: deque[tuple[float, str]] = deque()
+        self._face: str | None = None
+        self._since = 0.0
+        self._last_chosen = 0.0
+        self._released = False
+
+    def release(self) -> None:
+        """Let the next different face through at once (a touch must be answered without waiting for the hold)."""
+        self._released = True
+
+    def update(self, face: str, now_sec: float) -> str:
+        if self._recent and now_sec < self._recent[-1][0]:
+            self.reset()  # the clock went back
+        self._recent.append((now_sec, face))
+        while now_sec - self._recent[0][0] > self.WINDOW_SEC:
+            self._recent.popleft()
+        released, self._released = self._released, False
+        if self._face is None or (face != self._face and (released or face in self.URGENT)):
+            return self._show(face, now_sec)
+        if face == self._face:
+            self._last_chosen = now_sec
+        if now_sec - self._since >= self.HOLD_SEC:
+            if self._face in self.RESTING:
+                return self._show(face, now_sec) if face != self._face else face
+            top, count = Counter(f for _, f in self._recent).most_common(1)[0]
+            clear = count >= self.SHARE * len(self._recent)
+            if top != self._face and (clear or now_sec - self._last_chosen >= self.STUCK_SEC):
+                return self._show(top, now_sec)
+        return self._face
+
+    def _show(self, face: str, now_sec: float) -> str:
+        self._face, self._since, self._last_chosen = face, now_sec, now_sec
+        return face
+
+
+class UsualValence:
+    """The expression model reads some calm faces as negative (measured: about -0.35 for a neutral face).
+
+    Learn each person's usual value while Gemma calls the face neutral, and return the valence relative to it.
+    -1, 0 (now the usual face) and +1 keep their meaning, as in the simulator the policy was trained in.
+    """
+
+    MIN_SAMPLES = 15  # 3 s at 5 Hz
+    RATE = 0.02  # about 10 s at 5 Hz
+    LIMIT = 0.6
+
+    def __init__(self) -> None:
+        self._usual: dict[str, tuple[float, int]] = {}
+
+    def update(self, person_id: str, valence: float, neutral: bool) -> float:
+        if not math.isfinite(valence) or valence == 0.0:
+            return 0.0  # Person.msg: exactly 0 means "not measured" (the face is not visible)
+        mean, count = self._usual.get(person_id, (0.0, 0))
+        if neutral:
+            count += 1
+            mean += (valence - mean) * max(self.RATE, 1.0 / count)
+            self._usual[person_id] = (mean, count)
+        if count < self.MIN_SAMPLES:
+            return valence
+        usual = float(np.clip(mean, -self.LIMIT, self.LIMIT))
+        room = 1.0 + usual if valence < usual else 1.0 - usual
+        return float(np.clip((valence - usual) / room, -1.0, 1.0))
+
+
+class ExpressionReply:
+    """A short answer to an expression that just appeared: startle along with a surprised face, puzzled at contempt.
+
+    It answers once when the expression appears, and only while the robot has nothing stronger to show.
+    """
+
+    REPLIES = {"surprised": ("surprised", 2.5), "contempt": ("confused", 4.0)}
+    AGAIN_SEC = 10.0
+    QUIET_FACES = frozenset({"neutral", "sleepy", "confused", "happy"})
+
+    def __init__(self) -> None:
+        self._seen = ""
+        self._reply = ""
+        self._until = 0.0
+        self._last: dict[str, float] = {}
+
+    def update(self, expression: str, face: str, now_sec: float) -> str:
+        if expression != self._seen:
+            self._seen = expression
+            due = expression in self.REPLIES and now_sec - self._last.get(expression, -1e9) >= self.AGAIN_SEC
+            if due:
+                self._reply, seconds = self.REPLIES[expression]
+                self._until, self._last[expression] = now_sec + seconds, now_sec
+        return self._reply if now_sec < self._until and face in self.QUIET_FACES else face
+
+
+class CryLimit:
+    """Cry for a few seconds, then stay sad: a robot that keeps crying is a burden, not a comfort."""
+
+    CRY_SEC = 4.0
+    REST_SEC = 20.0
+
+    def __init__(self) -> None:
+        self._since: float | None = None
+
+    def update(self, face: str, now_sec: float) -> str:
+        if self._since is not None and not 0.0 <= now_sec - self._since < self.CRY_SEC + self.REST_SEC:
+            self._since = None
+        if face != "cry":
+            return face
+        if self._since is None:
+            self._since = now_sec
+        return "cry" if now_sec - self._since < self.CRY_SEC else "sad"
+
+
+SOOTHING_WORDS = (
+    "미안해", "미안하다", "미안합니다", "미안하구나", "미안허", "죄송해", "죄송합니다", "용서해", "내가 잘못", "제가 잘못",
+    "화해", "화 풀", "화풀", "삐지지", "삐치지", "사랑해", "고마워", "고맙", "예뻐", "예쁘", "착하", "잘했", "최고",
+)
+
+
+def is_soothing(text: str) -> bool:
+    """An apology or kind words said to a sulking robot. Calling its name is not enough."""
+    text = text or ""
+    return any(word in text for word in SOOTHING_WORDS) and not any(no in text for no in ("안 미안", "안미안"))
+
+
 class PolicyRuntimeAdapter:
     """Framework-agnostic 10 Hz inference + Shadow Mode + RLPD transition logger."""
 
     FALL_SUSPECT_DECAY_SEC = 10.0
+    STROKE_KEEP_SEC = 3.0
+    TOUCH_NOISE_SEC = 1.5  # patting the head is loud for the microphone next to it
+    CROWDING_ONCE_SEC = 5.0  # one rush toward the robot spans several camera frames; count it once
+    FALL_TAKEN_SEC = 2.0  # fall_response.py shows its worried face at once when it takes a fall
     # Last-resort limit. fall_response.py can take 112 s (approach 60 + check-on 20 + speaking 20 + reply 12),
     # so keep this >= that; matches touch_emotion.py fall_pause_s.
     FALL_CONFIRMED_DECAY_SEC = 120.0
     SITTING_TORSO_DEG = 20.0
+    # /perception/scene_context repeats wave/sleepy/head_down at 5 Hz while the latest Gemma answer still says so.
+    # Keep it a little longer, so one different answer (about 3-6 s each) does not drop it.
+    SCENE_ACTION_HOLD_SEC = 5.0
+    # Someone recognized who looks away arrives as "unknown" without a face. Keep who it was while nobody left the view.
+    FACELESS_KEEP_SEC = 120.0
+    FACELESS_GAP_SEC = 2.0
+    # Face recognition also misses someone for a few seconds with the face in view (seen in the Orin log: 3-8 s)
+    MISSED_FACE_KEEP_SEC = 10.0
+    SAME_PLACE_M = 0.5
+    NECK_STATE_SEC = 0.5  # /joint_states comes at 30 Hz
     REACTION_HOLD_SEC = 6.0  # how long a touch, words or a tilt shows on the face (touch_rules.py: 3-8 s)
 
     def __init__(
@@ -205,6 +368,8 @@ class PolicyRuntimeAdapter:
         delegate_confirmed_fall: bool = True,
         log_dir: Path | None = None,
         providers: list[str] | None = None,
+        num_threads: int = 2,
+        tdmpc2_blend: float | None = None,
     ) -> None:
         self.aggregator = StateAggregator()
         self.shield = SafetyShield(delegate_confirmed_fall=delegate_confirmed_fall)
@@ -219,19 +384,33 @@ class PolicyRuntimeAdapter:
         self._last_mismatch_from: str = ""
         self._latest_doa_bearing: tuple[float, float] | None = None  # (bearing_rad, stamp)
         self._fall_event_stamp: float = -1000.0
+        self._fall_face_sec: float = -1000.0  # when fall_response.py last showed its worried face
         self._body_touch_sec: float = -1000.0
         self._tilt_sec: float = -1000.0
         self._organic_sec: float = -1000.0
+        self._steady_face = SteadyFace()
+        self._cry_limit = CryLimit()
+        self._expression_reply = ExpressionReply()
+        self._contempt_sec = -1000.0
+        self._usual_valence = UsualValence()
+        self._last_known: tuple[str, float, float] | None = None  # (person_id, recognized at, still in view at)
+        self._last_place: tuple[float, float] | None = None  # (x, z) with the head turned forward
         self.shadow_mode = shadow_mode
         self.log_dir = log_dir
 
         avail = ort.get_available_providers()
         chosen = providers or (
-            ["CUDAExecutionProvider", "CPUExecutionProvider"]
+            # Take only the GPU memory it needs: on the Orin the GPU shares memory with everything else
+            [("CUDAExecutionProvider", {"arena_extend_strategy": "kSameAsRequested"}), "CPUExecutionProvider"]
             if "CUDAExecutionProvider" in avail
             else ["CPUExecutionProvider"]
         )
-        self.session = ort.InferenceSession(onnx_path.as_posix(), providers=chosen)
+        # By default ONNX Runtime takes every core and busy-waits between ticks (357 % CPU on the Orin Nano),
+        # which starves the camera, face and conversation nodes.
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = max(1, int(num_threads))
+        options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+        self.session = ort.InferenceSession(onnx_path.as_posix(), sess_options=options, providers=chosen)
         self.input_names = {inp.name: inp.shape for inp in self.session.get_inputs()}
         state_shape = self.input_names.get("state")
         self.expected_state_dim = (
@@ -248,6 +427,15 @@ class PolicyRuntimeAdapter:
         else:
             self.prev_prior_logits = np.zeros((1, 16, 16), dtype=np.float32)
 
+        # Only files exported with --with-tdmpc2 have these inputs; a STORM-only file runs as before
+        self.has_tdmpc2 = "mppi_noise" in self.input_names
+        self.tdmpc2_blend = 0.0
+        self.tdmpc2_change = np.zeros(TOTAL_ACTION_DIM - NUM_INTENTS, dtype=np.float32)  # what it changed last tick
+        if self.has_tdmpc2:
+            trained_blend = float(self.session.get_modelmeta().custom_metadata_map.get("mppi_blend", 0.0))
+            self.tdmpc2_blend = float(np.clip(trained_blend if tdmpc2_blend is None else tdmpc2_blend, 0.0, 1.0))
+            self._mppi_rng = np.random.default_rng()
+
         self.prev_action = np.zeros((TOTAL_ACTION_DIM,), dtype=np.float32)
         self.token_history = np.zeros((1, self.context_len, self.d_model), dtype=np.float32)
         self._tick_count: int = 0
@@ -256,8 +444,13 @@ class PolicyRuntimeAdapter:
         self._prev_obs: np.ndarray | None = None
         self._prev_raw_action: np.ndarray | None = None
         self._last_chat_time_sec: float = -3600.0
+        self._last_crowding_sec: float = -1000.0
+        self._stroke_sec: float = -1000.0
+        self._touch_sec: float = -1000.0
+        self._hurt: dict[str, tuple[float, float]] = {}  # person_id -> (intimacy, trust) before the first insult
         self._scene_context: tuple[float, str, str] | None = None  # (stamp, person_id, action)
         self._torso: tuple[float, float] | None = None  # (stamp, torso angle in deg from the pose model)
+        self._neck_sec: float = -1000.0  # when /joint_states last had the neck
         self._posture: tuple[float, str] | None = None  # (stamp, "standing"/"sitting"/"lying" from Gemma)
         self._transitions: dict[str, list[np.ndarray | float]] = {
             "obs": [],
@@ -275,7 +468,26 @@ class PolicyRuntimeAdapter:
             return
         ttl = self.FALL_CONFIRMED_DECAY_SEC if cam.fall_level == "confirmed" else self.FALL_SUSPECT_DECAY_SEC
         elapsed = now_sec - self._fall_event_stamp
-        if elapsed < -0.05 or elapsed > ttl:
+        # fall_response.py ignores a new fall of someone it has just finished with. Waiting for it would freeze the face.
+        ignored = cam.fall_level == "confirmed" and elapsed > self.FALL_TAKEN_SEC and not self._fall_face_seen()
+        if ignored or elapsed < -0.05 or elapsed > ttl:
+            cam.fall_level = ""
+            cam.fall_prob = 0.0
+            cam.fall_hold_sec = 0.0
+            self._fall_event_stamp = -1000.0
+
+    def see_fall_face(self, now_sec: float) -> None:
+        self._fall_face_sec = now_sec
+
+    def _fall_face_seen(self) -> bool:
+        """fall_response.py took this fall. Its face and the fall event may arrive in either order."""
+        return self._fall_face_sec >= self._fall_event_stamp - 0.5
+
+    def end_fall(self, now_sec: float) -> None:
+        """fall_response.py went back to neutral: the fall is over, so do not wait for the time limit."""
+        cam = self.aggregator.camera
+        # Our own neutral, sent just before the fall, may arrive late: wait for the worried face or for a second
+        if cam.fall_level == "confirmed" and (self._fall_face_seen() or now_sec - self._fall_event_stamp >= 1.0):
             cam.fall_level = ""
             cam.fall_prob = 0.0
             cam.fall_hold_sec = 0.0
@@ -301,6 +513,33 @@ class PolicyRuntimeAdapter:
         agg.emotion.joy = rest.joy + (agg.emotion.joy - rest.joy) * keep
         agg.emotion.gloom = rest.gloom + (agg.emotion.gloom - rest.gloom) * keep
 
+    def _keep_identity(self, now_sec: float, people: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """A lone "unknown" right after a recognized person is that person, not a stranger to be wary of."""
+        if len(people) != 1:
+            if people:
+                self._last_known = None  # cannot tell who is who once their faces are gone
+            return people
+        person = people[0]
+        pid, conf = str(person.get("person_id", "unknown")), float(person.get("id_confidence", 0.0))
+        x, z, yaw = float(person.get("x", 0.0)), float(person.get("z", 5.0)), self._neck_yaw(now_sec)
+        # Seen from the body, so turning the head does not look like the person moved
+        place = (x * math.cos(yaw) - z * math.sin(yaw), x * math.sin(yaw) + z * math.cos(yaw))
+        faceless = not all(map(math.isfinite, place))  # people_tracker sends NaN without a face
+        moved = 0.0 if faceless or self._last_place is None else math.dist(place, self._last_place)
+        if not faceless:
+            self._last_place = place
+        if pid != "unknown" and conf >= 0.45:
+            self._last_known = (pid, now_sec, now_sec)
+        elif pid == "unknown" and self._last_known is not None:
+            known, face_at, view_at = self._last_known
+            keep = self.FACELESS_KEEP_SEC if faceless else self.MISSED_FACE_KEEP_SEC
+            if not faceless and (moved > self.SAME_PLACE_M or now_sec - face_at > keep):
+                self._last_known = None  # a face that stays unrecognized or appears elsewhere: really someone else
+            elif 0.0 <= now_sec - view_at <= self.FACELESS_GAP_SEC and now_sec - face_at <= keep:
+                self._last_known = (known, face_at, now_sec)
+                return [dict(person, person_id=known, id_confidence=0.5, face_visible=False)]
+        return people
+
     def ingest_person_array(
         self,
         now_sec: float,
@@ -309,6 +548,7 @@ class PolicyRuntimeAdapter:
     ) -> None:
         """Convert care_interfaces/PersonArray fields into CameraPerceptionPacket."""
         self._expire_stale_fall(now_sec)
+        people = self._keep_identity(now_sec, people)
         prev = self.aggregator.camera
         if not people:
             self._latest_people_cues = []
@@ -336,6 +576,8 @@ class PolicyRuntimeAdapter:
         primary = min(people, key=_rank)
         px, py, pz = float(primary.get("x", 0.0)), float(primary.get("y", 0.0)), float(primary.get("z", 5.0))
         dist_m, bearing_rad = camera_optical_to_polar(px, py, pz)
+        # The camera turns with the head. The policy was trained on the direction seen from the body.
+        bearing_rad += self._neck_yaw(now_sec)
         pid = str(primary.get("person_id", "unknown"))
         conf = float(primary.get("id_confidence", 0.0))
         face_visible = bool(primary.get("face_visible", conf >= 0.45 or pid == "unknown"))
@@ -381,9 +623,14 @@ class PolicyRuntimeAdapter:
         # Merge recent /perception/scene_context action (wave/sleepy/head_down) if person matches
         if self._scene_context is not None:
             sc_stamp, sc_pid, sc_act = self._scene_context
-            if (now_sec - sc_stamp) <= 10.0 and sc_pid == pid and sc_act in QWEN_SCENE_ACTIONS:
+            if sc_pid == pid and act_name != "other" and now_sec > sc_stamp:
+                # people_tracker sends "other" while wave/sleepy/head_down lasts; any other value means it is over
+                self._scene_context = None
+            elif (now_sec - sc_stamp) <= self.SCENE_ACTION_HOLD_SEC and sc_pid == pid and sc_act in QWEN_SCENE_ACTIONS:
                 act_name = sc_act
-        valence = float(primary.get("valence", 0.0))
+        valence = self._usual_valence.update(
+            pid, float(primary.get("valence", 0.0)), neutral=emo_name == "neutral" and face_visible and act_name == "none"
+        )
         # Estimate arousal proxy from discrete emotion & action until Person.msg adds arousal
         arousal = (
             0.08
@@ -411,10 +658,18 @@ class PolicyRuntimeAdapter:
         # Update per-person intimacy & familiarity dynamically (acquaintance time & rude intrusive approach check!)
         intimacy, p_fam = self.aggregator.get_person_memory(pid, face_match_conf=conf)
         prev_rec = self._last_person_dist.get(pid)
+        if pid == "unknown" and len(people) > 1:
+            # Two strangers share the name "unknown": switching between them would look like one rushing in
+            self._last_person_dist.pop(pid, None)
+            prev_rec = None
         if prev_rec is not None:
             dt_p = max(0.02, now_sec - prev_rec[1])
             closing_mps = (prev_rec[0] - dist_m) / dt_p
-            if dt_p <= 1.5 and closing_mps >= 0.55 and dist_m <= 0.72:
+            # A registered person who leans in is not rude. Counting that made the robot wary of its own family.
+            registered = pid != "unknown" and conf >= 0.45 and not pid.startswith("guest_")
+            crowding = dt_p <= 1.5 and closing_mps >= 0.55 and dist_m <= 0.72 and not registered
+            if crowding and now_sec - self._last_crowding_sec >= self.CROWDING_ONCE_SEC:
+                self._last_crowding_sec = now_sec
                 intimacy, p_fam, imp = self.aggregator.record_social_interaction(
                     pid, "rude_approach", intensity=1.0, dt=dt_p
                 )
@@ -427,7 +682,8 @@ class PolicyRuntimeAdapter:
             intimacy, p_fam, _ = self.aggregator.record_social_interaction(
                 pid, "calm_presence", intensity=1.0, dt=0.1
             )
-        self._last_person_dist[pid] = (dist_m, now_sec)
+        if pid != "unknown" or len(people) == 1:
+            self._last_person_dist[pid] = (dist_m, now_sec)
         self.aggregator.emotion.intimacy = intimacy
         self.aggregator.emotion.person_familiarity = p_fam
 
@@ -458,6 +714,23 @@ class PolicyRuntimeAdapter:
             )
         )
 
+    def ingest_neck(self, now_sec: float, names: list[str], positions: list[float]) -> None:
+        """Ingest the real neck angles from `/joint_states` (the wheels use the same topic, so look up by name)."""
+        joints = dict(zip(names, positions))
+        pan, tilt = joints.get(NECK_PAN_JOINT), joints.get(NECK_TILT_JOINT)
+        if pan is None or tilt is None or not (np.isfinite(pan) and np.isfinite(tilt)):
+            return
+        self._neck_sec = now_sec
+        self.aggregator.emotion.neck_yaw_rad = float(pan)
+        self.aggregator.emotion.neck_pitch_rad = -float(tilt)
+
+    def neck_known(self, now_sec: float) -> bool:
+        """True while the servo node reports the neck angle. Without it the head is taken as facing forward."""
+        return now_sec - self._neck_sec <= self.NECK_STATE_SEC
+
+    def _neck_yaw(self, now_sec: float) -> float:
+        return self.aggregator.emotion.neck_yaw_rad if self.neck_known(now_sec) else 0.0
+
     def ingest_posture(self, now_sec: float, torso_angle_deg: float) -> None:
         """Ingest `/perception/posture` (5 Hz torso tilt: 0 = upright, 90 = lying) for obs[9]."""
         if not np.isfinite(torso_angle_deg):
@@ -483,15 +756,21 @@ class PolicyRuntimeAdapter:
         """
         if not isinstance(payload, dict) or not payload:
             return
-        pkt = parse_gemma_scene_context(payload, now_sec=now_sec)
+        if payload.get("expression") == "contempt":
+            self._contempt_sec = now_sec
+        # Gemma can take seconds to answer, so its values count from when the picture was taken, not from when they arrived
+        age = payload.get("age_sec", 0.0)
+        age = float(age) if isinstance(age, (int, float)) and math.isfinite(age) else 0.0
+        seen_sec = now_sec - max(0.0, age)
+        pkt = parse_gemma_scene_context(payload, now_sec=seen_sec)
         last = self.aggregator.gemma
         if "schema_version" not in payload and last.schema_version == GEMMA_SCHEMA_VERSION and last.stamp >= 0.0:
             # The legacy message repeats at 5 Hz without obs[53..59]; it must not erase the last gemma_scene_v2 values.
             vlm_res = {"filtered_non_real": False}
         else:
-            vlm_res = self.aggregator.update_gemma_vlm(pkt, now_sec=now_sec)
+            vlm_res = self.aggregator.update_gemma_vlm(pkt, now_sec=seen_sec)
         if "posture" in payload:
-            self._posture = (now_sec, str(payload["posture"]))
+            self._posture = (seen_sec, str(payload["posture"]))
 
         pid = pkt.person_id
         act = pkt.action
@@ -545,6 +824,8 @@ class PolicyRuntimeAdapter:
             return  # a weaker event must not end the yield to fall_response.py
         if level in ("suspect", "confirmed"):
             cam.person_detected = True
+            if level == cam.fall_level == "confirmed" and self._fall_face_seen():
+                self._fall_face_sec = now_sec  # the same fall again while it is being handled
             self._fall_event_stamp = now_sec
         cam.fall_level = level
         conf_val = float(confidence) if math.isfinite(float(confidence)) else 0.0
@@ -556,7 +837,35 @@ class PolicyRuntimeAdapter:
             cam.position_xyz = (float(xyz[0]), float(xyz[1]), float(xyz[2]))
             cam.stamp = now_sec  # only a new position is fresh for can_publish_approach()
 
+    def _make_up(self, pid: str) -> bool:
+        """A touch, an apology or kind words end the sulk after an insult. Time alone does not."""
+        if pid not in self._hurt:
+            return False
+        intimacy, trust = self._hurt.pop(pid)
+        entry = self.aggregator.person_memory[pid]
+        entry["intimacy"] = max(entry["intimacy"], intimacy)
+        entry["trust"] = max(entry.get("trust", 0.0), trust)
+        entry["negative_events"] = 0.0
+        emo, rest = self.aggregator.emotion, EmotionInternalState()
+        emo.intimacy = entry["intimacy"]
+        emo.gloom = min(emo.gloom, rest.gloom)
+        emo.caution = min(emo.caution, 0.10)
+        self.affective.reset(init_caution=emo.caution, init_confidence=self.affective.last_snapshot.activity_confidence)
+        self.organic_emotions.reset()
+        self.aggregator.last_organic_emotion = None
+        self.aggregator.mic.utterance_sentiment = max(0.0, self.aggregator.mic.utterance_sentiment)
+        return True
+
     def ingest_touch(self, now_sec: float, part: str, gesture: str) -> None:
+        self._steady_face.release()
+        self._make_up(self.aggregator.camera.person_id)
+        self._touch_sec = now_sec
+        self.aggregator.mic.sudden_loud_sound = False  # a touch matters more than a sound a moment ago
+        self.aggregator.mic.ambient_noise_level = 0.0
+        if gesture == "stroke":
+            self._stroke_sec = now_sec
+        elif gesture == "tap" and now_sec - self._stroke_sec <= self.STROKE_KEEP_SEC:
+            gesture = "stroke"  # short strokes read as taps in between; hearts and smiles must not alternate
         if part == "head":
             self.aggregator.update_esp32(Esp32FacePacket(stamp=now_sec, head_touch=True, touch_gesture=gesture))
         else:
@@ -648,6 +957,8 @@ class PolicyRuntimeAdapter:
     ) -> None:
         self._last_chat_time_sec = now_sec
         sentiment, social_kind = classify_social_feedback(text)
+        if social_kind != "verbal_abuse" and is_soothing(text) and self._make_up(self.aggregator.camera.person_id):
+            sentiment, social_kind = 1.0, "warm_talk"  # "미안해" alone would count as small talk
         self.aggregator.expire_loud_sound(now_sec)
         prev = self.aggregator.mic
         self.aggregator.update_mic(
@@ -690,6 +1001,8 @@ class PolicyRuntimeAdapter:
             pid = self.aggregator.attribute_ambiguous_abuse_target(self._latest_people_ids, doa_matched_pid=None)
         sp_intimacy = 0.15 if pid == "unknown" else self.aggregator.get_person_memory(pid, face_match_conf=1.0)[0]
 
+        if social_kind == "verbal_abuse" and pid != "unknown" and pid not in self._hurt:
+            self._hurt[pid] = (sp_intimacy, float(self.aggregator.person_memory[pid].get("trust", sp_intimacy)))
         if social_kind != "none":
             intimacy, p_fam, imp = self.aggregator.record_social_interaction(pid, social_kind, intensity=1.0, dt=0.2)
             if pid == self.aggregator.camera.person_id and pid != "unknown":
@@ -795,6 +1108,8 @@ class PolicyRuntimeAdapter:
 
     def ingest_audio_level(self, now_sec: float, level: float, bearing_rad: float = 0.0) -> None:
         """Ingest microphone ambient RMS / sudden loud sound spike (bang/clap/shout)."""
+        if 0.0 <= now_sec - self._touch_sec <= self.TOUCH_NOISE_SEC:
+            return
         self.aggregator.record_loud_sound(now_sec, level=level, bearing_rad=bearing_rad)
 
     def _update_caution_dynamics(self, now_sec: float) -> None:
@@ -833,6 +1148,8 @@ class PolicyRuntimeAdapter:
         """Run one 10 Hz whiteboard snapshot -> ONNX inference -> SafetyShield cycle."""
         self._tick_count += 1
         self._expire_stale_fall(now_sec)
+        if not self.neck_known(now_sec):
+            self.aggregator.emotion.neck_yaw_rad = self.aggregator.emotion.neck_pitch_rad = 0.0
         self.aggregator.expire_loud_sound(now_sec)
         # Keep since_last_chat_min & caution dynamics fresh continuously
         self.aggregator.mic.since_last_chat_min = max(0.0, (now_sec - self._last_chat_time_sec) / 60.0)
@@ -853,10 +1170,15 @@ class PolicyRuntimeAdapter:
             feed["prev_prior_logits"] = self.prev_prior_logits
         if self.use_depth_cnn:
             feed["depth_grid"] = depth_grid[None, :, :, :]
+        if self.has_tdmpc2:
+            feed["mppi_noise"] = self._mppi_rng.standard_normal(self.input_names["mppi_noise"], dtype=np.float32)
+            feed["mppi_blend"] = np.array([self.tdmpc2_blend], dtype=np.float32)
 
         outputs = self.session.run(None, feed)
         raw_action = np.asarray(outputs[0][0], dtype=np.float32)
         self.token_history = np.asarray(outputs[1], dtype=np.float32)
+        if self.has_tdmpc2:
+            self.tdmpc2_change = (raw_action - np.asarray(outputs[4][0], dtype=np.float32))[NUM_INTENTS:]
         if len(outputs) >= 4:
             self.prev_prior_logits = np.asarray(outputs[2], dtype=np.float32)
             raw_surprise = float(np.asarray(outputs[3]).reshape(-1)[0])
@@ -870,6 +1192,16 @@ class PolicyRuntimeAdapter:
         if stm32.body_event_kind == "tilted" and not stm32.is_lifted and now_sec - self._tilt_sec > self.REACTION_HOLD_SEC:
             # Only the face settles: wheels and servo torque stay off until put_down
             cmd.esp32_expression, cmd.emotion_mood, cmd.emotion_intensity = "neutral", "neutral", 0.35
+        if cmd.yielded_to_fall_response:
+            self._steady_face.reset()  # fall_response.py owns the face now
+        else:
+            cam = self.aggregator.camera
+            expression = cam.face_emotion if cam.person_detected else ""
+            if cam.person_detected and 0.0 <= now_sec - self._contempt_sec <= 1.0:
+                expression = "contempt"
+            face = self._expression_reply.update(expression, cmd.esp32_expression, now_sec)
+            face = self._cry_limit.update(face, now_sec)
+            cmd.esp32_expression = self._steady_face.update(face, now_sec)
 
         if self._prev_obs is not None and self._prev_raw_action is not None:
             self._transitions["obs"].append(self._prev_obs)
@@ -930,6 +1262,10 @@ class CarePolicyNode(Node):  # pragma: no cover - requires ROS 2 Jazzy + care_in
         self.declare_parameter("delegate_confirmed_fall", True)
         self.declare_parameter("rlpd_log_dir", "logs/rlpd")
         self.declare_parameter("tick_hz", 10.0)
+        self.declare_parameter("onnx_threads", 2)
+        # TD-MPC2's share of the continuous values: 0.0 off .. 1.0 full, negative = the value saved in the file
+        self.declare_parameter("tdmpc2_blend", -1.0)
+        self.declare_parameter("send_neck", True)  # False: the servo node keeps deciding where to look on its own
         self.declare_parameter("scan_topic", "/scan")
 
         onnx_path = Path(str(self.get_parameter("onnx_path").value))
@@ -938,12 +1274,15 @@ class CarePolicyNode(Node):  # pragma: no cover - requires ROS 2 Jazzy + care_in
         log_dir = Path(str(self.get_parameter("rlpd_log_dir").value))
         tick_hz = float(self.get_parameter("tick_hz").value)
         scan_topic = str(self.get_parameter("scan_topic").value)
+        tdmpc2_blend = float(self.get_parameter("tdmpc2_blend").value)
 
         self.adapter = PolicyRuntimeAdapter(
             onnx_path=onnx_path,
             shadow_mode=shadow_mode,
             delegate_confirmed_fall=delegate_fall,
             log_dir=log_dir,
+            num_threads=int(self.get_parameter("onnx_threads").value),
+            tdmpc2_blend=None if tdmpc2_blend < 0.0 else tdmpc2_blend,
         )
 
         # Exact QoS per docs/architecture.md 4.2 (default depth=10; transient_local ONLY for expression & interaction/state)
@@ -972,7 +1311,14 @@ class CarePolicyNode(Node):  # pragma: no cover - requires ROS 2 Jazzy + care_in
 
         self.pub_emotion = self.create_publisher(EmotionState, "/emotion/state", 10)
         self.pub_expression = self.create_publisher(Expression, "/robot/expression", state_qos)
+        self.create_subscription(Expression, "/robot/expression", self._on_expression, 10)
         self.pub_action = self.create_publisher(RobotAction, "/emotion/action", 10)
+        # Neck angles (rad, servo directions) and how far from the person to stop. Sent every tick, so a receiver
+        # that stops hearing them for a moment goes back to its own behaviour.
+        self.pub_neck = self.create_publisher(JointState, "/robot/neck_target", 1)
+        self.pub_distance = self.create_publisher(Float32, "/emotion/approach_distance", 1)
+        self.create_subscription(JointState, "/joint_states", self._on_joints, 10)
+        self._send_neck = bool(self.get_parameter("send_neck").value)
         self.pub_shadow = self.create_publisher(String, "/rl/shadow_decision", 10)
         self.pub_speed_limit = (
             self.create_publisher(SpeedLimit, "/speed_limit", 10) if HAS_NAV2_SPEED_LIMIT else None
@@ -987,7 +1333,9 @@ class CarePolicyNode(Node):  # pragma: no cover - requires ROS 2 Jazzy + care_in
         self.create_timer(1.0 / tick_hz, self._on_tick)
         self.get_logger().info(
             f"CarePolicyNode started (care_interfaces v1 | shadow_mode={shadow_mode} | "
-            f"delegate_confirmed_fall={delegate_fall} | onnx={onnx_path})"
+            f"delegate_confirmed_fall={delegate_fall} | onnx={onnx_path} | "
+            f"device={self.adapter.session.get_providers()[0]} | "
+            f"tdmpc2={f'{self.adapter.tdmpc2_blend:.2f}' if self.adapter.has_tdmpc2 else 'none'})"
         )
 
     def _now_sec(self) -> float:
@@ -1027,6 +1375,22 @@ class CarePolicyNode(Node):  # pragma: no cover - requires ROS 2 Jazzy + care_in
         if isinstance(payload, dict):
             self.adapter.ingest_scene_context(self._now_sec(), payload)
 
+    def _on_joints(self, msg: Any) -> None:
+        if msg.header.frame_id == MOCK_SERVO_FRAME:
+            return
+        self.adapter.ingest_neck(self._now_sec(), list(msg.name), list(msg.position))
+
+    def _publish_neck_and_distance(self, cmd: RobotCommand, now_sec: float, stamp: Any) -> None:
+        """Continuous values (refined by TD-MPC2, limited by SafetyShield) for the servo and navigation nodes."""
+        self.pub_distance.publish(Float32(data=float(max(cmd.target_dist_m, MIN_APPROACH_DIST_M))))
+        # The target is a small step from the real angle, so it means nothing while that angle is unknown
+        if self._send_neck and cmd.servo_torque_enable and self.adapter.neck_known(now_sec):
+            neck = JointState()
+            neck.header.stamp = stamp
+            neck.name = [NECK_PAN_JOINT, NECK_TILT_JOINT]
+            neck.position = [float(cmd.neck_yaw_rad), -float(cmd.neck_pitch_rad)]
+            self.pub_neck.publish(neck)
+
     def _on_posture(self, msg: Any) -> None:
         try:
             angle = float(json.loads(msg.data)["torso_angle_deg"])
@@ -1042,6 +1406,16 @@ class CarePolicyNode(Node):  # pragma: no cover - requires ROS 2 Jazzy + care_in
             person_id=msg.person_id or Person.UNKNOWN_ID,
             xyz=(float(msg.position.x), float(msg.position.y), float(msg.position.z)),
         )
+
+    def _on_expression(self, msg: Any) -> None:
+        """fall_response.py sends neutral when it lets go of the face. Ours is sent only on change, so send it again."""
+        if msg.face == "worried" and msg.gesture == "none":  # ours always comes with a gesture
+            self.adapter.see_fall_face(self._now_sec())
+        if msg.face != "neutral":
+            return
+        self.adapter.end_fall(self._now_sec())
+        if self._last_expr_key is not None and self._last_expr_key[0] != "neutral":
+            self._last_expr_key = None
 
     def _on_touch(self, msg: Any) -> None:
         self.adapter.ingest_touch(self._now_sec(), part=msg.part, gesture=msg.gesture)
@@ -1121,6 +1495,10 @@ class CarePolicyNode(Node):  # pragma: no cover - requires ROS 2 Jazzy + care_in
                 "gaze": cmd.robot_gaze,
                 "motion_style": cmd.motion_style,
                 "speed_scale": round(cmd.speed_scale, 2),
+                "approach_distance_m": round(cmd.target_dist_m, 2),
+                "neck_deg": [round(math.degrees(cmd.neck_yaw_rad), 1), round(math.degrees(cmd.neck_pitch_rad), 1)],
+                # dist, neck yaw, neck pitch, expressiveness, speed: final minus STORM's own values
+                "tdmpc2_change": [round(float(v), 3) for v in self.adapter.tdmpc2_change],
                 "activity_confidence": round(cmd.activity_confidence, 2),
                 "hesitation_pause": cmd.hesitation_pause,
                 "tremble_intensity": round(cmd.tremble_intensity, 2),
@@ -1142,6 +1520,8 @@ class CarePolicyNode(Node):  # pragma: no cover - requires ROS 2 Jazzy + care_in
             return
         if self.adapter.shadow_mode:
             return
+
+        self._publish_neck_and_distance(cmd, now_sec, stamp)
 
         # 0) Optional Nav2 /speed_limit modulation (percentage of max speed for cautious/eager style)
         if self.pub_speed_limit is not None:
@@ -1180,6 +1560,13 @@ class CarePolicyNode(Node):  # pragma: no cover - requires ROS 2 Jazzy + care_in
             expr_msg.gaze = cmd.robot_gaze
             expr_msg.target_person_id = expr_target
             self.pub_expression.publish(expr_msg)
+            if self._last_expr_key is None or self._last_expr_key[0] != expr_face:
+                cam = self.adapter.aggregator.camera
+                who = f"{cam.person_id} / {cam.face_emotion} / {cam.qwen_action}" if cam.person_detected else "없음"
+                self.get_logger().info(
+                    f"표정 {expr_face} · 기분 {cmd.emotion_mood} · 사람 {who} · 표정 점수 {cam.valence:.2f} · "
+                    f"경계심 {emo.caution:.2f} · 행동 {cmd.intent.name}"
+                )
             self._last_expr_key = expr_key
 
         # 3) /emotion/action: publish when action type changes (avoid spamming Nav2 / Kanana)
@@ -1217,3 +1604,7 @@ def main() -> None:  # pragma: no cover
         node.adapter.flush_transitions()
         node.destroy_node()
         rclpy.shutdown()
+
+
+if __name__ == "__main__":  # pragma: no cover
+    main()

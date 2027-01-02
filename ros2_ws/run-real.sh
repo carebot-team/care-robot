@@ -13,7 +13,7 @@ if [[ ! -r "$state/install/care_bringup/share/care_bringup/package.xml" ]]; then
 fi
 source "$state/install/local_setup.bash"
 
-# AI/orin/robot-start.sh와 같은 설정 파일 (TYPECAST_API_KEY, DASHBOARD_ADMIN_PIN 등)
+# AI/orin/robot-start.sh와 같은 설정 파일 (DASHBOARD_ADMIN_PIN 등)
 config="${XDG_CONFIG_HOME:-$HOME/.config}/care-robot/env"
 if [[ -r "$config" ]]; then
     source "$config"
@@ -31,4 +31,6 @@ venv_site="${ROBOT_VENV:-$HOME/pyvenv}/lib/python3.12/site-packages"
 if [[ " $* " != *" python_site_packages:="* && -d "$venv_site" ]]; then
     args+=("python_site_packages:=$venv_site")
 fi
+# 카메라 영상이 프로그램 사이에서 빠지지 않게 공유 메모리를 늘린다
+export FASTRTPS_DEFAULT_PROFILES_FILE="${FASTRTPS_DEFAULT_PROFILES_FILE:-$root/fastdds.xml}"
 exec ros2 launch care_bringup real.launch.py "${args[@]}"

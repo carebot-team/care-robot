@@ -50,6 +50,13 @@ class SafetyShield:
     NECK_PITCH_MAX = NECK_PITCH_MAX_RAD  # +30 deg up CAD clearance (STS3215 ID 2)
     NECK_MAX_SLEW_RAD = 0.28
     NECK_PITCH_MAX_SLEW_RAD = 0.18
+    # Frown at caution >= 0.65 and stop below 0.45. Measured in simulation (10 Hz): the caution toward an unknown
+    # person 1.2 m away spreads 0.47-0.65 (5-95%), so a narrower band keeps toggling. A known person stays below 0.2.
+    FROWN_CAUTION = 0.65
+    ALARMED_CAUTION = 0.72  # above this, even a friendly gesture does not hide the worry
+    PUZZLED_CAUTION = 0.42
+    CRY_VALENCE = -0.70  # cry along only with a very sad face (valence relative to that person's usual face)
+    FACE_HYSTERESIS = 0.20  # once a caution level shows on the face, caution must fall this far below it to clear
     DRIVE_FLOOR_SCAN_PITCH_RAD = -0.18  # -10.3 deg downward tilt while driving to spot low obstacles below LiDAR
 
     def __init__(
@@ -72,6 +79,7 @@ class SafetyShield:
         self._hes_cooldown_until: float = -10.0
         # Smooth rate-limited tremble tracker (prevents unnatural 0.0 -> 0.85 trembling snap!)
         self._prev_tremble_intensity: float = 0.0
+        self._face_levels: set[float] = set()  # caution thresholds the face is currently above
         self._rng: np.random.Generator = np.random.default_rng(seed)
 
     def reset(self, seed: int | None = None) -> None:
@@ -81,8 +89,18 @@ class SafetyShield:
         self._hes_pause_until = -10.0
         self._hes_cooldown_until = -10.0
         self._prev_tremble_intensity = 0.0
+        self._face_levels.clear()
         if seed is not None:
             self._rng = np.random.default_rng(seed)
+
+    def _wary(self, caution: float, threshold: float) -> bool:
+        """caution >= threshold with hysteresis: the caution noise must not flip the face at every tick."""
+        limit = threshold - self.FACE_HYSTERESIS if threshold in self._face_levels else threshold
+        if caution >= limit:
+            self._face_levels.add(threshold)
+            return True
+        self._face_levels.discard(threshold)
+        return False
 
     def filter(
         self,
@@ -433,7 +451,7 @@ class SafetyShield:
                     target_dist_m = max(target_dist_m, 1.85)
                 motion_style = "hesitant" if caution >= 0.50 else "cautious"
                 speed_scale = min(speed_scale, 0.55)
-                face = "confused" if caution < 0.55 else "worried"
+                face = "worried" if self._wary(caution, self.FROWN_CAUTION) else "confused"
                 gaze = "follow"
 
         # Priority 0: STM32 MPU-6050 lift or excessive tilt (HARD PHYSICAL SAFETY — ALWAYS ACTIVE!)
@@ -776,15 +794,26 @@ class SafetyShield:
         exp_gain = float(np.clip(action.expressiveness_gain, 0.0, 1.0))
 
         touched = stm.body_touch or esp.head_touch
-        is_stroke = stm.touch_gesture == "stroke" or esp.touch_gesture == "stroke"
+        # Stroking or holding earns hearts, a tap only a smile
+        petted = touched and any(g in ("stroke", "hold") for g in (stm.touch_gesture, esp.touch_gesture))
+
+        alarmed = self._wary(emo.caution, self.ALARMED_CAUTION)
+        friendly = touched or cam.qwen_action in ("wave", "smile", "clap", "hug")
+        wary = alarmed or (self._wary(emo.caution, self.FROWN_CAUTION) and not friendly)
+        # A hidden face (turned away) or looking down (reading, a phone) means nothing by itself.
+        # Together with a sad face or sad words it is a reason to worry.
+        looks_sad = cam.face_emotion == "sad" or cam.valence <= -0.4 or mic.utterance_sentiment < -0.2
+        looks_down_sad = looks_sad and cam.qwen_action in ("head_down", "cover_face")
 
         # 1) Determine EmotionState.mood (6 official values matching ROBOT_MOOD_KO)
         if cam.person_detected and cam.qwen_action == "sleepy":
             mood, intensity = "neutral", 0.25
-        elif emo.caution >= 0.60 or emo.worry >= 0.60 or cam.face_emotion == "angry":
+        elif wary or emo.worry >= 0.60 or cam.face_emotion == "angry":
             mood = "worried"
             intensity = float(np.clip(max(emo.caution, emo.worry, abs(cam.valence)), 0.50, 1.0))
-        elif cam.qwen_action in ("cover_face", "head_down") or cam.face_emotion == "sad":
+        elif looks_down_sad:
+            mood, intensity = "worried", 0.60
+        elif cam.face_emotion == "sad":
             mood = "sad"
             intensity = float(np.clip(max(abs(cam.valence), emo.worry, 0.55), 0.4, 1.0))
         elif emo.gloom >= 0.55 or mic.utterance_sentiment < -0.5:
@@ -803,24 +832,25 @@ class SafetyShield:
         # 2) Rich 17-expression selection (firmware/esp32_face/face/face_ui.h)
         if cam.person_detected and cam.qwen_action == "sleepy":
             face, gesture = "sleepy", "none"
-        elif emo.caution >= 0.60:
-            face = "worried" if emo.caution >= 0.72 else "confused"
-            gesture = "droop"
+        elif wary:
+            face, gesture = ("worried" if alarmed else "confused"), "droop"
         elif mood == "worried":
             face, gesture = "worried", "nod"
         elif mood == "sad":
-            face, gesture = ("cry" if intensity > 0.85 else "sad"), "droop"
+            face, gesture = ("cry" if cam.face_emotion == "sad" and cam.valence <= self.CRY_VALENCE else "sad"), "droop"
         elif mood == "sulky":
             face = "sad" if intensity >= 0.65 else "confused"
             gesture = "droop"
         elif mood == "excited":
-            if (touched or is_stroke) and emo.intimacy >= 0.55:
+            if petted and emo.intimacy >= 0.55:
                 face, gesture = "love", "flap"
             else:
                 face, gesture = "excited", ("wave" if cam.qwen_action == "wave" else "flap")
         elif mood == "happy":
-            if (touched or is_stroke) and emo.intimacy >= 0.55:
+            if petted and emo.intimacy >= 0.55:
                 face, gesture = "love", "flap"
+            elif touched and emo.intimacy >= 0.55:
+                face, gesture = "happy", "nod"
             elif touched and exp_gain >= 0.5:
                 face, gesture = "wink", "wave"
             elif action.intent == HighLevelIntent.INITIATE_GREETING:
@@ -828,8 +858,8 @@ class SafetyShield:
             else:
                 face, gesture = "happy", ("nod" if exp_gain >= 0.5 else "none")
         else:
-            if emo.caution >= 0.42:
-                face, gesture = "confused", "none"
+            if self._wary(emo.caution, self.PUZZLED_CAUTION):
+                face, gesture = "confused", ("droop" if emo.caution >= 0.60 else "none")
             elif mic.interaction_state == "thinking":
                 face, gesture = "working_hard", "none"
             elif action.intent == HighLevelIntent.WAIT and mic.since_last_chat_min >= 20.0:

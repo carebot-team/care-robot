@@ -18,5 +18,6 @@ setup(
     license="MIT",
     entry_points={"console_scripts": [
         "person_approach = care_navigation.person_approach:main",
+        "sound_turn = care_navigation.sound_turn:main",
     ]},
 )

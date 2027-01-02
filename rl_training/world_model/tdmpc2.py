@@ -52,6 +52,17 @@ class SimNorm(nn.Module):
         return x.view(*shp)
 
 
+class Mish(nn.Mish):
+    """nn.Mish, written with one Exp for ONNX (ONNX Runtime's Softplus is slow: about 15 ms per tick here)."""
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        if not torch.onnx.is_in_onnx_export():
+            return super().forward(x)
+        e = torch.exp(torch.clamp(x, max=20.0))  # tanh(softplus(x)) is already 1.0 above 20
+        t = e * (e + 2.0)
+        return x * t / (t + 2.0)
+
+
 @dataclass
 class TDMPC2Config:
     state_dim: int = STATE_DIM
@@ -156,39 +167,39 @@ class TDMPC2WorldModel(nn.Module):
         self.encoder = nn.Sequential(
             nn.Linear(enc_in, cfg.mlp_dim),
             nn.LayerNorm(cfg.mlp_dim),
-            nn.Mish(),
+            Mish(),
             nn.Linear(cfg.mlp_dim, cfg.latent_dim),
             SimNorm(8),
         )
         self.dynamics = nn.Sequential(
             nn.Linear(cfg.latent_dim + cfg.action_dim, cfg.mlp_dim),
             nn.LayerNorm(cfg.mlp_dim),
-            nn.Mish(),
+            Mish(),
             nn.Linear(cfg.mlp_dim, cfg.latent_dim),
             SimNorm(8),
         )
         self.reward_head = nn.Sequential(
             nn.Linear(cfg.latent_dim + cfg.action_dim, cfg.mlp_dim),
             nn.LayerNorm(cfg.mlp_dim),
-            nn.Mish(),
+            Mish(),
             nn.Linear(cfg.mlp_dim, cfg.num_twohot_bins),
         )
         self.cost_head = nn.Sequential(
             nn.Linear(cfg.latent_dim + cfg.action_dim, cfg.mlp_dim),
             nn.LayerNorm(cfg.mlp_dim),
-            nn.Mish(),
+            Mish(),
             nn.Linear(cfg.mlp_dim, 1),
         )
         self.q1 = nn.Sequential(
             nn.Linear(cfg.latent_dim + cfg.action_dim, cfg.mlp_dim),
             nn.LayerNorm(cfg.mlp_dim),
-            nn.Mish(),
+            Mish(),
             nn.Linear(cfg.mlp_dim, cfg.num_twohot_bins),
         )
         self.q2 = nn.Sequential(
             nn.Linear(cfg.latent_dim + cfg.action_dim, cfg.mlp_dim),
             nn.LayerNorm(cfg.mlp_dim),
-            nn.Mish(),
+            Mish(),
             nn.Linear(cfg.mlp_dim, cfg.num_twohot_bins),
         )
         self.target_q1 = copy.deepcopy(self.q1)
@@ -201,7 +212,7 @@ class TDMPC2WorldModel(nn.Module):
         self.policy_prior = nn.Sequential(
             nn.Linear(cfg.latent_dim, cfg.mlp_dim),
             nn.LayerNorm(cfg.mlp_dim),
-            nn.Mish(),
+            Mish(),
             nn.Linear(cfg.mlp_dim, cfg.action_dim),
         )
         # RL-trained style-conditioned multi-modal non-overlapping 6-DOF expressive motion policy
@@ -503,13 +514,17 @@ class SafeMPPIPlanner:
         intent: torch.Tensor | None = None,
         storm_prior_action: torch.Tensor | None = None,
         prev_action: torch.Tensor | None = None,
-        caution_scale: float = 1.0,
+        caution_scale: float | torch.Tensor = 1.0,
         return_info: bool = False,
+        noise: torch.Tensor | None = None,
     ) -> torch.Tensor | tuple[torch.Tensor, dict[str, float]]:
         """Return safe continuous action of shape (B, action_dim) in [-1, 1].
 
         When `storm_prior_action` (B, 5) is supplied, warm-starts MPPI and injects 25% STORM-guided
         candidates so Safe-MPPI refines STORM's continuous action smoothly without conflict.
+
+        `noise` (num_iterations, B, num_samples, horizon, action_dim) replaces the internal random draws,
+        so the ONNX export stays deterministic (the robot node draws the numbers).
         """
         if state.ndim == 1:
             state = state.unsqueeze(0)
@@ -529,7 +544,8 @@ class SafeMPPIPlanner:
         num_samples = self.cfg.num_samples
         act_dim = self.cfg.action_dim
         elites_k = min(self.cfg.num_elites, num_samples)
-        eff_safety_w = float(self.cfg.safety_cost_weight) * float(max(0.5, caution_scale))
+        caution = torch.as_tensor(caution_scale, device=device, dtype=dtype).clamp_min(0.5).reshape(-1, 1)
+        eff_safety_w = (float(self.cfg.safety_cost_weight) * caution).expand(bsz, num_samples).reshape(-1)
         smooth_w = float(self.cfg.action_smooth_weight)
 
         mean = torch.zeros(bsz, horizon, act_dim, device=device, dtype=dtype)
@@ -560,11 +576,19 @@ class SafeMPPIPlanner:
 
         best_val = 0.0
         best_cost = 0.0
-        for _ in range(self.cfg.num_iterations):
-            eps_g = torch.randn(bsz, n_gauss, horizon, act_dim, device=device, dtype=dtype)
+        for it in range(self.cfg.num_iterations):
+            eps_g = (
+                torch.randn(bsz, n_gauss, horizon, act_dim, device=device, dtype=dtype)
+                if noise is None
+                else noise[it, :, n_prior:]
+            )
             cand_g = torch.clamp(mean.unsqueeze(1) + std.unsqueeze(1) * eps_g, -1.0, 1.0)
             if n_prior > 0:
-                eps_p = torch.randn(bsz, n_prior, horizon, act_dim, device=device, dtype=dtype) * 0.18
+                eps_p = 0.18 * (
+                    torch.randn(bsz, n_prior, horizon, act_dim, device=device, dtype=dtype)
+                    if noise is None
+                    else noise[it, :, :n_prior]
+                )
                 cand_p = torch.clamp(storm_seq.unsqueeze(1) + eps_p, -1.0, 1.0)
                 actions = torch.cat([cand_p, cand_g], dim=1)
             else:
@@ -604,8 +628,9 @@ class SafeMPPIPlanner:
 
             mean = (weights * elite_actions).sum(dim=1)
             std = torch.sqrt((weights * (elite_actions - mean.unsqueeze(1)) ** 2).sum(dim=1).clamp_min(0.05))
-            best_val = float(elite_vals[:, 0].mean().item())
-            best_cost = float(torch.gather(total_cost, 1, elite_idx[:, :1]).mean().item())
+            if return_info:
+                best_val = float(elite_vals[:, 0].mean().item())
+                best_cost = float(torch.gather(total_cost, 1, elite_idx[:, :1]).mean().item())
 
         planned = torch.clamp(mean[:, 0, :], -1.0, 1.0)
         if return_info:

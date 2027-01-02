@@ -14,7 +14,6 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-import tensorrt as trt
 
 
 DEFAULT_ENGINE = Path(
@@ -154,6 +153,8 @@ class TensorRTPose:
     """고정 크기 TensorRT Pose 엔진을 로드하고 버퍼를 재사용한다."""
 
     def __init__(self, engine_path: Path) -> None:
+        import tensorrt as trt      # CPU로 돌릴 때(pose_onnx.py)는 불러오지 않는다
+
         self.cuda = CudaRuntime()
         self.stream: ctypes.c_void_p | None = None
         self.device_input: ctypes.c_void_p | None = None

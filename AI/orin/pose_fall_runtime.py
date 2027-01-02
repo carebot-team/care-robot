@@ -12,6 +12,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from person_mot import PersonMot, clothes_colors, drop_duplicates
 from pose_tensorrt_test import (
     DEFAULT_ENGINE,
     TensorRTPose,
@@ -95,7 +96,7 @@ class MotionFallTracker:
         self.fall_alert_started = None
         self.fall_alert_until = 0.0
 
-    def _fall_alert_active(self, now: float) -> bool:
+    def fall_alert_active(self, now: float) -> bool:
         return now < self.fall_alert_until
 
     def _fall_alert_elapsed(self, now: float) -> float:
@@ -199,6 +200,14 @@ class MotionFallTracker:
         metrics: FallMetrics | None,
         now: float,
     ) -> tuple[str, float, dict[str, float | bool]]:
+        self.last_result = self._update(metrics, now)
+        return self.last_result
+
+    def _update(
+        self,
+        metrics: FallMetrics | None,
+        now: float,
+    ) -> tuple[str, float, dict[str, float | bool]]:
         empty_motion: dict[str, float | bool] = {
             "center_drop": 0.0,
             "drop_speed": 0.0,
@@ -213,7 +222,7 @@ class MotionFallTracker:
         }
 
         if metrics is None:
-            if self._fall_alert_active(now):
+            if self.fall_alert_active(now):
                 self.state = "FALL SUSPECT"
                 return self.state, self._fall_alert_elapsed(now), empty_motion
             if self.missing_since is None:
@@ -230,7 +239,7 @@ class MotionFallTracker:
         self.missing_since = None
         motion = self._motion(metrics, now)
 
-        if self._fall_alert_active(now):
+        if self.fall_alert_active(now):
             self.state = "FALL SUSPECT"
             return self.state, self._fall_alert_elapsed(now), motion
 
@@ -566,7 +575,11 @@ class FallPoseProcessor:
         clear_hold: float = 1.0,
         missing_reset: float = 2.0,
     ) -> None:
-        self.pose = TensorRTPose(Path(engine_path))
+        if Path(engine_path).suffix == ".onnx":
+            from pose_onnx import OnnxPose
+            self.pose = OnnxPose(Path(engine_path))
+        else:
+            self.pose = TensorRTPose(Path(engine_path))
         self.confidence = confidence
         self.iou = iou
         self.keypoint_confidence = keypoint_confidence
@@ -576,7 +589,7 @@ class FallPoseProcessor:
         self.torso_angle = torso_angle
         self.low_center = low_center
         self.tilted_min_ratio = tilted_min_ratio
-        self.tracker = MotionFallTracker(
+        self.tracker_options = dict(
             motion_window=motion_window,
             center_drop_threshold=center_drop,
             drop_speed_threshold=drop_speed,
@@ -593,38 +606,26 @@ class FallPoseProcessor:
         )
         self.warmed_up = False
         self.durations: deque[float] = deque(maxlen=30)
-        self.tracked_box: np.ndarray | None = None
+        self.mot = PersonMot()
+        self.trackers: dict[int | None, MotionFallTracker] = {}    # 사람(Track.key)마다 낙상 기록 하나
+        self.primary_key: int | None = None
         self.closed = False
 
-    def _select_primary(
-        self,
-        detections: list[dict[str, np.ndarray | float]],
-    ) -> dict[str, np.ndarray | float] | None:
-        if not detections:
-            return None
+    @property
+    def tracker(self) -> MotionFallTracker:
+        """화면 가운데 표시하는 대표 한 사람의 낙상 기록."""
+        return self._tracker_of(self.primary_key)
 
-        switched = False
-        if self.tracked_box is None or len(detections) == 1:
-            primary = max(detections, key=_box_area)
-        else:
-            overlaps = [
-                _box_iou(
-                    self.tracked_box,
-                    np.asarray(item["box"], dtype=np.float32),
-                )
-                for item in detections
-            ]
-            best_index = int(np.argmax(overlaps))
-            if overlaps[best_index] >= 0.15:
-                primary = detections[best_index]
-            else:
-                primary = max(detections, key=_box_area)
-                switched = True
+    def _tracker_of(self, key: int | None) -> MotionFallTracker:
+        if key not in self.trackers:
+            self.trackers[key] = MotionFallTracker(**self.tracker_options)
+        return self.trackers[key]
 
-        self.tracked_box = np.asarray(primary["box"], dtype=np.float32).copy()
-        if switched:
-            self.tracker.reset_subject()
-        return primary
+    def _pick_primary(self, seen: dict[int, int], detections: list[dict[str, np.ndarray | float]]) -> int | None:
+        """대표로 표시할 사람. 보던 사람이 보이면 그대로, 아니면 가장 크게 보이는 사람. 아무도 없으면 보던 사람."""
+        if self.primary_key not in seen and seen:
+            self.primary_key = max(seen, key=lambda key: _box_area(detections[seen[key]]))
+        return seen.get(self.primary_key)
 
     def process_bgr(
         self,
@@ -660,13 +661,12 @@ class FallPoseProcessor:
             self.confidence,
             self.iou,
         )
+        detections = drop_duplicates(detections, self.keypoint_confidence)
         result = draw_pose(image, detections, self.keypoint_confidence)
 
-        primary = self._select_primary(detections)
-        metrics: FallMetrics | None = None
-        if primary is not None:
-            metrics = calculate_metrics(
-                primary,
+        def metrics_of(detection: dict[str, np.ndarray | float]) -> FallMetrics:
+            return calculate_metrics(
+                detection,
                 image.shape[0],
                 self.keypoint_confidence,
                 self.wide_ratio,
@@ -678,12 +678,44 @@ class FallPoseProcessor:
                 depth_intrinsics,
             )
 
-        state, state_seconds, motion = self.tracker.update(
-            metrics,
-            time.monotonic(),
-        )
-        if state == "NO PERSON":
-            self.tracked_box = None
+        now = time.monotonic()
+        poses = [metrics_of(detection) for detection in detections]
+        found = [
+            {
+                "box": tuple(float(v) for v in detection["box"]),
+                "score": float(detection.get("score", 1.0)),
+                "position": (pose.depth_x_m, pose.depth_y_m, pose.depth_m),
+                "colors": clothes_colors(image, detection["keypoints"], self.keypoint_confidence),
+            }
+            for detection, pose in zip(detections, poses)
+        ]
+        tracks = self.mot.update(now, found, image.shape[1])
+        seen = {track.key: index for index, track in enumerate(tracks) if track is not None}
+        # 누운 사람은 번호를 붙이지 못했어도 모두 본다
+        lying = [
+            {"box": item["box"], "position": item["position"]}
+            for item, pose in zip(found, poses)
+            if pose.fall_like and pose.tilted
+        ]
+
+        primary_index = self._pick_primary(seen, detections)
+        primary = detections[primary_index] if primary_index is not None else None
+        metrics = poses[primary_index] if primary_index is not None else None
+        persons = []
+        for track in self.mot.tracks:
+            if not track.confirmed:
+                continue
+            index = seen.get(track.key)
+            tracker = self._tracker_of(track.key)
+            person_state, _, motion = tracker.update(poses[index] if index is not None else None, now)
+            track.hold = tracker.fall_alert_active(now)
+            persons.append(self._person_status(track, person_state, motion, index, found, poses, detections, now))
+        alive = {track.key for track in self.mot.tracks}
+        if self.primary_key in alive:
+            state, state_seconds, motion = self.tracker.last_result
+        else:                                # 아직 아무도 없었거나 보던 사람이 나감
+            state, state_seconds, motion = self.tracker.update(None, now)
+        self.trackers = {key: value for key, value in self.trackers.items() if key in alive or key == self.primary_key}
 
         self.durations.append(time.perf_counter() - started)
         fps = len(self.durations) / max(sum(self.durations), 1e-6)
@@ -692,6 +724,8 @@ class FallPoseProcessor:
             "state": state,
             "state_seconds": float(state_seconds),
             "people": len(detections),
+            "lying": lying,
+            "persons": persons,
             "fps": float(fps),
             "inference_ms": float(inference_ms),
             "box_ratio": float(metrics.box_ratio) if metrics else None,
@@ -704,6 +738,7 @@ class FallPoseProcessor:
             "wide": bool(metrics.wide) if metrics else False,
             "tilted": bool(metrics.tilted) if metrics else False,
             "low": bool(metrics.low) if metrics else False,
+            "fall_like": bool(metrics.fall_like) if metrics else False,
             "depth_x_m": float(metrics.depth_x_m) if metrics and metrics.depth_x_m is not None else None,
             "depth_y_m": float(metrics.depth_y_m) if metrics and metrics.depth_y_m is not None else None,
             "depth_m": float(metrics.depth_m) if metrics and metrics.depth_m is not None else None,
@@ -737,8 +772,41 @@ class FallPoseProcessor:
             raise RuntimeError("Pose 결과 JPEG 인코딩 실패")
         return output.tobytes(), status
 
-    def dismiss_fall_alert(self) -> None:
-        self.tracker.dismiss_fall_alert()
+    def _person_status(self, track, state, motion, index, found, poses, detections, now) -> dict[str, object]:
+        """사람 한 명의 자세와 낙상 상태. visible이 False면 지금은 안 보인다."""
+        pose = poses[index] if index is not None else None
+        head = None
+        if index is not None:
+            keypoints = np.asarray(detections[index]["keypoints"])[:5]
+            face = keypoints[keypoints[:, 2] >= self.keypoint_confidence]
+            if len(face):
+                head = tuple(float(v) for v in face[:, :2].mean(axis=0))
+        return {
+            "key": track.key,
+            "id": track.number,
+            "visible": pose is not None,
+            "box": track.box,
+            "score": float(track.score),
+            "age": now - track.first,
+            "head": head,
+            "mixed_ago": min(now - track.mixed_at, 999.0),
+            "colors": track.colors,
+            "crowded": now - track.crowded_at <= self.tracker_options["motion_window"],
+            "state": state,
+            "fall_like": bool(pose.fall_like) if pose else False,
+            "torso_angle": float(pose.torso_angle) if pose and pose.torso_angle is not None else None,
+            "depth_x_m": pose.depth_x_m if pose else None,
+            "depth_y_m": pose.depth_y_m if pose else None,
+            "depth_m": pose.depth_m if pose else None,
+            "rapid_motion": bool(motion["rapid_motion"]),
+            "depth_valid": bool(motion["depth_valid"]),
+            "depth_confirmed": bool(motion["depth_confirmed"]),
+        }
+
+    def dismiss_fall_alert(self, key: int | None = None) -> None:
+        """key를 주면 그 사람만, 아니면 모두."""
+        for tracker in [self._tracker_of(key)] if key is not None else list(self.trackers.values()):
+            tracker.dismiss_fall_alert()
 
     def extend_fall_alert(self, seconds: float) -> None:
         self.tracker.extend_fall_alert(seconds)

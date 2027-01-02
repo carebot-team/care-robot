@@ -114,7 +114,7 @@ class ContinuousVoiceTests(unittest.TestCase):
 
     def test_check_in_is_scoped_to_the_next_answer(self):
         for text, expected in [
-            ("괜찮아요", "다행이에요"), ("무릎이 아파요", "도움을 요청"),
+            ("괜찮아요", "다행이에요"), ("무릎이 아파요", "도와 달라"),
             ("도와주세요", "119"), ("괜찮지 않아요", "119"),
             ("숙제를 도와줘", None), ("안 아파요", "다행이에요"),
             ("아니요 괜찮아요", "다행이에요"), ("아뇨, 괜찮아요", "다행이에요"),
@@ -122,7 +122,7 @@ class ContinuousVoiceTests(unittest.TestCase):
             ("아니요 안 괜찮아요", "119"), ("안 아파요 근데 못 일어나요", "119"),
             ("제발 살려주세요 무서워요", "119"), ("119에 신고 좀 해주세요", "119"),
             ("넘어졌어요 119 좀 불러주세요 무서워요", "119"), ("119 부탁해요", "119"),
-            ("안 아픈데 어지러워요", "도움을 요청"),
+            ("안 아픈데 어지러워요", "도와 달라"),
         ]:
             with self.subTest(text=text):
                 fall = FallResponse()

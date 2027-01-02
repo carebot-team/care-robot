@@ -47,11 +47,48 @@ def test_legacy_message_does_not_erase_scene_values(adapter):
     assert not obs(adapter, 14.0)[52:].any()
 
 
+def test_slow_answer_is_as_old_as_its_picture(adapter):
+    adapter.ingest_person_array(10.0, "camera", [PERSON])
+    adapter.ingest_scene_context(10.0, dict(SCENE, age_sec=6.0))
+    assert np.isclose(obs(adapter, 10.0)[52], 0.5)           # half of the 12 s is already over on arrival
+    adapter.ingest_posture(15.9, 4.5)
+    adapter.ingest_person_array(15.9, "camera", [PERSON])
+    assert np.isclose(obs(adapter, 15.9)[9], 20 / 90)        # "sitting" counts until 12 s after the picture
+    adapter.ingest_posture(16.1, 4.5)
+    adapter.ingest_person_array(16.1, "camera", [PERSON])
+    assert np.isclose(obs(adapter, 16.1)[9], 0.05)
+    adapter.ingest_scene_context(20.0, dict(SCENE, age_sec=30.0))
+    assert not obs(adapter, 20.0)[52:].any()                 # too old to use at all
+    for wrong in (float("nan"), "3", None, -5.0):
+        adapter.ingest_scene_context(30.0, dict(SCENE, age_sec=wrong))
+        assert np.isclose(obs(adapter, 30.0)[52], 1.0)
+
+
 def test_legacy_only_robot_is_unchanged(adapter):
     adapter.ingest_person_array(1.0, "camera", [PERSON])
     adapter.ingest_scene_context(1.0, LEGACY)
     state = obs(adapter, 1.0)
     assert state[36] == 1.0 and state[52] == 1.0 and not state[53:].any()
+
+
+def test_a_finished_action_is_dropped_at_once(adapter):
+    adapter.ingest_person_array(1.0, "camera", [PERSON])
+    adapter.ingest_scene_context(1.0, LEGACY)
+    adapter.ingest_person_array(1.2, "camera", [PERSON])
+    assert obs(adapter, 1.2)[36] == 1.0                      # still waving
+    adapter.ingest_person_array(1.4, "camera", [dict(PERSON, action="none")])
+    assert obs(adapter, 1.4)[36] == 0.0                      # over
+    adapter.ingest_person_array(1.6, "camera", [PERSON])
+    assert obs(adapter, 1.6)[36] == 0.0                      # and it does not come back
+
+
+def test_one_different_answer_does_not_drop_the_action(adapter):
+    adapter.ingest_person_array(1.0, "camera", [PERSON])
+    adapter.ingest_scene_context(1.0, LEGACY)
+    adapter.ingest_person_array(5.0, "camera", [PERSON])
+    assert obs(adapter, 5.0)[36] == 1.0
+    adapter.ingest_person_array(6.5, "camera", [PERSON])
+    assert obs(adapter, 6.5)[36] == 0.0
 
 
 def test_posture_reaches_torso_input(adapter):
@@ -67,3 +104,39 @@ def test_posture_reaches_torso_input(adapter):
     assert obs(adapter, 20.0)[9] == 0.0                      # old values are dropped
     adapter.ingest_posture(20.0, float("nan"))
     assert obs(adapter, 20.0)[9] == 0.0
+
+
+NAN = float("nan")
+FACELESS = dict(person_id="unknown", id_confidence=0.0, x=NAN, y=NAN, z=NAN, action="none")
+
+
+def test_a_known_person_who_looks_away_is_not_a_stranger(adapter):
+    adapter.ingest_person_array(1.0, "camera", [PERSON])
+    for tick in range(1, 50):
+        adapter.ingest_person_array(1.0 + tick * 0.2, "camera", [FACELESS])
+    assert adapter.aggregator.camera.person_id == "elder"
+
+
+def seen_as(adapter, now, person):
+    adapter.ingest_person_array(now, "camera", [person])
+    return adapter.aggregator.camera.person_id
+
+
+def test_a_face_missed_for_a_few_seconds_is_the_same_person(adapter):
+    missed = dict(FACELESS, x=0.0, y=0.0, z=2.1)
+    adapter.ingest_person_array(1.0, "camera", [PERSON])
+    seen = [seen_as(adapter, 1.0 + tick * 0.2, missed) for tick in range(1, 100)]
+    assert set(seen[:45]) == {"elder"} and set(seen[55:]) == {"unknown"}    # after 10 s it is someone else
+
+
+def test_someone_new_is_a_stranger(adapter):
+    adapter.ingest_person_array(1.0, "camera", [PERSON])
+    assert seen_as(adapter, 1.2, dict(FACELESS, x=1.0, y=0.0, z=1.2)) == "unknown"   # an unknown face elsewhere
+    assert seen_as(adapter, 1.4, FACELESS) == "unknown"
+
+
+def test_identity_is_not_kept_after_the_person_left(adapter):
+    adapter.ingest_person_array(1.0, "camera", [PERSON])
+    adapter.ingest_person_array(1.2, "camera", [])
+    adapter.ingest_person_array(5.0, "camera", [FACELESS])
+    assert adapter.aggregator.camera.person_id == "unknown"

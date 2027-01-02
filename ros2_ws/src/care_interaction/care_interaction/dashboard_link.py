@@ -1,7 +1,7 @@
 """기존 AI 대시보드(dashboard_server.py)를 ROS 노드들과 연결한다.
 
 대시보드 서버는 대화 노드 안에서 켜고, 화면 값은 토픽에서 받는다.
-- 카메라 영상: D435 컬러 토픽 → JPEG (DASHBOARD_FPS만큼)
+- 카메라 영상: D435 컬러 토픽 → JPEG (VIDEO_FPS만큼)
 - 얼굴 ID·관찰: /perception/people
 - 현재 표정 표시: /perception/face_display
 - 얼굴 등록: /perception/register_face 액션 (카메라를 가진 people_tracker가 처리, 피드백으로 진행률)
@@ -63,17 +63,27 @@ def health(url, timeout=1.5):
     except Exception:
         return False
 
+VIDEO_FPS = 15       # 카메라와 같은 속도
+VIDEO_QUALITY = 70   # 기본값 95보다 사진 한 장이 절반 이하라 Wi-Fi와 SSH 터널에서 덜 끊김
+
+PHOTO_MAX_AGE = 2.0
+
 
 class DashboardLink:
-    def __init__(self, node, rt, runtime_dir, face_dir, mouth, register_service):
+    def __init__(self, node, rt, runtime_dir, face_dir, mouth, register_service, vlm_url=""):
         """node: 대화 노드, rt: robot_runtime 모듈
+        vlm_url: people_tracker가 쓰는 장면 판단 주소 (비우면 rt.VLM_URL)
         register_service: (user_id, name, samples, on_feedback) → 목표 전송 future (액션 서버가 없으면 None)"""
         self.node, self.rt, self.mouth = node, rt, mouth
         self.face_dir = Path(face_dir)
         self.register_service = register_service
+        self.vlm_url = vlm_url or rt.VLM_URL
         self.names = {}
         self.identity = None          # 이름 바꾸기용 FaceIdentity (처음 쓸 때 불러옴)
         self.last_frame = 0.0
+        self.photo = (0.0, None)      # (받은 시각, JPEG) "이거 무슨 색이야?"에 보여 줄 가장 최근 사진
+        rt.PHOTO = self.latest_photo
+        rt.USER_NAME = lambda user_id: self.names.get(user_id)      # 등록하거나 이름을 바꾸면 바로 반영된다
         self.frame_error = False
         self.np = self.cv2 = None
 
@@ -88,7 +98,7 @@ class DashboardLink:
         )
         self.face_display_timer = node.create_timer(0.5, self.expire_face_display)
         self.state.memory_reader = lambda user_id: rt.memory_store.summary_line(user_id=user_id)
-        self.state.update_services(typecast=(rt.TTS_MODE == "typecast"))
+        self.state.update_services(voice=False)
         self.state.update_mic("대기 중")
         self.state.admin_handlers.update({
             "users": lambda payload: self.users(),
@@ -98,7 +108,7 @@ class DashboardLink:
             "delete_memory": lambda payload: rt.memory_store.trash_memory_item(
                 payload.get("user_id", ""), payload.get("table", ""), payload.get("id", 0)),
             "settings": lambda payload: mouth.set_settings(
-                payload.get("tempo", rt.TYPECAST_TEMPO), payload.get("volume", 80)),
+                payload.get("tempo", rt.TTS_TEMPO), payload.get("volume", 80)),
         })
         self.users()
         self.server.start()
@@ -165,11 +175,11 @@ class DashboardLink:
         self.users()
 
     def watch_services(self):
-        rt = self.rt
-        qwen = rt.VLM_URL.split("/v1/")[0] + "/health"
-        kanana = rt.SLM_URL.split("/v1/")[0] + "/health"
+        # 장면 판단과 대화가 같은 Gemma 서버면 한 번만 확인. 주소를 따로 바꿨으면 둘 다 살아 있어야 정상
+        urls = {url.split("/v1/")[0] + "/health" for url in (self.vlm_url, self.rt.SLM_URL)}
         while True:
-            self.state.update_services(qwen=health(qwen), kanana=health(kanana))
+            voice = getattr(self.mouth, "voice", None)
+            self.state.update_services(gemma=all(health(url) for url in urls), voice=bool(voice and voice.ready))
             time.sleep(30)
 
     # ---------- 토픽 → 화면 ----------
@@ -203,9 +213,9 @@ class DashboardLink:
         })
 
     def update_frame(self, image):
-        """sensor_msgs/Image → JPEG. DASHBOARD_FPS보다 자주 오면 건너뜀."""
+        """sensor_msgs/Image → JPEG. VIDEO_FPS보다 자주 오면 건너뜀."""
         now = time.monotonic()
-        if now - self.last_frame < 1.0 / self.rt.DASHBOARD_FPS:
+        if now - self.last_frame < 0.8 / VIDEO_FPS:   # 카메라 간격이 조금 흔들려도 한 장씩 빠지지 않게
             return
         self.last_frame = now
         try:
@@ -219,13 +229,20 @@ class DashboardLink:
             pixels = np.ndarray((image.height, image.width, 3), dtype=np.uint8, buffer=image.data,
                                 strides=(image.step, 3, 1))
             frame = np.ascontiguousarray(pixels if image.encoding == "bgr8" else pixels[:, :, ::-1])
-            ok, buffer = self.cv2.imencode(".jpg", frame)
+            ok, buffer = self.cv2.imencode(".jpg", frame, [self.cv2.IMWRITE_JPEG_QUALITY, VIDEO_QUALITY])
             if ok:
-                self.state.update_frame(buffer.tobytes())
+                jpeg = buffer.tobytes()
+                self.photo = (now, jpeg)
+                self.state.update_frame(jpeg)
         except Exception as error:
             if not self.frame_error:
                 self.node.get_logger().warning(f"대시보드 영상 오류 · {error}")
                 self.frame_error = True
+
+    def latest_photo(self):
+        """방금 찍은 사진. 카메라가 PHOTO_MAX_AGE초 넘게 멈춰 있으면 None (예전 장면을 지금처럼 말하지 않게)"""
+        taken, jpeg = self.photo
+        return jpeg if jpeg and time.monotonic() - taken <= PHOTO_MAX_AGE else None
 
     def stop(self):
         self.server.stop()

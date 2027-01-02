@@ -10,6 +10,7 @@ analyze(JPEG 바이트) → {"emotion": "기쁨", "prob": 0.46, "valence": +0.51
 
 단독 테스트:  python face_emotion.py 사진.jpg
 """
+import os
 import sys
 import urllib.request
 from pathlib import Path
@@ -26,8 +27,27 @@ MARGIN = 0.15             # 얼굴 상자 바깥으로 15% 더 잘라서 넣기 
 KO = {"Anger": "화남", "Contempt": "경멸", "Disgust": "혐오", "Fear": "두려움",
       "Happiness": "기쁨", "Neutral": "평온", "Sadness": "슬픔", "Surprise": "놀람"}
 
+THREADS = 2               # GPU를 못 쓸 때의 CPU 스레드 수. 코어를 다 쓰면 카메라 영상이 빠진다 (Orin에서 287%까지 씀)
+
 _det = None
 _fer = None
+
+
+def use_gpu(recognizer, model_path):
+    """HSEmotion은 CPU로만 켜지므로 같은 모델의 GPU 세션으로 바꾼다. onnxruntime-gpu가 없으면 CPU 스레드를 제한한다.
+
+    MOBI_FACE_DEVICE=cpu면 GPU가 있어도 CPU로 돌린다 (Orin 메모리를 비울 때. 카메라 영상이 빠지지 않는지 함께 본다).
+    """
+    import onnxruntime as ort
+    options = ort.SessionOptions()
+    options.intra_op_num_threads = THREADS
+    options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+    gpu, providers = "CUDAExecutionProvider", ["CPUExecutionProvider"]
+    if os.environ.get("MOBI_FACE_DEVICE") != "cpu" and gpu in ort.get_available_providers():
+        # Orin은 GPU와 메모리를 같이 쓰므로 필요한 만큼만 잡는다. 기본값은 두 배씩 늘려 잡는다
+        providers.insert(0, (gpu, {"arena_extend_strategy": "kSameAsRequested"}))
+    recognizer.ort_session = ort.InferenceSession(model_path, options, providers=providers)
+    return "GPU" if recognizer.ort_session.get_providers()[0] == gpu else "CPU"
 
 
 def _load():
@@ -36,9 +56,11 @@ def _load():
         return
     if not YUNET_PATH.exists():
         urllib.request.urlretrieve(YUNET_URL, YUNET_PATH)
-    from hsemotion_onnx.facial_emotions import HSEmotionRecognizer
+    from hsemotion_onnx.facial_emotions import HSEmotionRecognizer, get_model_path
     _det = cv2.FaceDetectorYN.create(str(YUNET_PATH), "", (640, 480), FACE_SCORE)
-    _fer = HSEmotionRecognizer(model_name=MODEL)
+    recognizer = HSEmotionRecognizer(model_name=MODEL)
+    print(f"[표정 모델] {use_gpu(recognizer, get_model_path(MODEL))}로 실행", flush=True)
+    _fer = recognizer
 
 
 def _biggest_face(img):
@@ -47,7 +69,12 @@ def _biggest_face(img):
     _, faces = _det.detect(img)
     if faces is None or len(faces) == 0:
         return None
-    x, y, bw, bh = max(faces, key=lambda f: f[2] * f[3])[:4]      # 제일 큰 얼굴 (가까운 사람)
+    return _cut(img, max(faces, key=lambda f: f[2] * f[3])[:4])   # 제일 큰 얼굴 (가까운 사람)
+
+
+def _cut(img, box):
+    h, w = img.shape[:2]
+    x, y, bw, bh = box
     mx, my = bw * MARGIN, bh * MARGIN
     x0, y0 = int(max(0, x - mx)), int(max(0, y - my))
     x1, y1 = int(min(w, x + bw + mx)), int(min(h, y + bh + my))
@@ -61,7 +88,16 @@ def analyze(jpeg_bytes):
     img = cv2.imdecode(np.frombuffer(jpeg_bytes, np.uint8), cv2.IMREAD_COLOR)
     if img is None:
         return None
-    face = _biggest_face(img)
+    return _scores(_biggest_face(img))
+
+
+def analyze_face(img, box):
+    """이미 찾은 얼굴 하나의 표정. img: BGR 그림, box: (x, y, 너비, 높이)"""
+    _load()
+    return _scores(_cut(img, box))
+
+
+def _scores(face):
     if face is None:
         return None
     emotion, scores = _fer.predict_emotions(face, logits=False)

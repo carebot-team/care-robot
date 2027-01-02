@@ -5,11 +5,11 @@ import re
 # Keep the urgent response in sync with AI/orin/robot_runtime.py (FALL_HELP_REPLY).
 # Importing that runtime would also pull hardware dependencies into the PC client.
 HELP_REPLY = (
-    "가까운 분에게 지금 바로 도움을 요청하고 119에 전화해 주세요. "
-    "직접 전화하기 어려우시면 가까운 분께 대신 전화해 달라고 해 주세요."
+    "지금 바로 119에 전화해 주세요. 억지로 일어나지 마시고, "
+    "곁에 누가 계시면 대신 전화해 달라고 하세요."
 )
 CHECK = "괜찮으세요? 다치거나 아픈 곳이 있나요?"
-HURT_REPLY = "가까운 분에게 도움을 요청해 주세요."
+HURT_REPLY = "억지로 일어나지 마세요. 많이 아프시면 119에 전화하시고, 곁에 누가 계시면 도와 달라고 하세요."
 FALL = re.compile(
     r"(?:넘어|미끄러)(?:졌|져|지셨|지셔)|자빠졌|낙상(?:했|하셨|이야|이에요|당|후|으로|$)"
 )

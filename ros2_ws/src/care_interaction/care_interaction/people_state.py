@@ -1,6 +1,6 @@
 """/perception/people → robot_runtime.py 대화 코드가 쓰는 관찰 상태(st) 만들기. ROS 없이 시험할 수 있다.
 
-robot_runtime.py의 Observer(카메라·Qwen 직접 사용)를 대신한다.
+robot_runtime.py의 Observer(카메라·VLM 직접 사용)를 대신한다.
 st = {"present", "emotion", "action", "event", "trend", "face": {"state", "identity"}}
 """
 
@@ -44,6 +44,8 @@ class PeopleState:
         self.timeline = deque()               # (시각, 사람 수, 감정, 행동)
         self.last_timeline = float("-inf")
         self.last_seen = float("-inf")
+        self.left_at = float("-inf")          # 마지막으로 아무도 안 보이게 된 시각
+        self.came_at = float("-inf")          # 아무도 없다가 사람이 보이기 시작한 시각
         self.last_message = float("-inf")
         self.people = []
         self.state = None                     # {"present", "emotion", "action"}
@@ -58,6 +60,8 @@ class PeopleState:
                 self.last_seen = now
                 self.people = people
             elif now - self.last_seen >= ABSENT_AFTER_SEC:
+                if self.people:
+                    self.left_at = now
                 self.people = []
             first = self.people[0] if self.people else None
             self.baseline.update(now, bool(first and face_found(first)), first["valence"] if first else None)
@@ -69,6 +73,8 @@ class PeopleState:
             if state != self.state:
                 # 기존 Observer와 같음: 바로 직전 확정 상태와 비교해서 먼저 말 걸 이유를 정한다
                 key = self.opener_key(self.state, state)
+                if state["present"] and not (self.state and self.state["present"]):
+                    self.came_at = now
                 self.prev, self.state = self.state, state
                 if key:
                     self.pending = (key, self._st(state))
@@ -86,6 +92,11 @@ class PeopleState:
         with self.lock:
             return now - self.last_message <= max_age
 
+    def company(self):
+        """(보이는 사람 수, 마지막으로 아무도 안 보이게 된 시각)"""
+        with self.lock:
+            return len(self.people), self.left_at
+
     def _st(self, state):
         st = {"present": state["present"], "emotion": state["emotion"], "action": state["action"], "event": ""}
         first = self.people[0] if self.people else None
@@ -93,7 +104,8 @@ class PeopleState:
         if first and first["person_id"] != self.unknown_id:
             identity = {"matched": True, "user_id": first["person_id"], "name": first["person_id"],
                         "score": first["id_confidence"]}
-        st["face"] = {"state": self.baseline.state, "identity": identity}
+        st["face"] = {"state": self.baseline.state, "identity": identity, "visible": bool(first and face_found(first)),
+                      "stranger": bool(first and identity is None and first["id_confidence"] >= 0.5)}      # 처음 보는 얼굴이 분명한지
         st["trend"] = self.trend_summary(list(self.timeline))
         return st
 

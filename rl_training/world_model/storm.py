@@ -44,6 +44,8 @@ def symlog(x: torch.Tensor) -> torch.Tensor:
 
 def symexp(x: torch.Tensor) -> torch.Tensor:
     """Inverse of symlog."""
+    if torch.onnx.is_in_onnx_export():  # ONNX has no expm1
+        return torch.sign(x) * (torch.exp(torch.abs(x)) - 1.0)
     return torch.sign(x) * torch.expm1(torch.abs(x))
 
 
@@ -796,6 +798,25 @@ class StormDeployPolicy(nn.Module):
         depth_grid: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         """Static-shape 10 Hz tick returning (raw_action, next_history, next_prior_logits, wm_surprise)."""
+        raw_action, next_history, wm_surprise, h_t, z_flat = self.choose_action(
+            state, prev_action, token_history, prev_prior_logits, depth_grid
+        )
+        return raw_action, next_history, self.next_prior(h_t, z_flat, raw_action), wm_surprise
+
+    def next_prior(self, h_t: torch.Tensor, z_flat: torch.Tensor, raw_action: torch.Tensor) -> torch.Tensor:
+        """Predict next latent prior for next tick's novelty/surprise measurement."""
+        trans_in = torch.cat([h_t, z_flat, raw_action], dim=-1)
+        return self.prior_head(trans_in).view(-1, self.cfg.stoch_dims, self.cfg.stoch_classes)
+
+    def choose_action(
+        self,
+        state: torch.Tensor,
+        prev_action: torch.Tensor,
+        token_history: torch.Tensor,
+        prev_prior_logits: torch.Tensor,
+        depth_grid: torch.Tensor | None = None,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        """STORM's own action: (raw_action, next_history, wm_surprise, h_t, z_flat)."""
         feat = self.state_enc(state)
         if self.depth_enc is not None:
             if depth_grid is None:
@@ -835,8 +856,4 @@ class StormDeployPolicy(nn.Module):
         intent_scores = intent_oh * 2.0 - 1.0
         cont_mean = torch.tanh(self.cont_mean_head(ac_feat))
         raw_action = torch.cat([intent_scores, cont_mean], dim=-1)
-
-        # Predict next latent prior for next tick's novelty/surprise measurement
-        trans_in = torch.cat([h_t, z_flat, raw_action], dim=-1)
-        next_prior_logits = self.prior_head(trans_in).view(-1, self.cfg.stoch_dims, self.cfg.stoch_classes)
-        return raw_action, next_history, next_prior_logits, wm_surprise
+        return raw_action, next_history, wm_surprise, h_t, z_flat

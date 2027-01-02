@@ -18,6 +18,7 @@ __pycache__/
 /face_identity.npz
 /fer_imgs/
 *.db
+recent_*.json
 *.db-*
 *.sqlite*
 *.csv

@@ -135,6 +135,34 @@ rl_training\.venv\Scripts\python.exe rl_training\scripts\eval_storm.py `
 rl_training\.venv\Scripts\tensorboard.exe --logdir rl_training\runs
 ```
 
+#### STORM과 TD-MPC2를 함께 내보내기
+
+`--auto-export-onnx`는 STORM만 내보냅니다. TD-MPC2까지 로봇에서 쓰려면 같은 체크포인트를 `--with-tdmpc2`로 내보냅니다. TD-MPC2 없이 학습한 체크포인트(`--no-tdmpc2`)는 오류가 납니다.
+
+```powershell
+rl_training\.venv\Scripts\python.exe rl_training\export\export_onnx.py --with-tdmpc2 `
+  --checkpoint rl_training\checkpoints\storm_4070s_best.pt --output rl_training\checkpoints\storm_tdmpc2.onnx
+```
+
+- STORM이 행동 6개 중 하나를 고르고, TD-MPC2가 거리·목 좌우·목 상하·표현 세기·속도 5개 값을 다듬습니다. 마지막에는 그대로 `SafetyShield`를 거칩니다.
+- 로봇에서는 `care_policy_node`의 `onnx_path`만 이 파일로 바꿉니다. STORM만 든 파일도 그대로 쓸 수 있습니다.
+- `tdmpc2_blend`로 TD-MPC2 비율을 정합니다. `0.0`이면 STORM 값 그대로, `1.0`이면 TD-MPC2 값만 쓰고, 정하지 않으면 학습 때 비율을 씁니다. `0.0`이어도 계산은 하므로 CPU를 아끼려면 STORM만 든 파일을 씁니다.
+- `/rl/shadow_decision`의 `tdmpc2_change`에서 TD-MPC2가 바꾼 양을 볼 수 있습니다.
+- 노드를 켤 때 로그의 `device`가 `CUDAExecutionProvider`면 GPU, `CPUExecutionProvider`면 CPU로 계산합니다. `onnxruntime-gpu`가 있으면 GPU를 먼저 쓰고, 없으면 CPU로 돕니다.
+- TD-MPC2가 배우는 팔 표현 동작(`expressive_motion.py`)은 아직 로봇에 보내지 않습니다. 팔은 지금처럼 몸짓 이름으로 움직입니다.
+
+#### 정책 노드가 보내는 목 각도와 거리
+
+| 토픽 | 내용 | 받는 쪽 |
+|---|---|---|
+| `/robot/neck_target` (`sensor_msgs/JointState`, 10Hz) | `neck_pan_joint`, `neck_tilt_joint` 목표 각도(rad). 부호는 서보 기준(왼쪽 +, 아래 +) | 서보 노드 (받는 코드는 아직 없음) |
+| `/emotion/approach_distance` (`std_msgs/Float32`, 10Hz) | 다가갈 때 사람 앞에 멈출 거리(m), 0.7 이상 | 주행 노드 (받는 코드는 아직 없음) |
+
+- 정책 노드는 보내기만 합니다. 받는 코드가 생기기 전까지 로봇의 목과 거리는 지금과 똑같이 움직입니다.
+- 낙상 대응 중에는 보내지 않습니다. 받는 쪽은 값이 끊기면 원래 동작으로 돌아가야 합니다.
+- 정책 노드는 `/joint_states`로 실제 목 각도를 받습니다. 서보 노드가 꺼져 있거나 가짜 서보(`use_mock:=true`)면 정면을 보는 것으로 치고, 목 각도를 보내지 않습니다.
+- 목 각도만 끄려면 정책 노드를 `-p send_neck:=false`로 켭니다.
+
 ---
 
 ## 4. 3D Gazebo Harmonic + ROS 2 Jazzy 실시간 시뮬레이션 (WSL2 Ubuntu 24.04)
@@ -192,6 +220,7 @@ VLM을 **Gemma**로 교체하면서 월드모델 상태 벡터를 **`52D → 60D
 ```json
 {
   "schema_version": "gemma_scene_v2",
+  "age_sec": 1.8,
   "person_id": "elder_01",
   "action": "smile",
   "event": "주인이 거실 소파에서 방문객과 웃으며 대화 중",
@@ -252,7 +281,7 @@ VLM을 **Gemma**로 교체하면서 월드모델 상태 벡터를 **`52D → 60D
 | JSON 필드 | 허용 값 / 범위 | 월드모델 / 메모리 반영 경로 | 기대 효과 |
 |---|---|---|---|
 | `person_id`, `action`, `event` | 기존 `ALL_QWEN_ACTIONS` 9종 (`none`, `smile`, `cover_face`, `hug`, `clap`, `other`, `wave`, `sleepy`, `head_down`) | `obs[30..38]` + `conversation.py` | 기존 Kanana 대화 및 52D 동작 채널 100% 하위 호환 |
-| *(자동 계산)* 수신 시각 차이 | `0.0 ~ 1.0` (`12초` 선형 감쇠) | **`obs[52]`** (`gemma_valid_freshness`) | VLM 지연/단절 시 월드모델이 낡은 의미 출력을 무시 |
+| `age_sec` (사진을 찍고 지금까지 지난 초, 없으면 0) | `0.0 ~ 1.0` (`12초` 선형 감쇠) | **`obs[52]`** (`gemma_valid_freshness`) | VLM 지연/단절 시 월드모델이 낡은 의미 출력을 무시 |
 | `owner_visitor_rapport` | `-1.0`(갈등/위협) ~ `0.0`(단독/중립) ~ `+1.0`(화기애애) | **`obs[53]`** + `>= 0.45` 시 `owner_endorsed` 자동 적용 | 주인과 친한 방문객에 대한 경계율 자동 하향, 위협 시 상향 |
 | `fall_assessment.state` / `confidence` | `none` \| `resting_lying` \| `suspected_fall` \| `confirmed_fall`, `0.0 ~ 1.0` | **`obs[54]`** (`fall_semantic_conf`, `resting_lying`은 `<= 0.15`) | 단순 낮잠/스트레칭 오탐과 진짜 낙상 분리 |
 | `person_intent_to_robot` | `-1.0`(거절/귀찮음) ~ `0.0`(무관심) ~ `+1.0`(부름/손짓) | **`obs[55]`** | 다가갈 타이밍(`APPROACH`/`GREET`)과 물러날 타이밍 정밀화 |

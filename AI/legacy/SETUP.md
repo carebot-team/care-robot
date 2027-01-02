@@ -1,6 +1,6 @@
 # Windows PC와 Orin 연결
 
-기존 로봇 앱의 SSH 터널과 방화벽 설정입니다. [Gemma 독립 시험](../gemma/README.md)은 별도의 실행 절차를 사용합니다.
+예전 카나나·Qwen 구성의 SSH 터널과 방화벽 설정입니다. 지금 쓰는 실행 순서는 [Orin 안내](../orin/README.md#2-서버-실행-순서)에 있습니다. [Gemma 독립 시험](../gemma/README.md)은 별도의 실행 절차를 사용합니다.
 
 ## PC 서버 연결 확인
 
@@ -26,7 +26,7 @@ Orin에서는 `start-mobi-pc.cmd`의 SSH 터널로 `127.0.0.1:18081`에 접속�
 | --- | --- |
 | `SLM_URL` | 기본값 `http://127.0.0.1:18081/v1/chat/completions` (SSH 터널). `start-mobi-pc.cmd`가 켜져 있어야 합니다. |
 | `MIC_DEVICE` | 다른 마이크를 쓸 때 `arecord -l`에 표시된 ALSA 카드 이름·장치 번호 확인 |
-| `VLM_URL` | Qwen이 같은 Orin에서 포트 `8080`으로 실행되면 기본값 사용 |
+| `VLM_URL` | 지금 기본값은 PC Gemma(`18081`)입니다. 같은 Orin의 Qwen(`8080`)을 쓰려면 단독 앱은 `MOBI_VLM_URL`, ROS 2 실행은 `vlm_url:=`로 `http://127.0.0.1:8080/v1/chat/completions`를 지정 |
 | `USE_FALL_POSE` | TensorRT 엔진 준비 전에는 `False`로 두면 카메라·대화 기능만 시험 가능 |
 
 ### 2. 서버 실행 순서

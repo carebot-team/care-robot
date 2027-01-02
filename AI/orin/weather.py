@@ -10,6 +10,7 @@ weather.py — 현재 날씨를 가져와서 sLM용 [참고] 힌트 한 줄로 �
 단독 테스트:  python weather.py
 """
 import json
+import threading
 import time
 import urllib.request
 
@@ -100,6 +101,23 @@ def get_weather():
         return None
     _cache.update(t=now, data=data)
     return data
+
+
+_fetching = threading.Lock()
+
+
+def known_weather():
+    """이미 받아 둔 날씨만. 없거나 오래됐으면 뒤에서 새로 받고, 기다리지 않는다"""
+    if not _cache.get("data") or time.time() - _cache.get("t", 0) >= CACHE_SEC:
+        if _fetching.acquire(blocking=False):            # 받는 중이면 또 받지 않는다
+            def fetch():
+                try:
+                    get_weather()
+                finally:
+                    _fetching.release()
+
+            threading.Thread(target=fetch, daemon=True).start()
+    return _cache.get("data")
 
 
 def advice(w):
@@ -207,12 +225,16 @@ def weather_sentence(ask_rain=False):
     w = get_weather()
     if w is None:
         return None
+    if ask_rain and w["rain"] == 0 and w["pop"] >= 50:      # 우산을 물었는데 기온과 옷부터 말하지 않게
+        return f"네, 지금은 안 오지만 오늘 {'눈이나 비' if w['tmin'] <= 2 else '비'} 올 확률이 {w['pop']}%예요. 우산 챙기세요."
     f = w["feels"]
     clothes = ("두꺼운 외투랑 장갑" if f < 0 else "따뜻한 외투" if f < 10 else "얇은 겉옷" if f < 17
                else "가벼운 옷" if f < 23 else "시원한 옷")
     extra = ""                                   # 덧붙일 말은 하나만 (우선순위: 비 > 바람 > 일교차 > 습도)
-    if w["rain"] > 0 or w["pop"] >= 50:
+    if w["rain"] > 0:
         extra = " 우산도 꼭 챙기세요."
+    elif w["pop"] >= 50:                         # 맑은데 우산 이야기만 하면 엉뚱하게 들린다
+        extra = f" 오늘 {'눈이나 비' if w['tmin'] <= 2 else '비'} 올 확률이 {w['pop']}%라 우산도 챙기세요."
     elif ask_rain:
         extra = f" 오늘 비 소식은 없어요(강수확률 {w['pop']}%)."
     elif w["wind"] == "강함":
@@ -227,7 +249,7 @@ def weather_sentence(ask_rain=False):
         extra += " 물도 자주 드세요."
     sky = SKY_PHRASE.get(w["sky"], f"{w['sky']}이고")
     return (f"지금 {PLACE}는 {sky} {w['temp']}도예요. 체감 {f}도에 습도 {w['humid']}%라, "
-            f"{clothes} 입으시면 좋겠어요.{extra}")
+            f"{clothes.replace('외투랑 장갑', '외투 입고 장갑도 끼') + '시면' if '장갑' in clothes else clothes + ' 입으시면'} 좋겠어요.{extra}")
 
 
 if __name__ == "__main__":

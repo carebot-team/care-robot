@@ -10,6 +10,9 @@ IDENTITY = (
 GENERAL = "한국어 존댓말로 사용자 질문에 바로 답하세요. 발화가 불완전해서 뜻을 알 수 없으면 다시 말씀해 달라고 요청하세요."
 
 
+SUGGEST = " 활동 추천을 요청하면 되묻지 말고 첫 문장에서 할 일을 구체적으로 제안하세요. 왜 즐거운지와 대안도 덧붙이세요. 장소나 날씨 설명은 생략하세요."
+
+
 def system_for(q):
     t = re.sub(r"[^가-힣a-zA-Z0-9]", "", q)
     if re.fullmatch(
@@ -87,7 +90,7 @@ def spoken_prompt(q, context="", scene=False, intro_index=0):
     elif needs_local_evidence(q):
         instruction = "장소 확인 요청입니다. 위치 정보, 지도, 현장 사진이 없어 답을 알 수 없습니다. 시설 유무나 수량은 언급하지 말고 확인이 어렵다는 한계와 확인 방법만 존댓말로 안내하세요."
     elif request_kind(q) in ("food", "activity"):
-        instruction += " 활동 추천을 요청하면 되묻지 말고 첫 문장에서 할 일을 구체적으로 제안하세요. 왜 즐거운지와 대안도 덧붙이세요. 장소나 날씨 설명은 생략하세요."
+        instruction += SUGGEST
     return instruction + "\n질문: " + q
 
 

@@ -39,7 +39,7 @@ class TestDialogue(unittest.TestCase):
     def test_expire(self):
         self.add()
         with patch(
-            "gemma.dialogue.dialogue.time.monotonic", return_value=self.d.last + 180
+            "gemma.dialogue.dialogue.time.monotonic", return_value=self.d.last + 180.01   # 딱 180이면 소수 오차로 가끔 떨어진다
         ):
             self.assertFalse(self.d.prepare("그거", self.g))
 

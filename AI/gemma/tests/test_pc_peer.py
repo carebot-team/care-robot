@@ -44,7 +44,8 @@ class PcPeerTests(unittest.TestCase):
             self.peer, "play"
         ) as self.play, patch("sys.stdin", lines), redirect_stdout(out):
             self.peer.serve(1, 0, 0.000035)
-        return [json.loads(line) for line in out.getvalue().splitlines()]
+        # 다른 시험이 남긴 스레드(날씨 등)가 같은 화면에 찍은 글자는 뺀다
+        return [json.loads(line) for line in out.getvalue().splitlines() if line.startswith("{")]
 
     def test_command_needs_no_ssh(self):
         with patch.dict("os.environ", {"MOBI_AUDIO": "pc"}, clear=True):

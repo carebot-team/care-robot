@@ -31,6 +31,16 @@ class DailyTalk(unittest.TestCase):
             for backup in (False, True):
                 self.assertRegex(self.reply(said, backup=backup), kept, said)
 
+    def test_does_not_pretend_to_know(self):
+        for said, kept in (("문 잠갔나?", "볼 수 없어요"), ("현관문 잠갔는지 모르겠네", "볼 수 없어요"), ("가스 불 껐나?", "눈으로"), ("내가 불 끄고 왔나?", "눈으로"), ("다리미 껐던가", "눈으로"),
+                           ("어제 누가 왔다 갔어?", "몰라요"), ("우리 아들 언제 온대?", "몰라요"), ("옆집 할머니 어디 갔어?", "몰라요"), ("손주가 몇 살이지?", "못 들었"), ("내 안경 어디 있어?", "못 봤"),
+                           ("리모컨 어디 뒀더라", "못 봤"), ("병원 예약이 언제지?", "예약을 볼 수"), ("너 가족 있어?", "로봇"), ("너 나랑 어제 산책 갔었지?", "기억이 없"), ("우리 어제 윷놀이 했지?", "기억이 없"),
+                           ("너 몇 시에 일어났어?", "안 자요"), ("내가 아침에 뭐 먹었지?", "못 들었|몰라"), ("내가 아까 뭐라고 했어?", "못 들었|몰라")):
+            for backup in (False, True):
+                self.assertRegex(self.reply(said, "네, 그럼요. 잠겨 있어요.", backup=backup), kept, said)
+        for said in ("문 닫았어", "창문 닫았어", "불 껐어", "아들이 왔어", "딸이 내일 온대", "화장실 어디 있어?", "나 어제 시장 갔어", "너 어디 있어?", "우리 집에 놀러 와", "병원 어디 있어?"):
+            self.assertIsNone(rt.unknown_answer(said, []), said)
+
     def test_film_is_not_a_person(self):
         self.assertIn("어떤 게", rt.offline_answer("영화 보고 싶다"))
 

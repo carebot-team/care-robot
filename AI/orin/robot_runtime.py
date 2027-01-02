@@ -1727,6 +1727,37 @@ def current_chest_breath_text(text):
     return text[current.end():] if current else ""
 
 
+# 모비가 알 수 없는 것을 물으면 아는 척하지 않는다 (1/2 "문 잠갔나?" → Gemma "문은 잠겨 있어요", "가스 불 껐나?" → 카나나 "손으로 만져 봐서")
+_MAYBE = r"(?:나|지|니|냐|던가|더라|는지|었어|어)(?:요)?(?: ?(?:모르겠[가-힣]*|기억[^.?!]*|몰라))?"
+UNKNOWN_TALK = [(re.compile(said), lines) for said, lines in (
+    (r"(?:가스|불|가스레인지|인덕션|다리미|전기장판|난로|히터)(?:을|를|은|는)? ?(?:불)?(?:을|은)? ?(?:내가 ?)?(?:껐|끄고 ?(?:왔|나왔)|잠갔|잠궜|뽑았)" + _MAYBE + r"\W*$",
+     ["저는 볼 수 없어요. 지금 가서 불이 꺼졌는지, 밸브가 잠겼는지 눈으로 꼭 확인해 보세요."]),
+    (r"(?:문|대문|현관문?|창문|베란다 ?문)(?:을|은|도)? ?(?:내가 ?)?(?:잠갔|잠궜|잠그고 ?(?:왔|나왔)|닫았|닫고 ?(?:왔|나왔))(?:나|지|니|냐|던가|더라|는지)(?:요)?[^.?!]{0,8}\W*$",
+     ["저는 문을 볼 수 없어요. 직접 가서 한번 확인해 보세요."]),
+    (r"(?:어제|아까|낮에|오늘|그저께)[^.?!]{0,6}누가? ?(?:왔|다녀갔|왔다 ?갔)", ["저는 누가 오셨는지 몰라요. 가족분께 한번 여쭤보세요."]),
+    (PEOPLE + r"(?:이|가|은|는|도)? ?(?:지금 ?|오늘 ?)?(?:언제 ?(?:온|와|오)|어디 ?(?:갔|있|야|가)|뭐 ?(?:해|하)|왜 ?안 ?(?:와|오))[가-힣 ]{0,5}\W*$",
+     ["그건 제가 몰라요. 전화해서 직접 물어보시는 게 제일 좋아요."]),      # 카나나 "벌써 3월 중순이에요", "오늘따라 더 안 보이세요"
+    (PEOPLE + r"(?:이|가|은|는)? ?몇 ?살(?:이지|이더라|이야|인가|이었지)", ["제가 아직 못 들었어요. 몇 살이에요?"]),
+    (r"^(?!.*(?:여기|너|넌|병원|약국|화장실|어디 ?(?:아프|가)))\W*(?:내 ?|우리 ?)?[가-힣]{1,7}(?: ?[가-힣]{1,4})?(?:이|가|은|는|을|를)? ?어디(?:다|에|로)? ?(?:있|갔|뒀|놨|두었|놓았)(?:어|지|니|냐|나|더라|을까)(?:요)?\W*$",
+     ["저는 못 봤어요. 마지막으로 쓰신 데부터 천천히 찾아보세요."]),      # 카나나 "찾으려고 보니 안 보이네요"
+    (r"(?:병원|예약|진료|검진)[^.?!]{0,8}언제(?:지|야|더라|였지|니|예요)", ["저는 예약을 볼 수 없어요. 달력을 보시거나 병원에 전화해서 물어보세요."]),
+    (r"^\W*(?:모비야?\W*)?(?:너는?|넌|너도|모비는)? ?(?:가족|엄마|아빠|부모님?|형제|자식)(?:이|은|도)? ?(?:있|누구)(?:어|니|냐|나|야)(?:요)?\W*$", ["저는 로봇이라 가족은 없어요. 이렇게 이야기 나누는 게 좋아요."]),      # 카나나 "네, 가족 있어요"
+)]
+MY_PAST = re.compile(r"(?:내가|나|난|제가) ?[^.?!]{0,8}?(?:뭐|뭘|무엇을|어디|누구|언제|무슨)[^.?!]{0,8}(?:먹었|했|샀|갔|만났|말했|라고 ?했|다고 ?했|봤|들었)(?:지|더라|어|나|니|는지)(?:요)?\W*")
+NEVER_HEARD = ["그건 제가 못 들었어요. 기억나시는 것부터 천천히 말씀해 보세요.", "제가 그건 몰라요. 생각나시면 저한테 이야기해 주세요."]
+
+
+def unknown_answer(text, history):
+    """모비가 보거나 들은 적이 없는 일을 물으실 때. 아니면 None"""
+    text = text or ""
+    if len(re.sub(r"\W", "", text)) > 24:
+        return None
+    lines = next((lines for said, lines in UNKNOWN_TALK if said.search(text)), None)
+    if lines is None and MY_PAST.fullmatch(text.strip()) and not any(m["role"] == "user" for m in history):
+        lines = NEVER_HEARD                       # 앞에서 하신 말이 있으면 거기서 찾아 대답한다
+    return in_turn(lines) if lines else None
+
+
 def emergency_answer(text):
     """응급 의심 말이면 정해진 첫 대답 + 알림 기록(지금은 화면 표시 + 파일). 아니면 None"""
     if not text:
@@ -1905,6 +1936,9 @@ MOBI_PAST = [(re.compile(_TO_MOBI + _BEFORE + said + r"\W*"), lines) for said, l
      ["저는 로봇이라 밥은 안 먹어요. 뭐 드셨어요?"]),
     (r"(?:잠(?:은|을)? ?)?(?:잘|푹) ?잤(?:(?:어|어요)(?=\W*\?)|니|냐|나)",                                      # "네, 푹 잤어요"
      ["저는 로봇이라 잠은 안 자요. 잘 주무셨어요?"]),
+    (r"몇 ?시에 ?(?:일어났|잤|자|일어나)(?:어|니|냐|나)요?", ["저는 로봇이라 잠은 안 자요. 오늘 몇 시에 일어나셨어요?"]),
+    (r"(?:나랑 ?|나하고 ?|우리 ?)" + _BEFORE + r"(?:같이 ?)?[가-힣 ]{0,10}(?:갔|했|봤|먹었|놀았|다녀왔)(?:었)?(?:지|잖아|죠)요?",      # 카나나 "저 어제 산책 갔어요. 같이 걸으시면서"
+     ["저는 그런 기억이 없어요. 누구랑 같이 하셨어요?"]),
     (r"어디 ?(?:갔|다녀왔|갔다 ?왔|있었|갔었)(?:어|니|냐|나)요?", ["어디 안 가고 여기 있었어요."]),
     (r"(?:나한테 ?|내게 ?|저한테 ?)?(?:뭐|뭘|무엇을|무슨 ?그림을?) ?보여 ?(?:줬|주었|준)(?:어|니|냐|지|더라|거야|거지)요?",      # "색칠할 그림을 보여드렸어요"
      ["보여 드린 건 없어요. 저는 말로만 이야기해요."]),
@@ -3343,10 +3377,11 @@ def slm_line(kind, st, user_text, history, fallback):
                   or (memory_store.answer(user_text, user_id=user_id)
                       if USE_MEMORY and user_id else None)   # "아들 이름 뭐였지?" 등
                   or medicine_answer(user_text, user_id=user_id)
-                  or safe_answer(user_text) or body_answer(user_text) or daily_answer(user_text)
+                  or safe_answer(user_text) or did_answer(user_text) or unknown_answer(user_text, history)
+                  or body_answer(user_text) or daily_answer(user_text)
                   or time_answer(user_text) or in_my_words(small_answer(user_text), user_text) or comfort_answer(user_text) or meal_answer(user_text) or weather_answer(user_text)    # 응급·기억·약·시각·날씨는 코드가 바로 대답
                   or proverb_answer(user_text)
-                  or moan_answer(user_text) or did_answer(user_text)
+                  or moan_answer(user_text)
                   or again_answer(user_text, history)
                   or wrong_answer(user_text, history)
                   or name_answer(user_text, history)

@@ -76,6 +76,18 @@ class Greeting(unittest.TestCase):
                                ("안녕하세요! 점심은 드셨어요?", "약 먹었나?")):
             self.assertIsNone(rr.greet_reply_answer(said, [{"role": "assistant", "content": greeting}]), said)
 
+    def test_lunch_said_again(self):                      # 1/2 "나 좀 힘 먹었어"(점심 먹었어) → "힘드신가요"
+        asked = {"role": "assistant", "content": "안녕하세요! 점심은 맛있게 드셨어요?"}
+        for said, must in (("점심 먹었다고", "뭐 드셨어요"), ("나 점심 먹었어", "뭐 드셨어요"), ("먹었다니까", "뭐 드셨어요"), ("김치찌개 먹었어", "맛있게"), ("나 좀 힘 먹었어.", "맛있게")):
+            self.assertIn(must, rr.greet_reply_answer(said, [asked]) or "", said)
+            self.assertIn(must, rr.greet_reply_answer(said, [asked, {"role": "user", "content": "…"}, {"role": "assistant", "content": "네?"}]) or "", said)
+        for said in ("아침 약 먹었어?", "뭐 먹었더라", "약 먹었어"):
+            self.assertIsNone(rr.greet_reply_answer(said, [asked]), said)
+
+    def test_numbers_are_read_out(self):
+        self.assertEqual(rr.spoken("지금 바로 119에 전화해 주세요."), "지금 바로 일일구에 전화해 주세요.")
+        self.assertEqual(rr.spoken("112나 109에 전화하세요. 기온은 -3도, 1190원"), "일일이나 일공구에 전화하세요. 기온은 영하 3도, 1190원")
+
     def test_strangers_are_met_for_the_first_time(self):
         stranger = dict(CALM, face={"identity": None})
         for _ in range(8):

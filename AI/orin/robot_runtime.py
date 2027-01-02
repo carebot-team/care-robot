@@ -544,6 +544,15 @@ class BackupVoice:
             return wav
 
 
+_NUMBERS = {"119": "일일구", "112": "일일이", "109": "일공구"}
+
+
+def spoken(text):
+    """소리 낼 글자. 119를 "백십구"로 읽지 않게 하고, 영하 기온은 말로 쓴다. 화면에는 그대로 119로 나온다"""
+    text = re.sub(r"(?<!\d)(119|112|109)(?!\d)", lambda found: _NUMBERS[found[1]], text or "")
+    return re.sub(r"(?<![\d~])[-−](\d+(?:\.\d+)?) ?도", r"영하 \1도", text)
+
+
 class Speaker:
     def __init__(self, mode):
         self.mode = mode
@@ -571,6 +580,7 @@ class Speaker:
 
     def say(self, text):
         print(f"AI: {text}")
+        text = spoken(text)
         if self.mode == "melo":
             wav = Path(tempfile.gettempdir()) / "voice_chat_out.wav"
             try:
@@ -1234,8 +1244,9 @@ _NO = r"(?:아니|아니요|아니야|아뇨|아직)"
 # 첫인사로 여쭌 것에 짧게 대답하시면 그 이야기를 잇는다. Gemma는 "잘 잤어"에 "네, 잘 잤어요", "산책 갔다 왔어"에 기온을 말했다 (1/2)
 GREET_REPLY = [(re.compile(asked), [(re.compile(r"\W*(?:" + said + r")(?:요)?\W*"), lines) for said, lines in answers]) for asked, answers in (
     (r"(?:아침|점심|저녁)은 (?:맛있게 |잘 )?드셨", [
-        (rf"(?:{_YES}\W*)+|(?:{_YES}\W*)?(?:잘 |맛있게 |방금 |아까 |벌써 |다 )?먹었(?:어|지|다)", ["잘하셨어요. 뭐 드셨어요?"]),
-        (rf"(?:{_NO}\W*)+|(?:{_NO}\W*)*(?:아직 ?)?(?:안|못) ?먹었(?:어|지|다)", ["아이고, 출출하시겠어요. 드시고 싶은 거 있으세요?"])]),
+        (rf"(?:{_YES}\W*)+|(?:{_YES}\W*)*(?:나는? |난 )?(?:아까 |방금 |벌써 )?(?:(?:아침|점심|저녁|밥)(?:은|도|을)? ?)?(?:아까 |방금 |벌써 |잘 |맛있게 |다 )?먹었(?:어|지|다|다고|다니까|는데)", ["잘하셨어요. 뭐 드셨어요?"]),
+        (rf"(?:{_NO}\W*)+|(?:{_NO}\W*)*(?:아직 ?)?(?:안|못) ?먹었(?:어|지|다)", ["아이고, 출출하시겠어요. 드시고 싶은 거 있으세요?"]),
+        (r"(?![^.?!]*(?:안|못|약|뭐|왜|언제) ?)[^.?!]{1,14} ?먹었(?:어|지|다|다고|다니까)", ["맛있게 드셨겠어요. 속은 편하세요?"])]),
     (r"잘 주무셨", [
         (rf"(?:{_YES}\W*)+|(?:{_YES}\W*)?(?:아주 |푹 )?(?:잘 |푹 )(?:잤|잔)(?:어|지|다)", ["푹 주무셨다니 다행이에요. 오늘은 뭐 하실 거예요?"]),
         (rf"(?:{_NO}\W*)+|(?:{_NO}\W*)?(?:한숨도 |잠을 |잠 |통 |잘 |거의 )*(?:못|안) ?잤(?:어|지|다)", ["아이고, 피곤하시겠어요. 오늘은 무리하지 말고 쉬엄쉬엄하세요."])]),
@@ -1257,7 +1268,10 @@ GREET_REPLY = [(re.compile(asked), [(re.compile(r"\W*(?:" + said + r")(?:요)?\W
 
 def greet_reply_answer(text, history):
     """모비의 첫인사에 짧게 하신 대답을 잇는 말. 아니면 None"""
-    last = next((m["content"] for m in reversed(history) if m["role"] == "assistant"), "")
+    lines = [m["content"] for m in reversed(history) if m["role"] == "assistant"][:3]
+    last = lines[0] if lines else ""
+    if re.search(r"먹었(?:어|지|다)", text or ""):      # 잘못 알아들어서 다시 말씀하신 것일 수 있다 (1/2 "점심 먹었다고")
+        last = next((line for line in lines if line in ALL_GREETINGS and "드셨" in line), last)
     if last not in ALL_GREETINGS:
         return None
     for asked, answers in GREET_REPLY:

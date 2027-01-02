@@ -241,10 +241,36 @@ def unslur(text):
 LISTEN_HINT = "모비야, 오늘 날씨 어때? 배고파. 목말라. 심심해. 졸려. 화장실 가고 싶어. 다시 말해 줘."
 
 
+# 모비가 방금 여쭌 말과 나올 만한 대답을 힌트 뒤에 붙인다. "점심 먹었어"를 "좀 힘 먹었어", "배고파고"로 들었다 (1/2)
+# 흐린 소리로 비교해 가장 덜 틀렸다. 낙상 안부("괜찮으세요?")에는 붙이지 않는다. 소음을 "괜찮아"로 들으면 위험하다
+ASKED_HINTS = [(re.compile(r"(아침|점심|저녁)[^.?!]{0,8}드셨"), "응, 먹었어. {0} 먹었어. 아직 안 먹었어."),
+               (re.compile(r"주무셨어요"), "잘 잤어. 한숨도 못 잤어."),
+               (re.compile(r"다녀오셨어요"), "산책 갔다 왔어. 안 나갔어.")]
+ASKED_S = 25.0       # 여쭌 뒤 이 시간 동안만 쓴다
+_asked = ["", float("-inf")]
+
+
+def remember_asked(line):
+    """모비가 방금 한 말. 대답을 받아쓸 때 쓴다"""
+    _asked[:] = [line or "", time.monotonic()]
+
+
+def listening_hint():
+    line, at = _asked
+    if time.monotonic() - at > ASKED_S or "괜찮으세요" in line:
+        return LISTEN_HINT
+    for asked, answers in ASKED_HINTS:
+        found = asked.search(line)
+        if found:
+            question = next(s for s in re.findall(r"[^.?!]+[.?!]*", line) if found[0] in s).strip()
+            return f"{LISTEN_HINT} {question} {answers.format(*found.groups())}"
+    return LISTEN_HINT
+
+
 def echoed_hint(text):
     """소음에서 미리 알려 준 말을 그대로 두 마디 넘게 읊은 것이면 True"""
     parts = [part for part in re.split(r"[.,?!]\s*", text) if part.strip()]
-    return len(parts) >= 3 and " ".join(parts) in " ".join(part for part in re.split(r"[.,?!]\s*", LISTEN_HINT) if part)
+    return len(parts) >= 3 and " ".join(parts) in " ".join(part for part in re.split(r"[.,?!]\s*", listening_hint()) if part)
 
 
 def made_up_loop(text):
@@ -358,7 +384,7 @@ class WhisperEngine:
     def transcribe(self, audio, hint=None):
         started = time.monotonic()
         remote = bool(self.remote_url) and (self.model is None and self.ear is None or self.remote_alive())
-        text = self.transcribe_remotely(audio, hint or LISTEN_HINT) if remote else None
+        text = self.transcribe_remotely(audio, hint or listening_hint()) if remote else None
         if text is None:                       # 외부가 없거나 끊김
             remote = False
             text = self.transcribe_with_ear(audio) if self.ear else None

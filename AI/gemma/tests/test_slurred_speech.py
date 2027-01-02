@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "orin"))
 import robot_runtime as rt  # noqa: E402
-from voice_vision_chat_whisper import LISTEN_HINT, echoed_hint, unslur  # noqa: E402
+from voice_vision_chat_whisper import LISTEN_HINT, echoed_hint, listening_hint, remember_asked, unslur  # noqa: E402
 
 
 class SlurredSpeech(unittest.TestCase):
@@ -50,6 +50,13 @@ class SlurredSpeech(unittest.TestCase):
             self.assertEqual(unslur(heard), meant)
 
     def test_hint_read_back_from_noise_is_dropped(self):
+        remember_asked("안녕하세요! 점심은 맛있게 드셨어요?")
+        self.assertTrue(listening_hint().endswith("점심은 맛있게 드셨어요? 응, 먹었어. 점심 먹었어. 아직 안 먹었어."), listening_hint())
+        self.assertTrue(echoed_hint("응, 먹었어. 점심 먹었어. 아직 안 먹었어."))
+        self.assertFalse(echoed_hint("응, 먹었어."))
+        for line in ("괜찮으세요? 다치거나 아픈 곳이 있나요?", "네, 말씀하세요."):      # 낙상 안부에는 대답을 미리 알려 주지 않는다
+            remember_asked(line)
+            self.assertEqual(listening_hint(), LISTEN_HINT)
         self.assertTrue(echoed_hint(LISTEN_HINT))
         self.assertTrue(echoed_hint("배고파. 목말라. 심심해."))
         for said in ("배고파.", "심심해. 졸려.", "모비야, 오늘 날씨 어때?", "배고파. 밥 줘. 얼른."):

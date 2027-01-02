@@ -99,6 +99,7 @@ class Conversation(Node):
         self.gate = WakeGate(self.get_parameter("wake_word").value)
         # 부르지 않은 말은 내용을 로그에 남기지 않는다
         engine = whisper.WhisperEngine(model, log_transcript="time" if self.gate.enabled else True)
+        self.remember_asked = getattr(whisper, "remember_asked", lambda line: None)
         whisper.install_whisper(self.rt, engine, accept=self.accept_voice)
 
         rt = self.rt
@@ -357,6 +358,7 @@ class Conversation(Node):
         self.publish_state(InteractionState.SPEAKING, action_id=action_id)
         getattr(self.ear, "discard", lambda: None)()   # 미리 듣던 녹음에 로봇 목소리가 섞이지 않게 함
         self.mouth.say(line)
+        self.remember_asked(line)
         self.gate.touch()
         if self.dashboard:
             self.dashboard.state.update_dialogue(ai_text=line)

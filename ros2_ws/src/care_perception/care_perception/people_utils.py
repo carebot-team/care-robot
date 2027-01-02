@@ -220,10 +220,11 @@ class OutfitMemory:
         return sum(before[key] == outfit[key] for key in OUTFIT_KEYS) / len(OUTFIT_KEYS)
 
 
-def gemma_context(scenes, person_id, outfit_match=0.0):
+def gemma_context(scenes, person_id, outfit_match=0.0, age=0.0):
     """장면 값(오래된 것 → 최근 것) → /perception/gemma_context 내용 (rl_training/README.md 7장 gemma_scene_v2).
 
     동작은 넣지 않는다. 다수결을 거친 동작은 /perception/people과 /perception/scene_context가 보낸다.
+    age는 사진을 찍고 지금까지 지난 시간(초). 받는 쪽이 도착한 때가 아니라 찍은 때를 기준으로 오래됐는지 본다.
     """
     recent = list(scenes)[-SCENE_KEEP:]
     last = recent[-1]
@@ -244,6 +245,7 @@ def gemma_context(scenes, person_id, outfit_match=0.0):
         fall = "none"
     return {
         "schema_version": "gemma_scene_v2",
+        "age_sec": round(max(0.0, age), 2),
         "person_id": person_id,
         "room_type": common("room", "unknown"),
         "posture": last["posture"],

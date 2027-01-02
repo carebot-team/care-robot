@@ -758,15 +758,19 @@ class PolicyRuntimeAdapter:
             return
         if payload.get("expression") == "contempt":
             self._contempt_sec = now_sec
-        pkt = parse_gemma_scene_context(payload, now_sec=now_sec)
+        # Gemma can take seconds to answer, so its values count from when the picture was taken, not from when they arrived
+        age = payload.get("age_sec", 0.0)
+        age = float(age) if isinstance(age, (int, float)) and math.isfinite(age) else 0.0
+        seen_sec = now_sec - max(0.0, age)
+        pkt = parse_gemma_scene_context(payload, now_sec=seen_sec)
         last = self.aggregator.gemma
         if "schema_version" not in payload and last.schema_version == GEMMA_SCHEMA_VERSION and last.stamp >= 0.0:
             # The legacy message repeats at 5 Hz without obs[53..59]; it must not erase the last gemma_scene_v2 values.
             vlm_res = {"filtered_non_real": False}
         else:
-            vlm_res = self.aggregator.update_gemma_vlm(pkt, now_sec=now_sec)
+            vlm_res = self.aggregator.update_gemma_vlm(pkt, now_sec=seen_sec)
         if "posture" in payload:
-            self._posture = (now_sec, str(payload["posture"]))
+            self._posture = (seen_sec, str(payload["posture"]))
 
         pid = pkt.person_id
         act = pkt.action

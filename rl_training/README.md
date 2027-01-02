@@ -220,6 +220,7 @@ VLM을 **Gemma**로 교체하면서 월드모델 상태 벡터를 **`52D → 60D
 ```json
 {
   "schema_version": "gemma_scene_v2",
+  "age_sec": 1.8,
   "person_id": "elder_01",
   "action": "smile",
   "event": "주인이 거실 소파에서 방문객과 웃으며 대화 중",
@@ -280,7 +281,7 @@ VLM을 **Gemma**로 교체하면서 월드모델 상태 벡터를 **`52D → 60D
 | JSON 필드 | 허용 값 / 범위 | 월드모델 / 메모리 반영 경로 | 기대 효과 |
 |---|---|---|---|
 | `person_id`, `action`, `event` | 기존 `ALL_QWEN_ACTIONS` 9종 (`none`, `smile`, `cover_face`, `hug`, `clap`, `other`, `wave`, `sleepy`, `head_down`) | `obs[30..38]` + `conversation.py` | 기존 Kanana 대화 및 52D 동작 채널 100% 하위 호환 |
-| *(자동 계산)* 수신 시각 차이 | `0.0 ~ 1.0` (`12초` 선형 감쇠) | **`obs[52]`** (`gemma_valid_freshness`) | VLM 지연/단절 시 월드모델이 낡은 의미 출력을 무시 |
+| `age_sec` (사진을 찍고 지금까지 지난 초, 없으면 0) | `0.0 ~ 1.0` (`12초` 선형 감쇠) | **`obs[52]`** (`gemma_valid_freshness`) | VLM 지연/단절 시 월드모델이 낡은 의미 출력을 무시 |
 | `owner_visitor_rapport` | `-1.0`(갈등/위협) ~ `0.0`(단독/중립) ~ `+1.0`(화기애애) | **`obs[53]`** + `>= 0.45` 시 `owner_endorsed` 자동 적용 | 주인과 친한 방문객에 대한 경계율 자동 하향, 위협 시 상향 |
 | `fall_assessment.state` / `confidence` | `none` \| `resting_lying` \| `suspected_fall` \| `confirmed_fall`, `0.0 ~ 1.0` | **`obs[54]`** (`fall_semantic_conf`, `resting_lying`은 `<= 0.15`) | 단순 낮잠/스트레칭 오탐과 진짜 낙상 분리 |
 | `person_intent_to_robot` | `-1.0`(거절/귀찮음) ~ `0.0`(무관심) ~ `+1.0`(부름/손짓) | **`obs[55]`** | 다가갈 타이밍(`APPROACH`/`GREET`)과 물러날 타이밍 정밀화 |

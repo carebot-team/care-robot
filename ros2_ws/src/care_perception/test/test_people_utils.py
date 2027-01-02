@@ -319,6 +319,7 @@ def test_one_wrong_photo_does_not_change_context():
     assert context["room_type"] == "living" and context["visual_hazard_score"] == 0.25
     assert context["scene_social_tone"] == 0.5 and context["fall_assessment"]["state"] == "none"
     assert gemma_context([good, wrong, wrong], "A")["fall_assessment"] == {"state": "suspected_fall", "confidence": 0.55}
+    assert context["age_sec"] == 0.0 and gemma_context([good], "A", age=2.345)["age_sec"] == 2.35   # 사진을 찍고 지난 시간
     assert "action" not in context                            # 동작은 다수결을 거친 것만 다른 토픽으로 나간다
     assert SCENE_KEEP == 3
 

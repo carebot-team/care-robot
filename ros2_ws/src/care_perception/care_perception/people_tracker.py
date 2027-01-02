@@ -551,12 +551,12 @@ class PeopleTracker(Node):
                 if future.ask == "outfit":
                     self.outfit_match = self.outfits.match(self.scene_for, result["outfit"])
                 elif future.ask == "scene":
-                    self.publish_gemma_context(result["scene"])
+                    self.publish_gemma_context(result["scene"], now - future.captured_at)
 
-    def publish_gemma_context(self, scene):
+    def publish_gemma_context(self, scene, age):
         """장면 값은 새로 판단했을 때만 한 번 보낸다. 되풀이해 보내면 받는 쪽이 오래된 값을 새것으로 본다."""
         self.scenes.append(scene)
-        context = gemma_context(self.scenes, self.scene_for, self.outfit_match)
+        context = gemma_context(self.scenes, self.scene_for, self.outfit_match, age)
         self.gemma_context.publish(String(data=json.dumps(context, ensure_ascii=False)))
 
     def describe(self, view, person, now, main):

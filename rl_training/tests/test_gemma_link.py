@@ -47,6 +47,23 @@ def test_legacy_message_does_not_erase_scene_values(adapter):
     assert not obs(adapter, 14.0)[52:].any()
 
 
+def test_slow_answer_is_as_old_as_its_picture(adapter):
+    adapter.ingest_person_array(10.0, "camera", [PERSON])
+    adapter.ingest_scene_context(10.0, dict(SCENE, age_sec=6.0))
+    assert np.isclose(obs(adapter, 10.0)[52], 0.5)           # half of the 12 s is already over on arrival
+    adapter.ingest_posture(15.9, 4.5)
+    adapter.ingest_person_array(15.9, "camera", [PERSON])
+    assert np.isclose(obs(adapter, 15.9)[9], 20 / 90)        # "sitting" counts until 12 s after the picture
+    adapter.ingest_posture(16.1, 4.5)
+    adapter.ingest_person_array(16.1, "camera", [PERSON])
+    assert np.isclose(obs(adapter, 16.1)[9], 0.05)
+    adapter.ingest_scene_context(20.0, dict(SCENE, age_sec=30.0))
+    assert not obs(adapter, 20.0)[52:].any()                 # too old to use at all
+    for wrong in (float("nan"), "3", None, -5.0):
+        adapter.ingest_scene_context(30.0, dict(SCENE, age_sec=wrong))
+        assert np.isclose(obs(adapter, 30.0)[52], 1.0)
+
+
 def test_legacy_only_robot_is_unchanged(adapter):
     adapter.ingest_person_array(1.0, "camera", [PERSON])
     adapter.ingest_scene_context(1.0, LEGACY)

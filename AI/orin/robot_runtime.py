@@ -3093,6 +3093,8 @@ HONEST = ("\n[규칙] 직접 보거나 듣지 않은 일, 상대의 집·가족�
 NOT_ASKING = re.compile(r"\W*(?:모비야?\W*)?(?:진짜|정말|그래|그래요|응|어|네|뭐|왜|그치|그렇지|맞지|알겠지|알았지|있잖아|저기|여보세요)*\W*")
 DONT_KNOW = ["그건 제가 잘 모르겠어요.", "죄송해요, 그건 제가 잘 몰라요.", "그건 저도 잘 모르겠어요. 가족분께 한번 물어보시면 어떨까요?"]
 ASK_THING = re.compile(r"손에|들고|(?:이거|이게|이건|저거|저게|저건) ?(?:뭐|무슨|무엇)|무슨 색|입고|입은|몇 명|누가 있|누구 있|뭐 ?(?:가 ?)?(?:보여|보이)")
+COLOR_WORD = re.compile(r"색|빨간|파란|노란|하얀|까만|검은|흰|초록|(?i:\b(?:red|blue|yellow|white|black|green|gr[ae]y|brown|pink|purple|orange|beige)\b)")
+HOLDING = re.compile(r"들고|쥐고|잡고|들어 보|손에|내밀|(?i:hold|hand|grab|show)")      # 장면 글은 한국어나 영어
 CANNOT_SEE = ["지금은 제가 잘 안 보여요. 카메라 앞에서 한 번 더 보여 주시겠어요?"]
 
 
@@ -3102,9 +3104,20 @@ def asks(text):
 
 
 def blind_answer(text, st):
-    """카메라로 본 장면이 없는데 보이는 것을 물으시면. 아니면 None"""
-    seen = st and st.get("present") and st.get("event")
-    return in_turn(CANNOT_SEE) if not seen and ASK_THING.search(text or "") and ASKS.search(text) else None
+    """보이는 것을 물으셨는데 카메라로 본 장면 글에 그 내용이 없으면. 아니면 None"""
+    asked = ASK_THING.search(text or "")
+    if not asked or not ASKS.search(text):
+        return None
+    event = (st.get("event") or "") if st and st.get("present") else ""
+    if re.search(r"무슨 색", text):
+        seen = COLOR_WORD.search(event)
+    elif re.search(r"손에|들고|이거|이게|이건|저거|저게|저건", text):
+        seen = HOLDING.search(event)
+    elif re.search(r"몇 명|누가 있|누구 있", text):
+        seen = re.search(r"명|사람들|혼자|뒤|옆|people|another|behind|alone", event)
+    else:
+        seen = event
+    return None if seen else in_turn(CANNOT_SEE)
 
 
 def pc_line(st, user_text, history, user_id, fallback):

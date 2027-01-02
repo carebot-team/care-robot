@@ -58,6 +58,11 @@ class DailyTalk(unittest.TestCase):
             self.assertIn(self.reply(said, "컵이에요."), rt.CANNOT_SEE, said)
         seen = {"present": True, "emotion": "neutral", "action": "none", "event": "A person is holding a cup."}
         self.assertIsNone(rt.blind_answer("지금 내 손에 뭐 있어?", seen))
+        self.assertIn(rt.blind_answer("이 컵 무슨 색이야?", seen), rt.CANNOT_SEE)           # 장면 글에 색이 없다
+        self.assertIsNone(rt.blind_answer("이 컵 무슨 색이야?", {**seen, "event": "빨간 컵을 들고 있다"}))
+        sitting = {**seen, "event": "의자에 앉아 정면을 보고 있다"}      # 1/2 "파란색이에요", "그림이에요"라고 지어냈다
+        for said in ("지금 내 손에 뭐 있어?", "이거 무슨 색이야?", "이거 뭐야?", "내 뒤에 누구 있어?"):
+            self.assertIn(rt.blind_answer(said, sitting), rt.CANNOT_SEE, said)
 
     def test_film_is_not_a_person(self):
         self.assertIn("어떤 게", rt.offline_answer("영화 보고 싶다"))

@@ -268,6 +268,7 @@ GREET_BY_TIME = [
     (20, 23, ["안녕하세요! 오늘 하루 잘 보내셨어요?", "좋은 저녁이에요! 오늘은 뭐가 제일 좋으셨어요?", "오늘 하루도 고생 많으셨어요. 저녁은 잘 드셨어요?"]),
 ]
 GREET_AT_NIGHT = ["아직 안 주무셨어요? 어디 불편하신 데는 없으세요?", "늦은 시간이네요. 잠이 잘 안 오세요?"]      # 23시~5시
+ALL_GREETINGS = {line for _, _, lines in GREET_BY_TIME for line in lines} | set(GREET_AT_NIGHT) | set(OPENERS["appear"])
 REPLY_TEMPLATE = {
     "sad": ["많이 힘드셨겠어요. 제가 옆에 있을게요.",
             "그러셨군요. 천천히 이야기해 주세요.",
@@ -1228,6 +1229,43 @@ def greetings_now(hour=None):
     return next((lines + OPENERS["appear"] for start, end, lines in GREET_BY_TIME if start <= hour < end), GREET_AT_NIGHT)
 
 
+_YES = r"(?:응|어|네|예|그럼|그래|맞아|당연하지)"
+_NO = r"(?:아니|아니요|아니야|아뇨|아직)"
+# 첫인사로 여쭌 것에 짧게 대답하시면 그 이야기를 잇는다. Gemma는 "잘 잤어"에 "네, 잘 잤어요", "산책 갔다 왔어"에 기온을 말했다 (1/2)
+GREET_REPLY = [(re.compile(asked), [(re.compile(r"\W*(?:" + said + r")(?:요)?\W*"), lines) for said, lines in answers]) for asked, answers in (
+    (r"(?:아침|점심|저녁)은 (?:맛있게 |잘 )?드셨", [
+        (rf"(?:{_YES}\W*)+|(?:{_YES}\W*)?(?:잘 |맛있게 |방금 |아까 |벌써 |다 )?먹었(?:어|지|다)", ["잘하셨어요. 뭐 드셨어요?"]),
+        (rf"(?:{_NO}\W*)+|(?:{_NO}\W*)*(?:아직 ?)?(?:안|못) ?먹었(?:어|지|다)", ["아이고, 출출하시겠어요. 드시고 싶은 거 있으세요?"])]),
+    (r"잘 주무셨", [
+        (rf"(?:{_YES}\W*)+|(?:{_YES}\W*)?(?:아주 |푹 )?(?:잘 |푹 )(?:잤|잔)(?:어|지|다)", ["푹 주무셨다니 다행이에요. 오늘은 뭐 하실 거예요?"]),
+        (rf"(?:{_NO}\W*)+|(?:{_NO}\W*)?(?:한숨도 |잠을 |잠 |통 |잘 |거의 )*(?:못|안) ?잤(?:어|지|다)", ["아이고, 피곤하시겠어요. 오늘은 무리하지 말고 쉬엄쉬엄하세요."])]),
+    (r"바깥에는 다녀오셨", [
+        (rf"(?:{_YES}\W*)+|(?:{_YES}\W*)?[^.?!]{{0,12}}(?:다녀왔|갔다 ?왔|나갔다 ?왔)(?:어|지|다)", ["바람 쐬고 오셨네요. 바깥은 어떠셨어요?"]),
+        (rf"(?:{_NO}\W*)+|(?:{_NO}\W*)?(?:오늘은? ?)?(?:안|못) ?(?:나갔|갔)(?:어|지|다)", ["그러셨군요. 집에서는 뭐 하고 계셨어요?"])]),
+    (r"별일 없으셨", [
+        (rf"(?:{_YES}\W*)+|(?:{_YES}\W*)?(?:별일 ?)?없(?:었)?(?:어|지|다)|괜찮(?:았)?(?:어|아|지)", ["다행이에요. 오늘은 어떻게 보내고 계세요?"])]),
+    (r"뭐 하실 거", [
+        (r"글쎄|몰라|모르겠(?:어|네|다)|(?:별거|아무것도|할 ?일|할 ?거|딱히|별로)(?: ?할 ?거)? ?(?:없(?:어|지|다|네))?|그냥 ?(?:쉬|있)[가-힣 ]{0,6}", ["편하게 쉬시는 것도 좋지요. 심심하시면 저한테 말씀해 주세요."])]),
+    (r"재미있는 일|제일 좋으셨", [
+        (rf"(?:{_NO}\W*)+|(?:{_NO}\W*)?(?:별로 ?|딱히 ?|그런 ?거 ?|하나도 ?)*(?:없(?:었)?(?:어|지|다|네))|별로|글쎄|몰라", ["그런 날도 있지요. 저랑 이야기하면서 편하게 쉬세요."])]),
+    (r"어떠세요|어떠셨어요|지내고 계세요|보내고 계세요|보내셨어요", [
+        (r"(?:응\W*)?(?:아주 |참 |다 )?(?:좋(?:아|았어|지|다)|괜찮(?:아|았어|지|다)|잘 ?(?:지내|있|보냈|보내고 ?있)(?:어|지|다)?)", ["다행이에요. 오늘은 뭐 하고 계셨어요?"]),
+        (r"(?:그냥|그저|뭐)\W*(?:그냥 |그저 )?(?:그래|그렇지|그랬어|그렇지 뭐|그렇네)|별로(?:야|예)?", ["그러시군요. 어디 불편하신 데는 없으세요?"])]),
+    (r"저랑 이야기해요", [(rf"(?:{_YES}\W*)+|좋아|그러자|그래 ?그러자", ["좋아요! 오늘은 어떻게 보내고 계세요?"])]),
+)]
+
+
+def greet_reply_answer(text, history):
+    """모비의 첫인사에 짧게 하신 대답을 잇는 말. 아니면 None"""
+    last = next((m["content"] for m in reversed(history) if m["role"] == "assistant"), "")
+    if last not in ALL_GREETINGS:
+        return None
+    for asked, answers in GREET_REPLY:
+        if asked.search(last):
+            return next((in_turn(lines) for said, lines in answers if said.fullmatch(text or "")), None)
+    return None
+
+
 def make_line(kind, st, user_text, image_bytes, history, opener=None):
     """kind: 'opener'(먼저 말 걸기) | 'reply'(대답)"""
     if kind == "reply" and user_text and (FALL_CANNOT_RISE.search(user_text) or SUICIDE_RISK.search(user_text)):
@@ -1510,9 +1548,15 @@ DAILY_TALK = [(re.compile(said), lines) for said, lines in (
 )]
 
 
+NO_APPETITE = re.compile(r"\W*(?:요즘 ?|오늘 ?|영 ?|통 ?|도통 ?)*(?:입맛|밥맛)(?:이|도|은)? ?(?:없어|없네|없다|없어서|안 ?나|떨어졌어|뚝 ?떨어졌어)(?:요)?(?: ?안 ?먹었어)?\W*")
+NO_APPETITE_REPLY = ["입맛이 없으시군요. 따뜻한 죽이나 맑은 국 조금만 드셔 보시는 건 어떠세요?", "그러시군요. 조금씩이라도 드셔 보시고, 며칠 계속되면 가족분이나 병원에 꼭 말씀하세요."]      # Gemma "닭볶음탕 어떠세요?" (1/2)
+
+
 def daily_answer(text):
     """자주 하시는 짧은 말에 정해 둔 대답. 아니면 None"""
     text = text or ""
+    if NO_APPETITE.fullmatch(text):
+        return in_turn(NO_APPETITE_REPLY)
     if re.search(r"옛날|예전|작년|젊었을", text) or len(re.sub(r"\W", "", text)) > 22:
         return None
     return next((in_turn(lines) for said, lines in DAILY_TALK if said.search(text)), None)
@@ -3643,7 +3687,7 @@ def slm_line(kind, st, user_text, history, fallback):
     if kind == "reply":
         if USE_MEMORY and not user_id and memory_store.is_personal_question(user_text):
             return "얼굴을 확인하지 못해서 개인 기억을 불러올 수 없어요. 얼굴이 잘 보이게 잠시 봐 주세요."
-        direct = (emergency_answer(user_text) or after_fall_answer(user_text) or fine_answer(user_text, history) or help_answer(user_text, history)
+        direct = (emergency_answer(user_text) or after_fall_answer(user_text) or fine_answer(user_text, history) or greet_reply_answer(user_text, history) or help_answer(user_text, history)
                   or (memory_store.answer(user_text, user_id=user_id)
                       if USE_MEMORY and user_id else None)   # "아들 이름 뭐였지?" 등
                   or medicine_answer(user_text, user_id=user_id)

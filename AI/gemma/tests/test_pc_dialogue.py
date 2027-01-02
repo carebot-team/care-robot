@@ -150,8 +150,7 @@ class PcDialogue(unittest.TestCase):
         self.assertEqual(self.reply("너는 뭘 할 수 있어?"), rr.CAN_DO)
         self.assertEqual([self.reply("또 뭐 있어?") for _ in rr.MORE_CAN_DO], rr.MORE_CAN_DO)
         self.assertEqual(self.reply("너는 뭘 할 수 있어?"), rr.CAN_DO)
-        self.assertEqual(self.reply("입맛이 없어", "맑은 소고기국 어떠세요? 속이 편안해요."), "맑은 소고기국 어떠세요?")
-        self.assertEqual(self.reply("입맛이 없어", *["속이 편안하고 부담이 적어요."] * 3).split()[-1], "어떠세요?")
+        self.assertIn(self.reply("입맛이 없어", "간장 양념 닭볶음탕 어떠세요?"), rr.NO_APPETITE_REPLY)
         for said in ("이리 와 봐", "모비야 이리 와", "내 옆에 와줘"):
             self.assertEqual(self.reply(said), rr.COME_REPLY)
         self.assertNotEqual(self.reply("아들이 이리 와서 좋았어", "반가우셨겠어요."), rr.COME_REPLY)

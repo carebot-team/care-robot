@@ -169,7 +169,7 @@ class Backup(unittest.TestCase):
         line = self.say("심심해")
         self.assertIn(line, [rr.idea_line(a) for a in [*rr.IDEAS, *rr.OUT_IDEAS]])
         line = self.say("입맛이 없어")
-        self.assertTrue(any(food in line for food in rr.SOFT_FOODS), line)
+        self.assertIn(line, rr.NO_APPETITE_REPLY)
 
     def test_what_was_said_is_found_not_guessed(self):
         self.use(DEAD, serve(self, "네, 사과를 한 봉지 사 오셨어요.")[0])

@@ -358,14 +358,29 @@ class Conversation(Node):
         if person_id is None:
             person_id = rt.current_user_id(st)
         self.publish_state(InteractionState.THINKING, person_id, action_id)
-        t0 = time.time()
+        t0, begun = time.time(), []
+
+        def speaking():
+            self.publish_state(InteractionState.SPEAKING, action_id=action_id)
+            getattr(self.ear, "discard", lambda: None)()   # 미리 듣던 녹음에 로봇 목소리가 섞이지 않게 함
+
+        def begin(first):
+            """대답이 다 되기 전에 첫 문장부터 말한다"""
+            begun.append(first)
+            speaking()
+            self.mouth.begin(first)
+
         if line is None:
             # 이미지 대신 b"": REPLY_MODE="slm"(Gemma 대화)은 사진을 쓰지 않는다. None이면 고정 문장으로 바뀐다
             prompt_state = self.with_scene_context(st, person_id)
             prompt_state = self.with_robot_emotion(prompt_state, person_id)
-            line = rt.make_line(kind, prompt_state, user_text, b"", history, opener=opener)
-        self.publish_state(InteractionState.SPEAKING, action_id=action_id)
-        getattr(self.ear, "discard", lambda: None)()   # 미리 듣던 녹음에 로봇 목소리가 섞이지 않게 함
+            rt.speak_first = begin if kind == "reply" else None
+            try:
+                line = rt.make_line(kind, prompt_state, user_text, b"", history, opener=opener)
+            finally:
+                rt.speak_first = None
+        if not begun:
+            speaking()
         self.mouth.say(line)
         self.remember_asked(line)
         self.gate.touch()

@@ -572,19 +572,36 @@ class Speaker:
             raise ValueError(f"TTS_MODE 값 확인: {mode}")
         self.mode, self.tempo = mode, TTS_TEMPO
         self.voice = Voice() if mode == "sarah" else None
+        self.first, self.talking = "", None       # 먼저 말하기 시작한 첫 문장과 그 스레드
+
+    def begin(self, first):
+        """대답이 다 되기 전에 첫 문장부터 말한다. 나머지는 say가 이어서 말한다"""
+        self.first = first
+        if self.mode != "print":
+            self.talking = threading.Thread(target=self.try_speak, args=(first,), daemon=True)
+            self.talking.start()
 
     def say(self, text):
+        first, talking, self.first, self.talking = self.first, self.talking, "", None
         print(f"AI: {text}")
         if self.mode == "print":
             return
+        rest = text[len(first):] if first and text.startswith(first) else text
+        if re.search(r"[가-힣a-zA-Z0-9]", rest):
+            self.try_speak(rest, talking)
+        elif talking:
+            talking.join()
+
+    def try_speak(self, text, after=None):
         text, punch = split_punch(text)
         try:
-            self.speak(spoken(text), spoken(punch))
+            self.speak(spoken(text), spoken(punch), after)
         except Exception as e:                # 소리가 안 나도 대화는 계속 (글자는 이미 출력됨)
             print(f"  [TTS 오류] {type(e).__name__}: {e}")
 
-    def speak(self, text, punch=""):
-        """첫 문장이 되면 바로 말하고, 말하는 동안 다음 문장을 만든다. punch 앞에서는 잠깐 쉰다. 하나도 못 만들면 False"""
+    def speak(self, text, punch="", after=None):
+        """첫 문장이 되면 바로 말하고, 말하는 동안 다음 문장을 만든다. punch 앞에서는 잠깐 쉰다. 하나도 못 만들면 False.
+        after: 먼저 말하고 있는 스레드. 그 말이 끝나면 이어서 말한다"""
         parts = []
         for part in re.findall(r"[^.!?]+[.!?]*", text):
             if parts and len(re.findall(r"[가-힣]", parts[-1])) < 4:       # "네.", "와!"는 다음 문장과 함께
@@ -592,12 +609,15 @@ class Speaker:
             else:
                 parts.append(part)
         parts = [part.strip() for part in [*parts, punch] if re.search(r"[가-힣a-zA-Z0-9]", part)]
-        wav = self.voice.make(parts[0], tempo=self.tempo) if parts else None
+        slot = 2 if after else 0                  # 앞 스레드가 틀고 있는 소리 파일을 덮어쓰지 않게
+        wav = self.voice.make(parts[0], slot=slot, tempo=self.tempo) if parts else None
+        if after:
+            after.join()
         if not wav:
             return False
         for number in range(1, len(parts) + 1):
             made = []
-            maker = threading.Thread(target=lambda: made.append(self.voice.make(parts[number], slot=number % 2, tempo=self.tempo))) if number < len(parts) else None
+            maker = threading.Thread(target=lambda: made.append(self.voice.make(parts[number], slot=slot + number % 2, tempo=self.tempo))) if number < len(parts) else None
             if maker:
                 maker.start()
             subprocess.run(PLAY_CMD + [str(wav)], check=True)
@@ -684,8 +704,35 @@ def slm_server_alive(url=None):
         return False
 
 
-def slm_chat(messages, max_tokens=SLM_MAX_TOKENS, temperature=None):
+speak_first = None           # 대화 노드가 넣어 두면, Orin 모델의 첫 문장이 되자마자 이것을 불러 먼저 말한다
+
+
+def read_stream(lines, on_text=None):
+    """조금씩 오는 대답을 모은다. on_text에는 그때까지 온 글을 준다"""
+    text = ""
+    for line in lines:
+        if not line.startswith(b"data: ") or b"[DONE]" in line:
+            continue
+        chunk = json.loads(line[6:])
+        if chunk.get("error"):
+            raise OSError(f"대답 도중 오류: {chunk['error']}")
+        text += "".join((choice.get("delta") or {}).get("content") or "" for choice in chunk.get("choices") or [])
+        if on_text:
+            on_text(text)
+    return text
+
+
+def first_sentence(text):
+    """다 끝난 첫 문장. "네."처럼 짧으면 다음 문장까지. 아직이면 ''"""
+    for end in re.finditer(r"(?<=[가-힣a-zA-Z0-9])[.!?]+(?=\s)", text):
+        if len(re.findall(r"[가-힣]", text[:end.end()])) >= 4:
+            return text[:end.end()].strip()
+    return ""
+
+
+def slm_chat(messages, max_tokens=SLM_MAX_TOKENS, temperature=None, on_text=None, slot=0):
     """messages: [{"role", "content"}] → 대답 글자
+    slot: Orin 모델의 자리. 0은 대화만 쓴다. 다른 질문이 끼어들면 외워 둔 앞 대화가 지워져 처음부터 다시 읽는다
     연결이 한 번 실패하면 SLM_RETRY_SEC초 동안은 바로 예외를 냄 → 부르는 쪽이 고정 문장으로 즉시 대답 (8초 기다림 방지)"""
     global _slm_down_until
     url, backup = slm_route()
@@ -699,10 +746,13 @@ def slm_chat(messages, max_tokens=SLM_MAX_TOKENS, temperature=None):
     can_switch = not backup and bool(BACKUP_URL) and slm_server_alive(BACKUP_URL)
 
     def ask(address):
-        req = urllib.request.Request(address, data=json.dumps(body).encode(),
+        # Orin 모델은 느려서 조금씩 받는다. 한 번에 받으면 긴 대답이 SLM_TIMEOUT을 넘겨 버려진다
+        req = urllib.request.Request(address, data=json.dumps({**body, "stream": True, "id_slot": slot} if address == BACKUP_URL else body).encode(),
                                      headers={"Content-Type": "application/json"})
         # 대신 대답할 모델이 있으면 흔들리는 Wi-Fi를 오래 기다리지 않는다 (12/31 한 대답에 12초)
         with urllib.request.urlopen(req, timeout=SLM_SWITCH_SEC if can_switch and address == SLM_URL else SLM_TIMEOUT) as r:
+            if (r.headers.get("Content-Type") or "").startswith("text/event-stream"):
+                return read_stream(r, on_text)
             return json.load(r)["choices"][0]["message"]["content"]
 
     if backup:
@@ -3007,18 +3057,18 @@ def said_before(user_text, history, kept_turns):
     return f"[앞서 하신 말] {' / '.join(picked)}" if picked else None
 
 
-def slm_chat_fit(messages, temperature):
+def slm_chat_fit(messages, temperature, on_text=None):
     """slm_chat과 같되, 서버가 400(문맥 2048토큰 초과 등)으로 거절하면 대화 기록을 빼고 한 번만 다시 요청.
     글자 수 한도(SLM_PROMPT_CHARS)는 토큰 수의 어림값이라 드물게 넘을 수 있어서 둠.
     messages에서 기록을 직접 지우므로 같은 대답의 두 번째 생성(반복 감지)도 기록 없이 보냄."""
     try:
-        return slm_chat(messages, temperature=temperature)
+        return slm_chat(messages, temperature=temperature, on_text=on_text)
     except urllib.error.HTTPError as e:
         if e.code != 400 or len(messages) <= 2:
             raise
         print(f"  [sLM] 요청 거절(400) → 대화 기록 {len(messages) - 2}개 빼고 다시")
         del messages[1:-1]
-        return slm_chat(messages, temperature=temperature)
+        return slm_chat(messages, temperature=temperature, on_text=on_text)
 
 
 # 카메라로 보이는 것을 묻는 말. "아파 보여?"처럼 본인 모습을 묻는 말도 들어간다
@@ -3875,17 +3925,44 @@ def pc_line(st, user_text, history, user_id, fallback):
             return True
         return feeling and (_felt.has(said) or not all(POLITE_END.search(s) for s in re.findall(r"[^.!?]+", said) if len(re.findall(r"[가-힣]", s)) > 1))
 
+    def wrong(said):
+        """하신 말과 반대로 알아들었거나 지금 하기에는 어긋난 말인지"""
+        return unfit(said) or bool(HANJA.search(said) or STIFF_ASK.search(said)) or any(
+            a.search(user_text) and not b.search(user_text) and b.search(said) and not a.search(said) for a, b in OPPOSITES)
+
+    begun, looked = "", False                  # 먼저 말한 첫 문장, 첫 문장을 검사했는지
+
+    def begin(text):
+        """Orin 모델이 대답을 만드는 동안 첫 문장이 되면, 걸릴 것이 없을 때만 먼저 말한다"""
+        nonlocal begun, looked
+        first = "" if looked else first_sentence(text)
+        if not first:
+            return
+        looked = True
+        said = passed(first)
+        if said and not stiff(said) and not wrong(said) and not any(
+                SequenceMatcher(None, said, part).ratio() >= SIMILAR_RATIO for old in said_lately for part in (old, first_sentence(old + " "))):
+            begun = said
+            speak_first(said)
+
+    # 평범한 이야기에만 쓴다. 아프다는 말, 놀이, 기억을 묻는 말은 대답 전체를 보고 고쳐야 한다
+    early = (begin,) if speak_first and chatty and not danger and SLM_EMERGENCY_GUIDANCE not in system and not HELLO.fullmatch(user_text) else ()
     for temperature in (0.8, 0.9, 0.9) if feeling else (0.8, 0.8, 0.8) if food else (0.3, 0.5, 0.7) if doing and not _doing["play"] else (0.8, 0.9, 1.0) if choosing or doing else (PC_TEMPERATURE, 0.7):
         try:
-            raw = slm_chat_fit(messages, temperature).strip()
+            raw = slm_chat_fit(messages, temperature, *early).strip()
         except Exception as error:                             # 서버 오류여도 대화는 계속
             print(f"  [sLM 오류] {error}")
+            line = begun
             break
         line = passed(raw)
         if HANJA.search(line):
             line = ""
         if not choosing and not looking:
             line = unstiff(line)               # "많이 걱정되시겠어요."까지 버리고 "그러셨군요."라고 했다 (1/2)
+        if begun:                              # 이미 말한 문장은 되돌릴 수 없으니, 나머지에서 걸리는 문장만 뺀다
+            rest = [s.strip() for s in re.findall(r"[^.!?]+[.!?]*", line) if s.strip() and s.strip() not in begun]
+            line = " ".join([begun, *(s for s in rest if not stiff(s) and not wrong(s))])
+            break
         if recalled and line and not keeps_words(line, recalled):      # "어디 다녀왔다고 했지?"에 사과 이야기를 하면 하신 말을 그대로 돌려준다
             line = recalled
             break
@@ -3997,7 +4074,7 @@ def guess_said(text, history):
         return None
     line = next((m["content"] for m in reversed(history) if m["role"] == "assistant"), "")
     try:
-        said = guess_heard.guess(text, line, lambda messages, size: slm_chat(messages, max_tokens=size, temperature=0))
+        said = guess_heard.guess(text, line, lambda messages, size: slm_chat(messages, max_tokens=size, temperature=0, slot=1))
     except Exception as e:                    # 모델이 답하지 못하면 들은 대로 대답한다
         print(f"  [짐작 못 함] {e}")
         return None

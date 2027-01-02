@@ -440,3 +440,61 @@ def test_hand_over_the_face_is_not_a_clear_face():
         assert face_clear(likeness, detected, 100.0, 105.0)
     assert face_clear(0.1, 0.93, never, 105.0) and not face_clear(0.1, 0.80, never, 105.0)    # 등록하지 않은 분
     assert face_clear(None, 0.93, never, 105.0)
+
+
+# ---------- 그대로 계신 분은 쉬엄쉬엄 보기 (Orin) ----------
+def same(count, **change):
+    return [dict({"person": 1, "action": "none", "emotion": "neutral"}, **change) for _ in range(count)]
+
+
+def test_rest_only_when_slow_and_nothing_changes():
+    from care_perception.people_utils import calm_rest
+    assert calm_rest(same(5), 2.0, 20.0) == pytest.approx(2.0)
+    assert calm_rest(same(5), 0.5, 20.0) == 0                       # 빠른 PC에서는 전처럼 계속 본다
+    assert calm_rest(same(2), 2.0, 20.0) == 0                       # 아직 확정 전
+    assert calm_rest(same(4) + same(1, action="wave"), 2.0, 20.0) == 0
+    for change in ({"action": "cover_face"}, {"emotion": "sad"}, {"emotion": "angry"}, {"person": 2}, {"person": 0}):
+        assert calm_rest(same(5, **change), 2.0, 20.0) == 0, change
+
+
+def test_rest_keeps_enough_judgments():
+    """쉬어도 20초 안에 다수결에 필요한 세 번은 본다."""
+    from care_perception.people_utils import calm_rest
+    for took in (1.0, 2.0, 3.0, 4.0, 5.0, 8.0):
+        assert 3 * (took + calm_rest(same(5), took, 20.0)) <= max(20.0, 3 * took)
+
+
+def test_pose_changes():
+    from care_perception.people_utils import pose_changed
+    sitting = (200, 150, 350, 450)
+    assert not pose_changed(sitting, sitting) and not pose_changed(sitting, (205, 145, 358, 452)) and not pose_changed(None, None)
+    assert pose_changed(sitting, (150, 60, 300, 470))               # 일어섬
+    assert pose_changed(sitting, (120, 330, 470, 460))              # 누움
+    assert pose_changed(sitting, None) and pose_changed(None, sitting)
+    assert pose_changed(sitting, (400, 150, 550, 450))              # 자리를 옮김
+
+
+def test_scene_uses_its_own_place_on_the_robot(monkeypatch):
+    """Orin 모델에서는 장면이 1번 자리를 써서 대화가 외워 둔 것을 지우지 않는다. PC 모델에는 보내지 않는다."""
+    from care_perception import people_utils
+    sent = []
+
+    class Connection:
+        def __init__(self, host, port, timeout):
+            self.sock = None
+
+        def connect(self):
+            pass
+
+        def request(self, method, path, body, headers):
+            sent.append(json.loads(body))
+            raise OSError
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(people_utils.http.client, "HTTPConnection", Connection)
+    for port in (18099, 18081):
+        with pytest.raises(OSError):
+            people_utils.JudgeRequest().post(f"http://127.0.0.1:{port}/v1/chat/completions", {"max_tokens": 1}, 1.0)
+    assert sent == [{"max_tokens": 1, "id_slot": 1}, {"max_tokens": 1}]

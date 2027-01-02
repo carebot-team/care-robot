@@ -132,7 +132,7 @@ chmod +x ~/mobi-face.sh
 | Gemma 장면 판단 | PC Gemma | 안 됨 | PC Gemma |
 | 날씨 | Open-Meteo | 그대로 | 안 됨 |
 
-- **Orin Gemma**: `~/mobi/models/`의 `gemma-4-E4B-it-qat-q4_0.gguf`, `mmproj-qat-vision-Q8.gguf`와 `~/llama.cpp/build/bin/llama-server`가 있으면 `mobi.sh`가 함께 켭니다. 다른 위치에 있으면 `MOBI_BACKUP_MODEL`, `MOBI_BACKUP_EYES`, `MOBI_BACKUP_SERVER`로 지정합니다. 남은 메모리가 4GB보다 적으면 켜지 않고, 도는 중에 200MB 아래로 내려가면 이 모델만 꺼서 낙상 감지를 지킵니다. `MOBI_BACKUP=0`이면 쓰지 않습니다. Orin에서 메모리와 속도는 아직 재지 않았습니다.
+- **Orin Gemma**: `~/mobi/models/`의 `gemma-4-E4B-it-qat-q4_0.gguf`, `mmproj-qat-vision-Q8.gguf`와 `~/llama.cpp/build/bin/llama-server`가 있으면 `mobi.sh`가 함께 켭니다. 다른 위치에 있으면 `MOBI_BACKUP_MODEL`, `MOBI_BACKUP_EYES`, `MOBI_BACKUP_SERVER`로 지정합니다. 남은 메모리가 4GB보다 적으면 켜지 않고, 도는 중에 200MB 아래로 내려가면 이 모델만 꺼서 낙상 감지를 지킵니다. `MOBI_BACKUP=0`이면 쓰지 않습니다. Orin에서 메모리와 속도는 아직 재지 않았습니다. 외우는 자리를 둘로 나눠 0번은 대화만 쓰고 장면 판단과 짧은 질문은 1번을 씁니다. 평범한 이야기에는 첫 문장이 만들어지는 대로 먼저 말하고, 아프다는 말과 놀이에는 대답 전체를 검사한 뒤 말합니다. 혼자 계신 분이 한참 그대로면 장면을 조금 띄엄띄엄 봅니다.
 - **SenseVoice와 Supertonic**: `bash AI/orin/setup-voice.sh`로 한 번 설치합니다. 저장 공간이 2GB 이상 있어야 합니다.
 - 모비는 119에 전화하시라고 말로 안내할 뿐, 직접 신고하거나 가족에게 알리지 않습니다.
 

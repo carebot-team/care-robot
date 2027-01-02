@@ -36,7 +36,7 @@ from care_interfaces.msg import InteractionState, Person, PersonArray
 from care_interfaces.action import RegisterFace
 from care_perception.people_utils import (
     ASKS, FER_EVERY_SEC, REGISTER_GAP_SEC, SCENE_ACTIONS, SCENE_KEEP,
-    ask_prompt, check_registration,
+    ask_prompt, calm_rest, check_registration, pose_changed,
     CLEAR_FACE_SCORE, check_cover, clip_valence, confirm_cover, deproject, face_center_depth, face_clear, face_is_in_frame, final_emotion_action,
     JudgeRequest, OutfitMemory, gemma_context, id_confidence, is_settled, judgments_for, parse_judge,
     anger_backed, person_without_face, quick_anger, scene_action, scene_event, stable_state,
@@ -127,6 +127,7 @@ class PeopleTracker(Node):
         self.ask_failed = False        # 덧붙인 질문의 답을 못 읽음 → 다음에는 동작만 묻는다
         self.next_mismatch_log = 0.0
         self.next_vlm_at = 0.0
+        self.calm_until, self.calm_look = 0.0, None    # 그대로 계신 분을 쉬엄쉬엄 볼 때: 쉬는 끝 시각, 그때의 모습
         self.last_vlm_error = float("-inf")
         self.vlm_times = []            # 장면 판단 한 번에 걸린 시간(초), 10번마다 로그로 남김
         self.last_face_error = float("-inf")
@@ -426,10 +427,31 @@ class PeopleTracker(Node):
             self.face_future.frame_at = frame_at
         if (self.get_parameter("use_vlm").value and self.vlm_future is None
                 and self.latest is not None and now >= self.next_vlm_at and not self.talk_busy(now)
+                and (now >= self.calm_until or self.looks_different(now))
                 # 카메라가 멈췄을 때 같은 사진을 계속 보내면 사진 한 장이 다수결 여러 표가 된다
                 and now - self.latest[3] <= float(self.get_parameter("max_age_s").value)):
             self.ask_gemma(now)
         self.publish(now)
+
+    def look_now(self, now):
+        """대표 한 분의 지금 모습. 쉬는 동안 달라졌는지 보는 데 쓴다."""
+        view, person = self.latest[1][0]
+        body = view.body_box if now - view.body_at <= GONE_S else None
+        return len(self.latest[1]), view, person is not None and (person["person_id"], person["clear"]), view.face_label, body
+
+    def looks_different(self, now):
+        """사람, 얼굴, 표정, 자세 중 하나라도 달라졌으면 쉬지 않고 바로 본다."""
+        look = self.look_now(now)
+        return look[:4] != self.calm_look[:4] or pose_changed(self.calm_look[4], look[4])
+
+    def rest_if_calm(self, future, now):
+        """혼자 계신 분이 한참 그대로면 다음 판단을 조금 늦춘다. 누워 계시면 늦추지 않는다."""
+        self.calm_until, self.calm_look = 0.0, self.look_now(now)
+        box = self.calm_look[4]
+        if self.calm_look[0] > 1 or box is not None and box[2] - box[0] > box[3] - box[1]:
+            return
+        judgments = self.recent_judgments(future.view, future.scene_person_id, now)
+        self.calm_until = now + calm_rest(judgments, future.request.took, float(self.get_parameter("vlm_max_age_s").value))
 
     def next_target(self):
         """이번에 Gemma에 보여 줄 사람. 여러 명이면 세 번에 두 번은 대표, 한 번은 나머지를 돌아가며."""
@@ -545,6 +567,7 @@ class PeopleTracker(Node):
                 future.view.judgments.append(result)
             if not self.is_settled(future.view, future.scene_person_id, now):   # 확인에 필요한 다음 판단을 쉬지 않고 바로 보낸다
                 self.next_vlm_at = now
+            self.rest_if_calm(future, now)
             if future.ask and (future.view, future.scene_person_id) == (self.scene_view, self.scene_for):
                 if not future.whole:
                     self.asked[future.ask] = (now + ASKS[future.ask][2], (result["person"], result["action"]))

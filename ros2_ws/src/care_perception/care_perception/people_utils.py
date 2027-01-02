@@ -191,6 +191,37 @@ def is_settled(stable, judgments):
     return stable is not None and bool(judgments) and stable["action"] == judgments[-1]["action"]
 
 
+SLOW_JUDGE_S = 1.0       # 장면 판단 한 번이 이보다 오래 걸리면 느린 모델(Orin)로 보고 쉬엄쉬엄 본다
+SAME_POSE_IOU = 0.6      # 몸 상자가 이만큼 겹치면 같은 자세로 본다
+
+
+def calm_rest(judgments, took, max_age_s):
+    """한 분이 한참 그대로 계실 때 다음 장면 판단까지 쉬는 시간(초). 쉬지 말아야 하면 0.
+
+    Orin 모델은 대화와 장면을 혼자 맡으므로 쉴 틈을 준다. 판단은 max_age_s까지만 쓰므로, 쉬어도 다수결에 필요한
+    VOTE_MIN_FRAMES개가 그 안에 모이게 한다.
+    """
+    last = list(judgments)[-VOTE_MIN_FRAMES:]
+    if took < SLOW_JUDGE_S or len(last) < VOTE_MIN_FRAMES:
+        return 0.0
+    if len({(j["person"], j["action"], j["emotion"]) for j in last}) > 1:
+        return 0.0
+    if last[0]["person"] != 1 or last[0]["action"] != "none" or last[0]["emotion"] in ("sad", "angry"):
+        return 0.0
+    return max(0.0, min(took, 0.8 * max_age_s / VOTE_MIN_FRAMES - took))
+
+
+def pose_changed(before, after):
+    """몸 상자 (x1, y1, x2, y2)가 눈에 띄게 달라졌는지. 안 보이다가 보이거나 그 반대도 달라진 것이다."""
+    if before is None or after is None:
+        return before is not after
+    width = min(before[2], after[2]) - max(before[0], after[0])
+    height = min(before[3], after[3]) - max(before[1], after[1])
+    both = max(0.0, width) * max(0.0, height)
+    areas = sum((box[2] - box[0]) * (box[3] - box[1]) for box in (before, after))
+    return both < SAME_POSE_IOU * (areas - both)
+
+
 def scene_event(judgments):
     """가장 최근 장면 설명. 그 뒤에 사람 수나 동작이 바뀌었으면 지난 이야기이므로 쓰지 않는다."""
     now = judgments[-1]
@@ -259,10 +290,13 @@ def gemma_context(scenes, person_id, outfit_match=0.0, age=0.0):
     }
 
 
+ORIN_GEMMA_PORT = 18099  # AI/orin/backup-model.sh와 같게
+
+
 class JudgeRequest:
     """장면 판단 HTTP 요청 한 번. 다른 스레드에서 abort()로 끊을 수 있다.
 
-    Gemma 서버는 요청을 하나씩 처리한다(-np 1). 대화 노드가 대답을 만들기 시작할 때
+    PC의 Gemma 서버는 요청을 하나씩 처리한다(-np 1). 대화 노드가 대답을 만들기 시작할 때
     이미 보낸 장면 판단을 끊으면, 서버가 그 요청을 멈추고 대화 요청을 바로 처리한다
     (llama-server는 연결이 끊기면 작업을 취소한다). 끊긴 요청은 ConnectionAbortedError를 낸다.
     """
@@ -276,6 +310,8 @@ class JudgeRequest:
     def post(self, url, body, timeout):
         """url에 body(JSON)를 POST하고 응답 JSON을 돌려준다. 200이 아니면 OSError."""
         parts = urllib.parse.urlsplit(url)
+        if parts.port == ORIN_GEMMA_PORT:
+            body = {**body, "id_slot": 1}     # 0번 자리는 대화가 쓴다. 사진이 끼어들면 외워 둔 앞 대화가 지워진다
         cls = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
         conn = cls(parts.hostname, parts.port, timeout=timeout)
         try:

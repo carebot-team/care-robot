@@ -16,7 +16,7 @@ esac
 for file in "$server" "$model" "${extra[@]:1}"; do
     [[ -r "$file" ]] || { echo "파일이 없습니다: $file" >&2; exit 1; }
 done
-low=500             # 남은 메모리가 이보다(MB) 적어지면 Orin이 멈추기 전에 모델을 끈다
+low=300             # 남은 메모리가 이보다(MB) 적어지면 Orin이 멈추기 전에 모델을 끈다
 available() { awk '/MemAvailable/ {print int($2 / 1024)}' /proc/meminfo; }
 
 here="$(cd "$(dirname "$0")" && pwd)"

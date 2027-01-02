@@ -150,7 +150,8 @@ class DailyTalk(unittest.TestCase):
 
     def test_question_at_the_end_is_heard(self):         # 1/2 실제로 하신 말
         with patch.object(rt, "USER_NAME", lambda user_id: "가빈"), patch.object(rt, "current_user_id", lambda st: "ga_bin"):
-            for said in ("여기 나중에 얼굴을 등록해야지. 얘가 알아보거든요. 내 이름이 뭐게?", "몇 살이냐 물어본 거야. 내 이름 뭐게.", "내 이름 뭐게?"):
+            for said in ("여기 나중에 얼굴을 등록해야지. 얘가 알아보거든요. 내 이름이 뭐게?", "몇 살이냐 물어본 거야. 내 이름 뭐게.", "내 이름 뭐게?",
+                         "응. 내 이름 뭐게?", "응, 내 이름 뭐게?", "야. 내 이름이 뭐야?", "어 내 이름 뭐게"):
                 self.assertIn("가빈님이시잖아요", self.reply(said), said)
         self.assertIn(self.reply("재민이 이거 위치. 재밌는 이야기 하나만 해줘."), rt.FUNNY_STORIES)
         self.assertRegex(self.reply("아까 물어본 거 말고. 지금 몇 시야?"), "시")
@@ -187,6 +188,12 @@ class DailyTalk(unittest.TestCase):
         for said in ("싫어", "아니", "저녁 먹었어"):
             self.assertEqual(rt.go_ahead(said, [{"role": "assistant", "content": "이야기 하나 해 드릴까요?"}]), said)
         self.assertEqual(rt.go_ahead("응", [{"role": "assistant", "content": "저녁은 드셨어요?"}]), "응")
+
+    def test_no_thanks_to_an_offer(self):
+        offer = [{"role": "assistant", "content": "정답은 무지개예요. 비가 그치면 하늘에 뜨지요. 수수께끼 하나 더 해 볼까요?"}]
+        for said in ("괜찮아.", "아니 됐어", "아니야 나중에", "이제 그만할래", "아니"):
+            self.assertIn(self.reply(said, history=offer), rt.NO_THANKS_REPLY, said)
+        self.assertNotIn(self.reply("괜찮아", history=[{"role": "assistant", "content": "괜찮으세요? 다치거나 아픈 곳이 있나요?"}]), rt.NO_THANKS_REPLY)
 
     def test_riddles(self):
         self.addCleanup(rt._riddle.update, now=None, used=[])

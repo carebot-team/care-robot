@@ -1339,7 +1339,8 @@ def called(user_id):
 
 def who_am_i_answer(text, user_id):
     """"내 이름이 뭐야?"에 등록된 이름. 아니면 None"""
-    if not ASK_WHO_AM_I.fullmatch(text or ""):
+    text = re.sub(r"^\W*(?:(?:응|어|야|자|음|아|네|그래|그럼|그러면|근데|그런데|아니|그리고|모비야?)\W+)+", "", text or "")      # "응, 내 이름 뭐게?"
+    if not ASK_WHO_AM_I.fullmatch(text):
         return None
     name = called(user_id)
     return f"{name}이시잖아요. 잘 알고 있어요." if name else in_turn(NAME_NOT_KNOWN)
@@ -3912,6 +3913,16 @@ AGREES = re.compile(r"\W*(?:(?:응|어|네|예|그래|오케이|ㅇㅋ|좋아|�
 # (1/2 "다른 재미난 이야기 또 해 드릴까요?" → "해줘" → "어떤 것을 해 드릴까요?")
 OFFERED_TO = re.compile(r"(?:드릴까요|드릴게요|들려드릴까요|낼까요|볼까요)\W*$")
 GO_AHEAD = re.compile(r"\W*(?:(?:응|어|네|예|그래|좋아|웅|오케이|빨리|얼른|이제|그거|그걸|하나 ?더|또|더|하나만?)\W*)*(?:(?:해|내|알려|말해|들려|얘기해|이야기해) ?(?:줘|줘봐|줄래|주세요|봐|봐봐|달라고|달라니까|좋)(?:요)?)?\W*")
+# "하나 더 해 볼까요?"에 "괜찮아"는 안 하시겠다는 말이다 (1/2 "네, 괜찮으세요?")
+NO_THANKS = re.compile(r"\W*(?:(?:아니|아니야|아냐|음|어|이제|그냥|난|나는?)\W*)*(?:괜찮아|괜찮다|됐어|됐다|됐고|안 ?(?:해|할래|들을래)|그만(?:해|할래|하자)?|나중에(?: ?해| ?하자| ?할게)?|아니|아니야)(?:요)?\W*")
+NO_THANKS_REPLY = ["네, 그럼 편하게 쉬세요. 생각나시면 불러 주세요.", "네, 알겠어요. 또 하고 싶으시면 말씀해 주세요."]
+
+
+def no_thanks_answer(text, history):
+    last = next((m["content"] for m in reversed(history) if m["role"] == "assistant"), "")
+    return in_turn(NO_THANKS_REPLY) if OFFERED_TO.search(last) and NO_THANKS.fullmatch(text or "") else None
+
+
 OFFER_TOPICS = [(re.compile(r"이야기|얘기"), "재미있는 이야기 해줘"), (re.compile(r"수수께끼|퀴즈|문제"), "수수께끼 내줘"), (re.compile(r"날씨"), "오늘 날씨 어때?"),
                 (re.compile(r"메뉴"), "메뉴 추천해줘"), (re.compile(r"속담"), "속담 놀이 하자")]
 
@@ -3935,8 +3946,8 @@ ASK_ONCE_MORE = ["제가 잘 못 들었어요. 한 번만 더 말씀해 주실�
 def last_words_answer(text, user_id, history):
     """여러 마디 끝에 물으신 것만 떼어 본 대답. 아니면 None
     (1/2 "몇 살이냐 물어본 거야. 내 이름 뭐게." → "저는 돌봄 로봇 모비예요")"""
-    parts = [part.strip() for part in re.findall(r"[^.?!]+[.?!]*", text or "") if re.search(r"[가-힣]{2}", part)]
-    if len(parts) < 2:
+    parts = [part.strip() for part in re.findall(r"[^.?!]+[.?!]*", text or "") if re.search(r"[가-힣]", part)]
+    if len(parts) < 2:                        # "응. 내 이름 뭐게?"도 두 마디다
         return None
     last = parts[-1]
     if ASK_NAME.fullmatch(last):
@@ -3996,7 +4007,7 @@ def slm_line(kind, st, user_text, history, fallback):
                   or (memory_store.answer(user_text, user_id=user_id)
                       if USE_MEMORY and user_id else None)   # "아들 이름 뭐였지?" 등
                   or medicine_answer(user_text, user_id=user_id)
-                  or safe_answer(user_text) or riddle_answer(user_text) or story_answer(user_text, history) or i_said_answer(user_text, history) or did_answer(user_text) or unknown_answer(user_text, history)
+                  or safe_answer(user_text) or no_thanks_answer(user_text, history) or riddle_answer(user_text) or story_answer(user_text, history) or i_said_answer(user_text, history) or did_answer(user_text) or unknown_answer(user_text, history)
                   or body_answer(user_text) or daily_answer(user_text)
                   or time_answer(user_text) or in_my_words(small_answer(user_text), user_text) or comfort_answer(user_text) or meal_answer(user_text) or weather_answer(user_text)    # 응급·기억·약·시각·날씨는 코드가 바로 대답
                   or proverb_answer(user_text)

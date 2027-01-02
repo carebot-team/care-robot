@@ -111,6 +111,14 @@ class SlurredSpeech(unittest.TestCase):
         with patch.object(engine, "transcribe_remotely", lambda audio, hint: "이름이 뭐야?"):
             self.assertEqual(engine.transcribe([0.0]), "이름이 뭐야?")
 
+    def test_riddle_is_heard(self):                       # 1/2 실제로 받아쓴 말
+        for said in ("심심해. 소속 깨끼내죠.", "수수 깨기 하나만 내줘.", "수수 깨깨 하나만 내줄래?"):
+            self.assertIn("뭘까요?", self.reply(said), said)
+        for said in ("수수께기 내줘", "수수 깨 먹었어", "소속이 어디야"):
+            self.assertNotIn("수수께끼께", unslur(said))
+        self.assertEqual(unslur("소속이 어디야"), "소속이 어디야")
+        rt._riddle["now"] = None
+
     def test_hint_read_back_from_noise_is_dropped(self):
         for said in ("히로.", "히어로.", "힐러.", "힐아.", "히러 히러.", "히로 히로 히로.", "아니 히로", "싫어 싫어 싫어"):           # 1/2 실제로 받아쓴 말
             self.assertEqual(unslur(said), "싫어.", said)

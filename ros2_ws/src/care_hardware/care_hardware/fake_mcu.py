@@ -113,7 +113,7 @@ class FakeMcu:
             self.log("HELLO 받음 → HELLO_REPLY")
             self.send_hello_reply()
             return
-        mine = {sp.DEVICE_FACE: (sp.SET_EXPRESSION, sp.SET_EYE_GAZE),
+        mine = {sp.DEVICE_FACE: (sp.SET_EXPRESSION, sp.SET_EYE_GAZE, sp.SET_BATTERY_LOW),
                 sp.DEVICE_BODY: (sp.SET_IMU_STREAM,)}[self.device]
         if cmd not in mine:
             self.log(f"모르는 명령 {frame} → ACK result=1")
@@ -135,6 +135,13 @@ class FakeMcu:
         elif cmd == sp.SET_EYE_GAZE:
             x, y, mode = frame.fields()
             self.log(f"눈 방향 x={x} y={y} mode={mode}")
+        elif cmd == sp.SET_BATTERY_LOW:
+            (low,) = frame.fields()
+            if low & ~(sp.BATTERY_BASE | sp.BATTERY_SERVO):
+                self.ack(frame.seq, sp.RESULT_RANGE)
+                return
+            self.log(f"부족한 배터리 비트 {low} (seq={frame.seq})")
+            self.ack(frame.seq, sp.RESULT_OK)
         elif cmd == sp.SET_IMU_STREAM:
             (rate,) = frame.fields()
             if rate > 50:

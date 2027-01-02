@@ -5,7 +5,7 @@
 
   가짜 쓰다듬기 → /hardware/touch → (대신 답하는 감정) → /robot/expression → 가짜 ESP32 표정
   톡·손 대기·머리 쓰다듬기, 들어 올림, ACK 유실 뒤 재전송, 깨진 바이트, MCU 재부팅,
-  MCU 케이블 뽑힘·다시 꽂힘, 브리지 멈춤(하트비트 끊김 → sleepy → 복구)
+  MCU 케이블 뽑힘·다시 꽂힘, 바퀴 배터리 부족 → 가짜 ESP32, 브리지 멈춤(하트비트 끊김 → sleepy → 복구)
 
 다른 ROS 노드와 섞이지 않게 ROS_DOMAIN_ID를 따로 쓰고 localhost 안에서만 통신한다.
 
@@ -98,6 +98,7 @@ def main(argv=None):
     import rclpy
     from rclpy.qos import DurabilityPolicy, QoSProfile
     from care_interfaces.msg import BodyEvent, Expression, Touch
+    from sensor_msgs.msg import BatteryState
 
     tmp = tempfile.mkdtemp(prefix="mobi_serial_")
     face_link, body_link = os.path.join(tmp, "face"), os.path.join(tmp, "body")
@@ -109,7 +110,8 @@ def main(argv=None):
 
     def bridge():
         return Proc("bridge", ["ros2", "run", "care_hardware", "serial_bridge", "--ros-args",
-                               "-p", f"face_port:={face_link}", "-p", f"body_port:={body_link}"],
+                               "-p", f"face_port:={face_link}", "-p", f"body_port:={body_link}",
+                               "-p", "battery_hold_s:=1.0"],
                     args.verbose)
 
     rclpy.init()
@@ -123,6 +125,13 @@ def main(argv=None):
         msg.header.stamp = node.get_clock().now().to_msg()
         msg.face, msg.gesture, msg.gaze = face, "none", Expression.GAZE_HOLD
         expr_pub.publish(msg)
+
+    battery_pub = node.create_publisher(BatteryState, "/battery_state", 10)
+
+    def publish_battery(voltage, seconds):
+        for _ in range(int(seconds * 10)):
+            battery_pub.publish(BatteryState(voltage=voltage))
+            time.sleep(0.1)
 
     def on_touch(msg):
         touches.append((msg.part, msg.gesture, round(msg.duration, 2)))
@@ -246,12 +255,19 @@ def main(argv=None):
               lost and br.wait("[body] 연결됨", m, 6))
 
         m = face.mark()
+        publish_battery(10.8, 2)
+        low = face.wait("부족한 배터리 비트 1", m, 3)
+        publish_battery(12.0, 2)
+        check("13. 바퀴 배터리 전압 낮음 → 가짜 ESP32에 부족, 회복 → 꺼짐",
+              low and face.wait("부족한 배터리 비트 0", m, 3))
+
+        m = face.mark()
         br.stop()
         sleepy = face.wait("표정 sleepy", m, 4)
         br = bridge()
         procs.append(br)
         back = face.wait("하트비트 돌아옴", m, 15) and face.wait("표정 sad", m, 5)
-        check("13. 브리지 멈춤 → 2초 뒤 ESP32 sleepy → 브리지 다시 켜면 복구", sleepy and back)
+        check("14. 브리지 멈춤 → 2초 뒤 ESP32 sleepy → 브리지 다시 켜면 복구", sleepy and back)
     finally:
         spinning = False
         for p in procs:

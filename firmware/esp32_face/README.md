@@ -58,6 +58,7 @@ Orin이 없으면 2초 뒤 졸린 표정이 된다 (하트비트 끊김). `idf.p
 | 설정 | 하는 일 |
 |---|---|
 | `MOBI_DEMO` | Orin 없이 3초마다 다음 표정, 로그에 fps |
+| `MOBI_DEMO_BATTERY` | Orin 없이 기본 표정에서 배터리 부족 알림 |
 | `MOBI_SHOW_TOUCH` | 만진 곳에 노란 점 |
 | `MOBI_TEST_PATTERN` | 얼굴 대신 화면 시험 그림 |
 
@@ -148,6 +149,7 @@ Orin이 없으면 2초 뒤 졸린 표정이 된다 (하트비트 끊김). `idf.p
 
 face_ui_init(lv_screen_active());          /* 처음 한 번 */
 face_ui_set_expression(FACE_EXPR_HAPPY);   /* 표정 바꾸기 (부드럽게 변함) */
+face_ui_set_battery_low(true);             /* 배터리 부족 알림 켜기 */
 ```
 
 바깥에서는 `face_ui.h`의 함수만 쓴다. 표정 변경은 `face_ui_set_expression()` 하나로만 한다.
@@ -156,7 +158,18 @@ face_ui_set_expression(FACE_EXPR_HAPPY);   /* 표정 바꾸기 (부드럽게 변
 |---|---|
 | `face_ui.c/.h` | 바깥에서 부르는 창구, 표정 목록(`face_expr_t`) |
 | `robot_eyes.c/.h` | 눈 그리기, 표정 프리셋 표 `s_presets[]`, 깜빡임·둘러보기 |
+| `battery_alert.c/.h` | 배터리 부족 알림의 큰 배터리 그림 |
 | `robot_fx.c/.h` | 주변 효과: 통통·반짝이·볼터치·눈물·땀·하트·zzz·펄쩍·느낌표·떨림 |
+
+### 배터리 부족 알림
+
+`face_ui_set_battery_low(true)`이면 30초마다 4초씩 졸린 얼굴과 큰 배터리를 보여 주고 원래 표정으로 돌아온다. 시간은 `face_ui.c`의 `ALERT_*`에서 바꾼다.
+
+- 부족해지면 30초를 기다리지 않고 한 번 보여 준다. 표정이 막 바뀌었으면 3초 뒤에 나온다.
+- 알림 중에 새 표정이 오면 바로 그 표정으로 바뀐다.
+- 걱정 표정일 때는 미룬다. 쓰러진 사람을 살필 때 쓰는 표정이다.
+- Orin 연결이 끊기면 배터리 상태를 알 수 없으므로 알림을 끈다.
+- 실제 보드에서 버퍼 채우는 시간은 아직 재지 않았다.
 
 ### 표정 목록
 
@@ -204,6 +217,7 @@ git submodule update --init firmware/esp32_face/sim/lvgl  # 처음 한 번 (LVGL
 cd firmware/esp32_face/sim
 make -j$(nproc)
 make run
+./build/face_sim battery                                   # 배터리 부족 알림 보기
 ```
 
 - LVGL은 **v9.5.0** 고정이다. ESP32 프로젝트도 같은 버전을 쓴다 (v8 API는 쓰지 않는다).

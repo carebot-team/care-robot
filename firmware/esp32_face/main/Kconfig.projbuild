@@ -15,6 +15,14 @@ menu "Mobi face"
             Show the next expression every 3 seconds and log the frame rate
             instead of following the serial commands.
 
+    config MOBI_DEMO_BATTERY
+        bool "Show the low battery alert without Orin"
+        depends on !MOBI_TEST_PATTERN && !MOBI_DEMO
+        default n
+        help
+            Keep the neutral face and the low battery alert on
+            instead of following the serial commands.
+
     config MOBI_SHOW_TOUCH
         bool "Show a dot where the screen is touched"
         depends on !MOBI_TEST_PATTERN

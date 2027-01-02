@@ -19,6 +19,8 @@ def test_crc8_check_value():
     (0x10, sp.HEARTBEAT, b"", "AA 55 00 10 01 50"),
     (1, sp.SET_EXPRESSION, sp.pack(sp.SET_EXPRESSION, sp.EXPRESSION_IDS["happy"]),
      "AA 55 01 01 10 01 2D"),
+    (2, sp.SET_BATTERY_LOW, sp.pack(sp.SET_BATTERY_LOW, sp.BATTERY_BASE),
+     "AA 55 01 02 12 01 BA"),
     (7, sp.BODY_TOUCH, sp.pack(sp.BODY_TOUCH, 0b101, 1000),
      "AA 55 06 07 A0 05 00 E8 03 00 00 A7"),
 ])

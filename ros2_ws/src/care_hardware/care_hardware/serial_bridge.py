@@ -1,6 +1,7 @@
 """Orin ↔ MCU 시리얼 브리지 노드. docs/serial_protocol.md 6장.
 
 - ESP32 화면: /robot/expression의 face → SET_EXPRESSION, HEAD_TOUCH → /hardware/touch (part=head)
+- ESP32 화면: 터틀봇 /battery_state 전압이 낮으면 → SET_BATTERY_LOW
 - Nucleo 바디: BODY_TOUCH → /hardware/touch (part=body), BODY_EVENT → /hardware/body
 
 포트 열기, HELLO, 하트비트, ACK·재전송, 끊김 뒤 다시 열기는 mcu_link.McuLink가 한다.
@@ -12,9 +13,11 @@ import rclpy
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from rclpy.time import Time
+from sensor_msgs.msg import BatteryState
 
 from care_interfaces.msg import BodyEvent, Expression, Touch
 from care_hardware import serial_protocol as sp
+from care_hardware.battery_monitor import BatteryMonitor
 from care_hardware.mcu_link import McuLink
 from care_hardware.touch_gesture import TouchClassifier
 
@@ -53,6 +56,10 @@ class SerialBridge(Node):
         p("head_release_timeout_s", 0.3)
         p("stroke_min_electrodes", 3)
         p("stroke_min_px", 120.0)
+        p("battery_topic", "/battery_state")
+        p("battery_low_v", 11.0)
+        p("battery_ok_v", 11.3)
+        p("battery_hold_s", 10.0)
         g = self.get_parameter
 
         log = RosLogger(self.get_logger())
@@ -85,6 +92,12 @@ class SerialBridge(Node):
         self.body_pub = self.create_publisher(BodyEvent, "/hardware/body", 10)
         state_qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.create_subscription(Expression, "/robot/expression", self.on_expression, state_qos)
+        self.base_battery = BatteryMonitor(
+            g("battery_low_v").value, g("battery_ok_v").value, g("battery_hold_s").value)
+        self.base_battery_low = False
+        if self.face is not None:
+            self.create_subscription(
+                BatteryState, g("battery_topic").value, self.on_base_battery, 10)
         self.create_timer(1.0 / g("tick_hz").value, self.tick)
         self.get_logger().info(
             "시리얼 브리지 시작: " + ", ".join(f"{l.name}={l.url}" for l in self.links))
@@ -99,6 +112,21 @@ class SerialBridge(Node):
             self.get_logger().warning(f"표정 번호표에 없는 face '{msg.face}', 무시")
             return
         self.face.set_state(sp.SET_EXPRESSION, sp.pack(sp.SET_EXPRESSION, expr))
+
+    def on_base_battery(self, msg):
+        self.base_battery.update(msg.voltage, time.monotonic())
+
+    def check_battery(self, now):
+        low = self.base_battery.is_low(now)
+        if low == self.base_battery_low:
+            return
+        self.base_battery_low = low
+        if low:
+            self.get_logger().warning(f"바퀴 배터리 부족: {self.base_battery.voltage:.1f}V")
+        else:
+            self.get_logger().info("바퀴 배터리 부족 알림 끔")
+        self.face.set_state(sp.SET_BATTERY_LOW,
+                            sp.pack(sp.SET_BATTERY_LOW, sp.BATTERY_BASE if low else 0))
 
     # ---- MCU → ROS ----
 
@@ -143,6 +171,7 @@ class SerialBridge(Node):
         for link in self.links:
             link.tick()
         now = time.monotonic()
+        self.check_battery(now)
         self.publish_gesture(self.head_touch.tick(now))
         self.publish_gesture(self.body_touch.tick(now))
 

@@ -127,9 +127,12 @@ STATUS 데이터 (11바이트):
 |---|---|---|---|---|---|
 | `0x10` | SET_EXPRESSION | Orin → ESP32 | `expr` u8 (3.2.1 표) | `/robot/expression`의 `face`가 바뀔 때 | 있음 |
 | `0x11` | SET_EYE_GAZE | Orin → ESP32 | `x` i8, `y` i8 (-100~100, 화면 기준 눈동자 방향), `mode` u8 (0=자동 둘러보기, 1=지정 방향) | 쳐다보기 중 최대 10Hz | 없음 |
+| `0x12` | SET_BATTERY_LOW **[합의]** | Orin → ESP32 | `low` u8 (부족한 배터리 비트: 0=바퀴(와플 파이), 1=서보와 USB 허브. 나머지 비트가 켜져 있으면 ACK `result=2`) | 부족 여부가 바뀔 때 | 있음 |
 | `0x90` | HEAD_TOUCH | ESP32 → Orin | `event` u8 (0=닿음, 1=움직임, 2=뗌), `x` u16, `y` u16 (화면 좌표, 800×480, 첫 손가락 하나만), `t_ms` u32 (ESP32 uptime) | 닿음·뗌은 바로. 닿아 있는 동안은 움직이지 않아도 `움직임`을 10~20Hz로 보낸다 | |
 
 **[합의]** `0x11 SET_EYE_GAZE`는 선택 기능이다. 지금 얼굴 코드는 3~6초마다 스스로 둘러본다. 목 서보로 사람을 쳐다볼 때 눈도 같은 방향을 보게 할지 정한다. 안 하면 이 명령은 빼도 된다.
+
+`0x12 SET_BATTERY_LOW`의 비트가 하나라도 켜져 있으면 화면은 30초마다 4초씩 졸린 얼굴과 큰 배터리를 보여 준다. 그 사이 새 표정이 오면 바로 그 표정으로 바꾸고, 걱정 표정인 동안에는 알림을 미룬다. 어느 배터리인지는 화면에 보이지 않는다. 비트 1은 아직 보내는 쪽이 없다.
 
 #### 3.2.1 표정 번호
 
@@ -200,6 +203,7 @@ STATUS 데이터 (11바이트):
 | STATUS | 각 MCU → Orin | 1초 |
 | SET_EXPRESSION | Orin → ESP32 | 바뀔 때만 |
 | SET_EYE_GAZE | Orin → ESP32 | 최대 10Hz (선택 기능) |
+| SET_BATTERY_LOW | Orin → ESP32 | 바뀔 때만 |
 | HEAD_TOUCH | ESP32 → Orin | 닿음·뗌 즉시, 닿아 있는 동안 10~20Hz |
 | BODY_TOUCH | Nucleo → Orin | 바뀔 때 (MPR121 IRQ) + 닿아 있는 동안 200ms마다 |
 | BODY_EVENT | Nucleo → Orin | 사건 때만 |
@@ -221,7 +225,7 @@ Nucleo와 ESP32 모두 시리얼 수신 태스크(예: `SerialRxTask`)에서 이
 
 ### 5.2 ACK와 다시 보내기
 
-- ACK가 필요한 명령(`SET_EXPRESSION`, `SET_IMU_STREAM`)은 Orin이 100ms 안에 ACK를 못 받으면 **같은 SEQ로** 최대 2번 다시 보낸다. 그래도 없으면 경고 로그를 남기고 포기한다. `HELLO`도 같은 방법으로 다시 보내되, ACK 대신 `HELLO_REPLY`를 기다린다.
+- ACK가 필요한 명령(`SET_EXPRESSION`, `SET_BATTERY_LOW`, `SET_IMU_STREAM`)은 Orin이 100ms 안에 ACK를 못 받으면 **같은 SEQ로** 최대 2번 다시 보낸다. 그래도 없으면 경고 로그를 남기고 포기한다. `HELLO`도 같은 방법으로 다시 보내되, ACK 대신 `HELLO_REPLY`를 기다린다.
 - **ACK가 필요한 명령은 모두 몇 번 받아도 결과가 같게 만든다** ("표정을 기쁨으로"는 두 번 받아도 기쁨이다). 그래서 MCU는 같은 SEQ가 다시 와도 걸러내지 않고 그냥 다시 처리하고 ACK를 보낸다. SEQ로 중복을 거르면 Orin 노드가 재시작해 SEQ가 처음부터 다시 셀 때 첫 명령을 잘못 버릴 수 있다. 나중에 "한 번만 실행"해야 하는 명령(예: 소리 한 번 내기)을 추가하면 이 규칙을 다시 정한다.
 - Orin은 ACK의 `seq`가 지금 기다리는 SEQ와 다르면 (늦게 온 예전 ACK) 무시한다.
 - MCU → Orin 이벤트(터치, 몸 움직임)는 ACK를 받지 않는다 **[합의]**. USB 시리얼은 거의 깨지지 않고, 놓친 터치 하나보다 늦게 오는 터치가 더 어색하다. 빠진 개수는 Orin이 SEQ 건너뜀으로 세서 로그에 남긴다.
@@ -241,6 +245,7 @@ Nucleo와 ESP32 모두 시리얼 수신 태스크(예: `SerialRxTask`)에서 이
 |---|---|
 | `0x10 SET_EXPRESSION` | `/robot/expression`의 `face` 구독 → 3.2.1 표로 번호 변환. `gesture`, `gaze`는 서보 쪽이라 시리얼과 상관없음 |
 | `0x11 SET_EYE_GAZE` | (선택) `/perception/people` + `Expression.gaze`로 방향 계산 |
+| `0x12 SET_BATTERY_LOW` | 터틀봇의 `/battery_state` 구독 → `care_hardware`가 전압으로 판정 (기준은 `serial_bridge.md`) |
 | `0x90 HEAD_TOUCH` | 판정 후 `/hardware/touch` 발행 (`part=head`) |
 | `0xA0 BODY_TOUCH` | 판정 후 `/hardware/touch` 발행 (`part=body`) |
 | `0xA1 BODY_EVENT` | `/hardware/body` 발행 (`kind` 그대로) |
@@ -256,6 +261,7 @@ ROS 메시지의 `header.stamp`는 Orin이 프레임을 받은 시각으로 한�
 - [ ] udev 고정 이름 `/dev/mobi_face`, `/dev/mobi_body`
 - [ ] 터치 판정 위치: Orin(초안) / MCU
 - [ ] `SET_EYE_GAZE` 넣을지
+- [ ] `SET_BATTERY_LOW` 추가
 - [ ] 하트비트 끊김 때 ESP32 표정 (`sleepy` 초안)
 - [ ] MCU → Orin 이벤트에 ACK 안 받기
 - [ ] `/hardware/imu_raw` 디버그 토픽 추가 (`architecture.md` 4.8 변경 절차 필요)
@@ -266,3 +272,4 @@ ROS 메시지의 `header.stamp`는 Orin이 프레임을 받은 시각으로 한�
 | 버전 | 날짜 | 내용 |
 |---|---|---|
 | v0.1 | 2026-12-17 | 첫 초안. 프레임 형식, 명령표, 주기, 오류 처리. 재검토 반영: 포트 열 때 DTR·RTS, 로그 분리, 터치 재전송·뗌 판정, SEQ 중복 거르기 삭제, 하트비트 복구. PR 리뷰 반영: 장 번호, README 인용 삭제, Touch stamp, 내려놓음 value, rate_hz 범위, 전체 뗌, error_flags 지우기 규칙, fw_version 형식 |
+| v0.1 | 2027-01-02 | `0x12 SET_BATTERY_LOW` 추가 (합의 전). 이 명령을 모르는 예전 화면 펌웨어는 ACK `result=1`로 답하고 나머지는 그대로 동작한다 |

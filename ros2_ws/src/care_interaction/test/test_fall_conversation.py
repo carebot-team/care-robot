@@ -373,6 +373,7 @@ def test_no_opener_while_approaching_fallen_person(robot):
 def test_no_opener_after_help_until_alert_ends(robot, monkeypatch):
     robot.show_face()
     monkeypatch.setattr(talk, "FALL_ALERT_S", 1.0)
+    monkeypatch.setattr(fall_response, "ALERT_HOLD_S", 0.9)
     robot.detect_fall((0.1, "도와줘"))
     until(lambda: talk.FALL_HELP_TEXT in robot.rt.said)
     robot.node.on_action(GREET)
@@ -381,6 +382,33 @@ def test_no_opener_after_help_until_alert_ends(robot, monkeypatch):
     time.sleep(0.8)
     robot.node.on_action(GREET)
     until(lambda: robot.rt.said[-1] == OPENER)
+
+
+def test_worry_is_asked_soon_after_a_fall(robot, monkeypatch):
+    """넘어지신 뒤 30초 안이라도 얼굴을 가리면 묻고, 인사나 다른 이유로는 말을 걸지 않는다."""
+    monkeypatch.setattr(talk, "WORRY_AFTER_TALK_S", 0.5)
+    robot.node.set_parameters([Parameter("proactive", value=True)])
+    robot.detect_fall((0.1, "도와줘"))
+    until(lambda: ASK in robot.rt.said)
+    robot.node.people.pending = ("cover_face", None)      # 대답을 기다리는 동안에는 끼어들지 않는다
+    until(lambda: talk.FALL_HELP_TEXT in robot.rt.said)
+    assert robot.rt.said == [ASK, talk.FALL_HELP_TEXT]
+    time.sleep(0.7)
+    robot.node.people.pending = ("happy", None)
+    time.sleep(0.4)
+    assert robot.rt.said == [ASK, talk.FALL_HELP_TEXT]
+    robot.node.people.pending = ("cover_face", None)
+    until(lambda: len(robot.rt.said) == 3)
+
+
+def test_small_talk_waits_longer_while_still_lying(robot, monkeypatch):
+    monkeypatch.setattr(talk, "FALL_ALERT_S", 0.2)
+    robot.node.after_fall = time.monotonic() - 1.0
+    assert not robot.node.quiet_after_fall()
+    robot.node.worried_face = True
+    assert robot.node.quiet_after_fall()
+    robot.node.after_fall = time.monotonic() - talk.FALL_LYING_S - 1
+    assert not robot.node.quiet_after_fall()
 
 
 @pytest.mark.parametrize("while_speaking", [False, True])   # 대답하기 전에 / 대답하는 중에

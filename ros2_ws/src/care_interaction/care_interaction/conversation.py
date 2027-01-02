@@ -35,7 +35,7 @@ from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from sensor_msgs.msg import Image
 from std_msgs.msg import String
 
-from care_interfaces.msg import EmotionState, FallEvent, InteractionState, Person, PersonArray, RobotAction, Utterance
+from care_interfaces.msg import EmotionState, Expression, FallEvent, InteractionState, Person, PersonArray, RobotAction, Utterance
 from care_interfaces.action import RegisterFace
 from care_interaction.dashboard_link import DashboardLink
 from care_interaction.people_state import PeopleState, person_dict
@@ -56,7 +56,10 @@ WAKE_TEXT = "네, 말씀하세요."
 SAME_WAY_RAD = math.radians(60)   # 보이는 사람과 이만큼 안에서 난 말은 그 사람의 말로 봄
 FALL_RESULT_WAIT_S = 1.0    # 낙상 대답을 보낸 뒤 care_emotion의 판정을 기다리는 시간
 FALL_CHECK_MAX_S = 60.0     # 안부를 물은 뒤 이 시간 동안 판정이 없으면(감정 노드 멈춤 등) 일반 대화로 돌아감
-FALL_ALERT_S = 120.0        # 도움 필요·무응답 뒤 먼저 말 걸지 않는 시간 (걱정 표정은 care_emotion이 더 일찍 푼다)
+FALL_ALERT_S = 30.0         # 도움 필요·무응답 뒤 인사나 심심풀이 말을 먼저 걸지 않는 시간 (걱정 표정을 지키는 시간과 같음)
+FALL_LYING_S = 120.0        # 계속 누워 계셔서 care_emotion이 걱정 표정을 지키면 이때까지
+WORRY_REASONS = ("cover_face", "sad")   # 넘어지신 뒤라도 이런 모습이면 괜찮으신지 묻는다
+WORRY_AFTER_TALK_S = 10.0   # 넘어지신 뒤에는 말이 끝나고 이만큼만 기다렸다가 묻는다
 GREET_MAX_AGE_S = 10.0      # 듣거나 말하느라 이보다 늦어진 인사 요청은 버림
 
 
@@ -104,7 +107,9 @@ class Conversation(Node):
         self.actions = queue.Queue()
         self.greet_at = 0.0           # 마지막 GREET를 받은 시각
         self.fall_until = 0.0         # 낙상 때문에 이때까지 먼저 말 걸지 않음
-        rt.FALL_WORRY = lambda: time.monotonic() < self.fall_until      # "왜 걱정하고 있어?"에 넘어지신 일을 말하게
+        self.after_fall = float("-inf")   # 도움 필요·무응답으로 낙상 대응이 끝난 시각
+        self.worried_face = False         # care_emotion이 낙상 걱정 표정을 지키는 중인지
+        rt.FALL_WORRY = lambda: time.monotonic() < self.fall_until or self.quiet_after_fall()      # "왜 걱정하고 있어?"에 넘어지신 일을 말하게
         self.check_ids = set()        # 대답을 기다리는 안부(CHECK_ON)의 action_id
         self.state_value = None
         self.person_id = Person.UNKNOWN_ID
@@ -119,6 +124,7 @@ class Conversation(Node):
         self.create_subscription(RobotAction, "/emotion/action", self.on_action, 10)
         self.create_subscription(FallEvent, "/perception/fall", self.on_fall, 10)
         self.create_subscription(EmotionState, "/emotion/state", self.on_emotion, 1)
+        self.create_subscription(Expression, "/robot/expression", self.on_expression, 10)
         self.create_subscription(String, "/perception/scene_context", self.on_scene_context, 1)
 
         self.noise_pub = self.create_publisher(String, "/audio/noise_event", 10)
@@ -165,6 +171,14 @@ class Conversation(Node):
     def on_fall(self, event):
         if event.level == FallEvent.CONFIRMED:   # 다가가는 동안(안부를 묻기 전)에도 먼저 말 걸지 않게
             self.fall_until = max(self.fall_until, time.monotonic() + FALL_CHECK_MAX_S)
+
+    def on_expression(self, message):
+        self.worried_face = message.face == "worried" and message.gaze == Expression.GAZE_FOLLOW
+
+    def quiet_after_fall(self):
+        """넘어지신 뒤라 인사나 심심풀이 말을 걸지 않을 때인지"""
+        passed = time.monotonic() - self.after_fall
+        return passed < FALL_ALERT_S or (passed < FALL_LYING_S and self.worried_face)
 
     def on_action(self, action):
         if action.type == RobotAction.GREET:
@@ -426,8 +440,8 @@ class Conversation(Node):
                         continue   # 이전 낙상의 결과
                     fall_check = None
                     self.check_ids.clear()
-                    self.fall_until = (0.0 if action.type == RobotAction.FALL_OK
-                                       else time.monotonic() + FALL_ALERT_S)
+                    self.fall_until = 0.0
+                    self.after_fall = float("-inf") if action.type == RobotAction.FALL_OK else time.monotonic()
                     if action.type == RobotAction.FALL_OK and not action.action_id:
                         # 대응이 끝난 뒤 "괜찮아"라고 하신 것. 평소 대화가 대답하므로 표시만 푼다
                         self.show_fall_status("")
@@ -445,7 +459,8 @@ class Conversation(Node):
                     write("낙상응답", st, heard, line, t_line)
                     last_talk = time.time()
                     continue
-                fall_quiet = fall_check is not None or time.monotonic() < self.fall_until
+                checking = fall_check is not None or time.monotonic() < self.fall_until      # 안부를 묻고 결과를 기다리는 중
+                fall_quiet = checking or self.quiet_after_fall()
                 if action is not None and action.type == RobotAction.GREET and (
                         fall_quiet or time.monotonic() - self.greet_at > GREET_MAX_AGE_S or not opener_ok("appear")):
                     self.get_logger().info("인사 요청 건너뜀 · 낙상 대응 중이거나 방금 말했거나 늦은 요청")
@@ -466,7 +481,7 @@ class Conversation(Node):
                                                 person_id=action.target_person_id, action_id=action.action_id)
                         fall_check, fall_check_at = action, time.monotonic()
                         self.check_ids.add(action.action_id)
-                        fall_quiet = True
+                        checking = fall_quiet = True
                         self.get_logger().info(f"낙상 안부 · {line}")
                     else:
                         line, t_line = self.say("opener", st, "", history, opener="appear")
@@ -479,8 +494,8 @@ class Conversation(Node):
 
                 # 1) 먼저 말 걸기 (기존 main()과 같은 규칙)
                 pending = self.people.take_pending() if self.get_parameter("proactive").value else None
-                if fall_quiet:   # 낙상 대응 중에는 먼저 말 걸지 않음
-                    pending = None
+                if fall_quiet and (checking or not pending or pending[0] not in WORRY_REASONS):
+                    pending = None   # 낙상 대응 중에는 먼저 말 걸지 않음. 넘어지신 뒤 얼굴을 가리거나 슬퍼 보이면 묻는다
                 st_now = self.observation()
                 if pending and pending[0] in ("sad", "angry") and rt.vlm_dark_doubtful(st_now):
                     pending = None
@@ -509,7 +524,9 @@ class Conversation(Node):
                         pending = None
                     else:
                         pending = ("appear", st_now)
-                if pending and opener_ok(pending[0]):
+                worry_now = (pending and fall_quiet and now - last_talk > WORRY_AFTER_TALK_S
+                             and now - last_by_key.get(pending[0], 0.0) >= rt.SAME_OPENER_GAP)
+                if pending and (worry_now or opener_ok(pending[0])):
                     reason, st = pending
                     if reason == "appear":
                         greeted(st)

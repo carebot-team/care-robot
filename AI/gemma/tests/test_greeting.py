@@ -44,6 +44,10 @@ class Greeting(unittest.TestCase):
             return rr.make_line("opener", st, "", b"", [], opener=reason)
 
     def test_different_after_every_restart(self):
+        at = rr.greetings_now                       # 밤 11시가 넘으면 인사가 적어서 낮으로 고정한다
+        noon = patch.object(rr, "greetings_now", lambda hour=12: at(hour))
+        noon.start()
+        self.addCleanup(noon.stop)
         said = []
         for _ in range(6):
             self.restart()

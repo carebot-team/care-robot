@@ -284,6 +284,11 @@ class PcDialogue(unittest.TestCase):
         for said, word in (("감기약이랑 혈압약 같이 먹어도 돼?", "약국에 전화"), ("약 먹고 속이 쓰려", "약국이나 병원"), ("약 먹기 싫어", "마음대로 끊지"), ("약 안 먹을래", "마음대로 끊지"), ("약이 떨어졌어", "병원이나 약국")):
             self.assertIn(word, self.reply(said), said)
             self.assertEqual(self.asked, [], said)
+        for said in ("약 먹는 걸 깜빡했어", "약을 까먹었네", "아침 약을 못 먹었어", "혈압약 먹는 거 잊어버렸어", "약 안 먹었어"):      # "지금 바로 드세요" (1/2)
+            self.assertIn("두 번 드시지는 마세요", self.reply(said, "지금 바로 드세요."), said)
+            self.assertEqual(self.asked, [], said)
+        for said in ("약속을 깜빡했어", "아들이 약을 안 먹었대"):
+            self.assertIsNone(rr.medicine_answer(said), said)
         for said in ("약속 다 했어", "아들이 약 먹고 졸려 해", "치약이 떨어졌어"):
             self.assertIsNone(rr.medicine_answer(said), said)
 

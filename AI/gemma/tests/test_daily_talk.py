@@ -211,7 +211,7 @@ class DailyTalk(unittest.TestCase):
             line = self.reply(asked)
             self.assertTrue(line.startswith("좋아요") and line.endswith("뭘까요?"), line)
         question, answers, why = rt._riddle["now"]
-        self.assertIn(self.reply("감자"), rt.RIDDLE_WRONG)
+        self.assertIn(self.reply("코끼리"), rt.RIDDLE_WRONG)      # "감자"는 정답이 "탁자"일 때 비슷한 소리로 통한다
         self.assertIn(f"'{answers[0][0]}' 자로", self.reply("힌트 줘"))
         for said in ("뭐라고?", "어, 내줘.", "문제 다시"):
             self.assertEqual(self.reply(said), question, said)

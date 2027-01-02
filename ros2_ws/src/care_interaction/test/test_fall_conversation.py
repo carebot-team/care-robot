@@ -50,7 +50,10 @@ class Listener:
         return accept(text, "살려" in text) if text else ""
 '''
 WHISPER = '''
-WhisperEngine = lambda model, log_transcript=True: None
+class WhisperEngine:
+    sure = None
+    def __init__(self, model, log_transcript=True):
+        pass
 def install_whisper(rt, engine, accept=None):
     rt.accept = accept
 '''

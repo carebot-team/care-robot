@@ -29,7 +29,7 @@ class MadeUpWords(unittest.TestCase):
             self.assertFalse(made_up_loop(text), text)
 
     def test_laughter_is_shortened(self):
-        for text, wanted in (("ㅋ ㅋ \ufffd\ufffdㅋ ㅋ " * 30, "ㅋㅋㅋ"), ("ㅋㅋㅋㅋㅋㅋ 웃기다", "ㅋㅋㅋ 웃기다"), ("ㅋㅋ", "ㅋㅋ"), ("안녕", "안녕")):
+        for text, wanted in (("ㅋ ㅋ \ufffd\ufffdㅋ ㅋ " * 30, "ㅋㅋㅋ"), ("ㅋㅋㅋㅋㅋㅋ 웃기다", "ㅋㅋㅋ 웃기다"), ("ㅋㅋ", "ㅋㅋ"), ("흐" + "으" * 60, "흐으으으"), ("안녕", "안녕")):
             self.assertEqual(short_laugh(text), wanted)
 
     def test_captions_are_dropped(self):

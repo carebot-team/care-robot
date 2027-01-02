@@ -196,8 +196,9 @@ def made_up_caption(text):
 
 
 def short_laugh(text):
-    """웃음소리를 "ㅋ" 수백 개로 받아쓰면 셋으로 줄인다 (12/30)"""
-    return re.sub(r"([ㅋㅎ])(?:[\s\ufffd]*\1){3,}[\s\ufffd]*", r"\1\1\1 ", text).strip() if text else text
+    """웃음소리를 "ㅋ" 수백 개로, 앓는 소리를 "으" 수십 개로 받아쓰면 셋으로 줄인다 (12/30, 1/2)"""
+    text = re.sub(r"([ㅋㅎ])(?:[\s\ufffd]*\1){3,}[\s\ufffd]*", r"\1\1\1 ", text).strip() if text else text
+    return re.sub(r"([으아어흐하히호])(?:\s*\1){3,}", r"\1\1\1", text) if text else text
 
 
 def made_up_loop(text):

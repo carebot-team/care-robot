@@ -1849,6 +1849,24 @@ def again_answer(text, history):
     return AGAIN + last.removeprefix(AGAIN).removeprefix("에이, 그럼 ")
 
 
+# 모비에게 뭐 했냐고 물으면 앞에서 권한 일을 자기가 한 것처럼 지어낸다 (1/2 "오늘 뭐 하였다?" → "저는 오늘 색칠하는 그림을 보여 드렸어요").
+# 본인이 한 일을 물으시는 말("내가 뭐 했지?")은 앞 대화와 기억으로 답한다
+ASK_DID = re.compile(r"\W*(?:자|어|음|야|근데|그럼)?\W*(?:모비야?[는은]?\W*)?(?:너는? ?|넌 ?|너도 ?)?(?:오늘|어제|아까|그동안|하루 ?종일|지금까지)?(?:은|는|도)? ?"
+                     r"(?:뭐|뭘|무엇을|무얼) ?(?:했어|했니|했냐|했나|했는데|하였다|하였어|하였니|하고 ?있었어|하고 ?지냈어|하면서 ?지냈어|하며 ?지냈어)요?\W*")
+DID_REPLY = ["저는 계속 여기 있었어요. 오늘은 어떻게 보내셨어요?", "여기서 말씀 기다리고 있었어요. 오늘 뭐 하셨어요?"]
+# 끙끙 앓는 소리. 웃음("흐흐흐")과 짧은 "음"은 아니다 (1/2 "흐으으으…" → "잠시 눈을 감고 쉬어 보세요")
+MOAN = re.compile(r"(?=.*(?:[으윽끙]\W*){2}|.*(?:흑\W*){2})[으윽끙흐흑아어이고\W]+")
+MOAN_REPLY = ["괜찮으세요? 어디 불편하세요?", "왜 그러세요? 어디 아프세요?"]
+
+
+def did_answer(text):
+    return in_turn(DID_REPLY) if ASK_DID.fullmatch(text or "") else None
+
+
+def moan_answer(text):
+    return in_turn(MOAN_REPLY) if MOAN.fullmatch(text or "") else None
+
+
 def ability_answer(text):
     return ABILITY_REPLY if text and ASK_ABILITY.search(text) else None
 
@@ -3243,6 +3261,7 @@ def slm_line(kind, st, user_text, history, fallback):
                   or safe_answer(user_text) or body_answer(user_text)
                   or time_answer(user_text) or in_my_words(small_answer(user_text), user_text) or comfort_answer(user_text) or meal_answer(user_text) or weather_answer(user_text)    # 응급·기억·약·시각·날씨는 코드가 바로 대답
                   or proverb_answer(user_text)
+                  or moan_answer(user_text) or did_answer(user_text)
                   or again_answer(user_text, history)
                   or wrong_answer(user_text, history)
                   or name_answer(user_text, history)

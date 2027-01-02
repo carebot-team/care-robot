@@ -119,6 +119,19 @@ class BoredReply(unittest.TestCase):
             self.assertIsNone(rr.ability_answer(said), said)
         self.assertEqual(rr.drop_unwanted(rr.ABILITY_REPLY, ""), rr.ABILITY_REPLY)
 
+    def test_what_mobi_did_is_not_made_up(self):               # 2027-01-02 "저는 오늘 색칠하는 그림을 보여 드렸어요"
+        history = [{"role": "user", "content": "심심해"}, {"role": "assistant", "content": "그림에 색칠해 보시는 건 어떠세요?"}]
+        for said in ("자 오늘 뭐 하였다?", "오늘 뭐 했어?", "너 어제 뭐 했니?", "모비야 하루 종일 뭐 하고 있었어?"):
+            self.assertIn(self.reply(said, "저는 오늘 색칠하는 그림을 보여 드렸어요.", history=history), rr.DID_REPLY, said)
+        for said in ("내가 오늘 뭐 했지?", "나 오늘 뭐 했어?", "아들은 오늘 뭐 했어?", "오늘 뭐 할까?"):
+            self.assertIsNone(rr.did_answer(said), said)
+
+    def test_moaning_is_asked_about(self):
+        for said in ("흐으으으", "으으으", "끙끙", "아이고 으윽", "흑흑"):
+            self.assertIn(self.reply(said), rr.MOAN_REPLY, said)
+        for said in ("흐흐흐", "음", "어어", "아이고", "으이구", "아아아"):
+            self.assertIsNone(rr.moan_answer(said), said)
+
     def test_bothered_is_left_to_rest(self):
         for said in ("귀찮아", "아 귀찮아.", "아니 그냥 다 귀찮아", "말하기도 귀찮네", "귀찮다고!", "너 귀찮아", "귀찮게 하지 마"):
             self.assertEqual(self.reply(said), rr.REST_REPLY, said)

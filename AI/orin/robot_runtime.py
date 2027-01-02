@@ -3393,7 +3393,9 @@ def riddle_answer(text):
         return line
     question, answers, why = now
     said = re.sub(r"[^가-힣]", "", text)
-    if any(answer in said for answer in answers):
+    # "베개"를 "피겟?"으로 받아써서 맞히셨는데 틀린 것이 됐다 (1/2). 소리가 비슷하면 맞은 것으로 본다
+    core = re.sub(r"(?:이지|이야|이다|인가|아니야|지|야|다|요)$", "", said) if len(said) > 2 else said
+    if any(answer in said or guess_heard.likeness(core, answer) >= .62 for answer in answers) and not ASK_ANSWER.search(text):
         return f"딩동댕, 맞아요! {why} {RIDDLE_AGAIN}"
     if SAY_AGAIN.fullmatch(text) or re.search(r"문제", text) or GO_AHEAD.fullmatch(text) and re.search("줘|좋|봐", text):      # "어, 내줘"
         return again(question)

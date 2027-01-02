@@ -230,6 +230,12 @@ class DailyTalk(unittest.TestCase):
             self.assertRegex(line, f"^정답은 {answers[0]}(?:예|이에)요\\. ", said)
             self.assertIn(why, line)
             self.reply("수수께끼 내줘")
+        pick = {riddle[1][0]: riddle for riddle in rt.RIDDLES}
+        for answer, said, right in (("베개", "피겟?", True), ("베개", "배게", True), ("나무", "나모지", True), ("바지", "파지야", True), ("무지개", "무찌개", True), ("사람", "사라미야", True),
+                                    ("베개", "이불", False), ("나무", "꽃", False), ("바지", "양말", False), ("우산", "장화", False), ("나이", "밥", False), ("나무", "감자", False)):
+            rt._riddle.update(now=pick[answer], until=rt.time.time() + 60)
+            self.assertEqual(self.reply(said).startswith("딩동댕"), right, (answer, said))
+        self.reply("수수께끼 내줘")
         self.assertIn("여기까지", self.reply("그만할래"))
         self.assertIsNone(rt.riddle_answer("감자"))
         self.reply("수수께끼 내줘")
